@@ -82,14 +82,16 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `assert!` 716); `Timestamp::from_epoch_millis(` has 81 grep lines, 64 calls
   the graph sees, most of the 17 others inside a macro. Parsing a token tree
   as expressions when it parses would recover them.
-- **A Rust type's `impl` in another file than its `struct` is another class
-  node.** (libsignal, sample host, 2026-11-19, T-0032) The classes of one
-  name are merged per file only: 506 of libsignal's 2053 class names have
-  nodes in several files (`Error` 26, `Redact` 16), so 605 of its 3250
-  `T { .. }` are `ambiguous` and not linked. `impl<T> Tr for T` draws a class
-  `T` (15 files), `impl Tr for Vec<X>` a class `Vec` (10). Swift's
-  extensions (T-0037) take the same shape: merging a class's nodes across
-  files, or a `@class` that only extends, is the generic reader's own ticket.
+- **A method declared in another file than its class is contained by its
+  file.** (libsignal and protobuf, sample hosts, 2026-11-28, T-0102) Measuring T-0102: a
+  method by `@receiver` (Swift's `extension T`, Kotlin's `fun T.f()`, C++'s
+  `T::f` in a `.cc`) whose class one other file declares is contained by its
+  own file, not by that class: libsignal's Swift 123, its Kotlin and Java
+  25, protobuf's C/C++ 3084, its Kotlin 3; found by counting the
+  `contains` of the graph. Its calls and references are linked already
+  (Swift's extension is no class). Containing it by the class declared once
+  under its receiver's name would give `explain T` its methods; to weigh
+  against the C++ change it brings.
 - **A Rust path's modules do not tell two types of one name apart.**
   (libsignal, sample host, 2026-11-27, T-0080) A send qualified by a class
   of the host is linked to that class's method (T-0080), but only the
@@ -318,6 +320,19 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 ## Settled
 
 Settled by tickets (2026-11-28):
+
+- **A Rust type's `impl` in another file than its `struct` is another class
+  node.** [T-0102] (libsignal, sample host, 2026-11-19, T-0032) The classes
+  of one name are merged per file only: 506 of libsignal's 2053 class names
+  have nodes in several files (`Error` 26, `Redact` 16), so 605 of its 3250
+  `T { .. }` are `ambiguous` and not linked. `impl<T> Tr for T` draws a class
+  `T` (15 files), `impl Tr for Vec<X>` a class `Vec` (10). Swift's
+  extensions (T-0037) take the same shape: merging a class's nodes across
+  files, or a `@class` that only extends, is the generic reader's own ticket.
+  T-0102: an `impl T` joins the `struct T` one other file declares; the
+  names in several files 510 -> 306, the ambiguous `T { .. }` 605 -> 403,
+  the rest declared in several files (`Error`). Swift's extension was no
+  class already; its methods' containment is open above.
 
 - **A dict's `.get(...)` is linked by its name to a nested function `get` of the tests.** [T-0099]
   (graphe, 2026-11-28, T-0095) `explain assemble` lists `calls` to

@@ -788,6 +788,51 @@ def test_a_qualifier_naming_a_host_class_narrows_the_candidates_to_its_methods(t
                      ("src_board_kt_fill", "src_circle_java_circle_create", "INFERRED")}
 
 
+def test_an_extension_in_another_file_joins_the_one_class_declared_under_its_name(tmp_path: Path):
+    """T-0102: an `impl T` in another file than its `struct T` is no class node of its own: its methods are contained by
+    their file and, by name, by the struct's class, and `T { .. }` is linked. Two `struct Line` leave the `impl Line`
+    its file's, as before, and a trait's `impl`, which may extend another crate's type of that name
+    (`impl Tr for std::time::Duration`) or a type parameter (`impl<T> Tr for T`), too."""
+    project = Project(tmp_path, {
+        "src/a.rs": "impl Point { fn new() {} }\nimpl Display for Point { fn fmt() {} }\n",  # before its declaration
+        "src/b.rs": "struct Point {}\nfn main() { Point { x: 1 }; Line { y: 2 }; Duration {}; T {}; }\n",
+        "src/c.rs": "struct Line {}\n",
+        "src/d.rs": "struct Line {}\n",
+        "src/e.rs": "impl Line { fn length() {} }\nimpl From<X> for HashMap<K, V> { fn from() {} }\n",
+        "src/f.rs": "struct Duration {}\nstruct T;\n",
+        "src/g.rs": "impl Ms for std::time::Duration { fn ms() {} }\nimpl<T: Clone> Tr for T { fn go() {} }\n",
+        # after the second review: a generic path is no class, as before; `::std`, the prelude's `Vec` stay apart;
+        # an inherent `impl` beside a std one in its file joins all the same
+        "src/h.rs": "impl Tr for std::cell::RefCell<X> { fn borrow_it() {} }\nimpl Ms for ::std::time::Instant {}\n"
+                    "impl<T> Tr for Vec<T> {}\n",
+        "src/i.rs": "struct Vec {}\nstruct Instant {}\n",
+        "src/j.rs": "impl Point { fn secs() {} }\nimpl From<Point> for std::time::Point { fn from() {} }\n",
+    })
+    rust = generic.contribute(RUST, project)
+    ids = {n["id"] for n in rust["nodes"]}
+    assert {n["id"] for n in rust["nodes"] if n["kind"] == "class"} == {
+        "src_b_rs_point", "src_c_rs_line", "src_d_rs_line", "src_e_rs_line", "src_e_rs_hashmap", "src_f_rs_duration",
+        "src_f_rs_t", "src_g_rs_duration", "src_g_rs_t", "src_h_rs_instant", "src_h_rs_vec", "src_i_rs_vec",
+        "src_i_rs_instant"}
+    assert "src_h_rs_borrow_it" in ids  # a function, as before T-0102
+    assert next(n for n in rust["nodes"] if n["id"] == "src_b_rs_point")["also"] == ["src/a.rs:L1", "src/a.rs:L2", "src/j.rs:L1"]
+    assert ("src_b_rs_point", "src_j_rs_point_secs", "INFERRED") in {
+        (e["source"], e["target"], e["confidence"]) for e in rust["links"]}
+    assert all(e["source"] in ids and e["target"] in ids for e in rust["links"])
+    contains = {(e["source"], e["target"], e["confidence"]) for e in rust["links"] if e["relation"] == "contains"}
+    assert {c for c in contains if c[1] == "src_a_rs_point_new"} == {
+        ("src_a_rs", "src_a_rs_point_new", "EXTRACTED"), ("src_b_rs_point", "src_a_rs_point_new", "INFERRED")}
+    assert ("src_b_rs_point", "src_a_rs_point_fmt", "INFERRED") in contains
+    assert ("src_e_rs_line", "src_e_rs_line_length", "EXTRACTED") in contains
+    assert ("src_e_rs_hashmap", "src_e_rs_hashmap_from", "EXTRACTED") in contains
+    assert ("src_g_rs_duration", "src_g_rs_duration_ms", "EXTRACTED") in contains
+    assert ("src_g_rs_t", "src_g_rs_t_go", "EXTRACTED") in contains
+    references = {(e["source"], e["target"]) for e in rust["links"] if e["relation"] == "references"}
+    # an `@outside` is no candidate: `Duration {}` and `T {}` are the host's
+    assert references == {("src_b_rs_main", "src_b_rs_point"), ("src_b_rs_main", "src_f_rs_duration"),
+                          ("src_b_rs_main", "src_f_rs_t")}
+
+
 def test_an_abstract_method_an_interfaces_and_a_protocols_requirement_are_declarations():
     """T-0081: a method without a body is an `abstract` node (a native one is none: its body is in C or Rust); a base
     list is read for the class that inherits, an extension's (`extension B: P`) for its type."""

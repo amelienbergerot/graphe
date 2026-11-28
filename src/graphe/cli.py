@@ -981,12 +981,19 @@ def _innermost(bodies: list[tuple[int, int, str]], whole: str | None, line: int)
 def affected(graph: nx.DiGraph, rev: str, depth: int) -> int:
     """T-0075: the nodes a diff touches, the definitions it removes, then the callers of each touched node."""
     by_file = defaultdict(list)
+    also = defaultdict(list)  # T-0102: file -> (line, node) of a body's block there, from another file (`also`)
     for n, d in graph.nodes(data=True):
         by_file[d["source_file"]].append(n)
+        for place in d.get("also", ()):
+            rel, line = place.rsplit(":L", 1)
+            also[rel].append((int(line), n))
     touched, gone = set(), defaultdict(set)
     for file, hunks in _changes(rev).items():
         nodes = by_file.get(file, [])
         bodies = [(_line(graph, n), int(graph.nodes[n]["end"]), n) for n in nodes if graph.nodes[n].get("end")]
+        if also[file] and (ROOT / file).is_file():  # a joined Rust `impl T`: its block is its class's, as in the core
+            lines = (ROOT / file).read_bytes().decode("utf-8", "replace").splitlines()
+            bodies += [(line, core.extent(lines, line), n) for line, n in also[file]]
         classes = [b for b in bodies if graph.nodes[b[2]]["kind"] == "class"]
         whole = next((n for n in nodes if graph.nodes[n]["kind"] == "file"), None)
         for start, added, removed in hunks:
