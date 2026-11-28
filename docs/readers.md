@@ -220,6 +220,7 @@ A quirk the query cannot express is a `shortcut:` in its section here. A languag
   - `shortcut:` a Swift file that does not parse is not named on stderr (`tolerant`); to name it if a host's garbage shows.
   - `shortcut:` a protocol's `init` and property requirements are no declarations (`init` a common name, a property often stored), so a call through one is linked as before; to capture them if a host's calls through a protocol's property stay ambiguous (T-0081).
   - `shortcut:` an `extension Outer.Inner`'s methods are `Inner.m` (its last name), where the type's own are `Outer.Inner.m`, and a type nested in an `extension Outer` is `Inner` (none on libsignal); to take the extension's whole path if a host's `explain` needs them together.
+  - `shortcut:` an extension's methods in another file than their type are contained by their file, not by the type's class (libsignal: 123; T-0102 joins Rust's `@extension` only, BACKLOG.md); to contain them by the class declared once under their `@receiver` if a host's `explain T` needs them.
 - **Sample host**: libsignal (docs/sample-hosts.md).
 
 ## Kotlin
