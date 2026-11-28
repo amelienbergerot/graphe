@@ -1047,6 +1047,30 @@ def test_affected_gives_a_method_removed_from_a_joined_impl_to_the_struct_s_clas
     assert "touched (1):\n  b.rs: Point:1\n" in r.stdout, r.stdout
     assert "removed (no longer in the graph):\n  a.rs: old\n" in r.stdout, r.stdout
     assert "\n  b.rs: main:3\n" in r.stdout.split("Point (b.rs:1):")[1], r.stdout
+    _commit(host)  # after the second review: a line between two joined `impl`s is the file's, not the class's
+    _write(host, "a.rs", "impl Point {\n    fn new() {}\n}\nconst LIMIT: u32 = 3;\nimpl Point {\n    fn last() {}\n}\n")
+    _commit(host)
+    _write(host, "a.rs", "impl Point {\n    fn new() {}\n}\nconst LIMIT: u32 = 4;\nimpl Point {\n    fn last() {}\n}\n")
+    r = _run(host, "affected")
+    assert r.returncode == 0 and "touched (1):\n  a.rs\n" in r.stdout, r.stdout
+
+
+def test_a_joined_impl_s_comment_and_texts_are_its_class_s(tmp_path: Path):
+    """T-0102, after the review: the `impl Display for Point` of `a.rs` joined the `struct Point` of `b.rs`: the ticket
+    its comment cites, and the text it displays, are that class's."""
+    host = _host(tmp_path, {
+        "graphe.toml": "displayed_text = '\\btr\\(\"([^\"]*)\"'\n",
+        "T-0042 Point shown.md": "# Point shown\n",
+        "b.rs": "struct Point {}\n",
+        "a.rs": "// T-0042: shown in the logs\nimpl Display for Point {\n    fn fmt() {\n        tr(\"a point\");\n    }\n}\n",
+    }, tracked=".")
+    r = _run(host, "build")
+    assert r.returncode == 0, r.stderr
+    graph = json.loads((host / "graphe" / "graphe.json").read_bytes())
+    point = next(n for n in graph["nodes"] if n["id"] == "b_rs_point")
+    assert point["also"] == ["a.rs:L2"] and point.get("texts") == ["a point"], point
+    assert any(e["source"] == "b_rs_point" and e["target"] == "ticket_t_0042" and "cites" in e["relations"]
+               for e in graph["links"]), [e for e in graph["links"] if "cites" in e["relations"]]
 
 
 def test_affected_reads_a_diff_with_a_form_feed_and_a_removed_top_level_line(tmp_path: Path):

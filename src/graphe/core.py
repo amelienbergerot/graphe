@@ -265,13 +265,28 @@ def enrich(graph: nx.DiGraph, root: Path, listed: set[str] | None = None) -> Non
                 d["notes"] = note
             if d["kind"] in BODIES:
                 bodies[n] = (rel, start, end)
+    # T-0102: a body's blocks in other files, `also` (`file:Lline`: a Rust `impl T` joined to its `struct T`), its lines
+    # and texts its own, its comment searched for the tickets it cites.
+    others: list[tuple[str, str, int, int]] = []  # (node, file, start, end)
+    for n, d in graph.nodes(data=True):
+        for place in d.get("also", ()) if n in bodies else ():
+            rel, start = place.rsplit(":L", 1)
+            if (lines := file_lines.get(rel)) is not None:
+                start = int(start)
+                end = extent(lines, start)
+                others.append((n, rel, start, end))
+                found = [t.replace('\\"', '"') for t in displays.findall("\n".join(lines[start - 1:end]))] \
+                    if displays else []
+                if found:
+                    d["texts"] = d.get("texts", []) + found
+    spans = [(n, *b) for n, b in bodies.items()] + others
 
     # Each line has its owner: the smallest body that contains it - the
     # branch of a command rather than the function that dispatches (its
     # calls too: an extension's takeovers, T-0008). The head line is not a
     # use.
     owners: dict[str, dict[int, str]] = defaultdict(dict)
-    for n, (rel, start, end) in sorted(bodies.items(), key=lambda b: b[1][2] - b[1][1], reverse=True):
+    for n, rel, start, end in sorted(spans, key=lambda s: s[3] - s[2], reverse=True):
         for i in range(start + 1, end + 1):
             owners[rel][i] = n
 
@@ -350,19 +365,19 @@ def enrich(graph: nx.DiGraph, root: Path, listed: set[str] | None = None) -> Non
     _link_values(graph, uses)
     keys = _key_patterns(root)
     if keys:
-        _link_keys(graph, keys, file_lines, bodies, file_id)
-    _link_documents(graph, root, bodies, file_lines, listed)
+        _link_keys(graph, keys, file_lines, spans, file_id)
+    _link_documents(graph, root, bodies, others, file_lines, listed)
 
 
 def _link_keys(graph: nx.DiGraph, keys: tuple[re.Pattern, re.Pattern, re.Pattern | None],
-               file_lines: dict[str, list[str]], bodies: dict[str, tuple[str, int, int]],
+               file_lines: dict[str, list[str]], spans: list[tuple[str, str, int, int]],
                file_id: dict[str, str]) -> None:
     """T-0047: a keyed link (`sends`), from the body that names a key to the code that answers it: what the
     answering line calls, else its body (not its file). Two keys match when equal, `*` for each parameter."""
     names, answers, parameters = keys
     # The head line too: a one-line arrow (`f = () => api("zones")`) names on it.
     holders: dict[str, dict[int, str]] = defaultdict(dict)
-    for n, (rel, start, end) in sorted(bodies.items(), key=lambda b: b[1][2] - b[1][1], reverse=True):
+    for n, rel, start, end in sorted(spans, key=lambda s: s[3] - s[2], reverse=True):
         for i in range(start, end + 1):
             holders[rel][i] = n
     called: dict[str, list[str]] = defaultdict(list)
@@ -460,8 +475,8 @@ def _cited(pattern: re.Pattern, text: str) -> set[str]:
     return {m.group(0) for m in pattern.finditer(text) if m.group(0)}
 
 
-def _link_documents(graph: nx.DiGraph, root: Path, bodies: dict, texts: dict[str, list[str]],
-                    listed: set[str] | None) -> None:
+def _link_documents(graph: nx.DiGraph, root: Path, bodies: dict, others: list[tuple[str, str, int, int]],
+                    texts: dict[str, list[str]], listed: set[str] | None) -> None:
     """T-0010: each Markdown file of the host (`[documents] patterns` restricts them) is a document. One whose
     name starts with an identifier is a ticket, unless an issue is (T-0095); it is cited by the code and by the
     documents and issues that contain it.
@@ -510,6 +525,11 @@ def _link_documents(graph: nx.DiGraph, root: Path, bodies: dict, texts: dict[str
         lines = texts.get(rel, []) if somewhere.get(rel, True) else []
         cited = _cited(pattern, "\n".join(lines[start - 1:end])) | _cited(pattern, graph.nodes[n].get("notes", ""))
         for ident in sorted(cited):
+            if ident in tickets:
+                _add_link(graph, n, tickets[ident], "cites", f"{rel}:{start}", "EXTRACTED")
+    for n, rel, start, end in others:  # T-0102: a body's blocks in other files, each with its comment
+        lines = texts.get(rel, [])
+        for ident in sorted(_cited(pattern, "\n".join(lines[start - 1:end])) | _cited(pattern, notes(lines, start))):
             if ident in tickets:
                 _add_link(graph, n, tickets[ident], "cites", f"{rel}:{start}", "EXTRACTED")
     # The tickets a document cites, and the functions it names: a name borne by a single body.
