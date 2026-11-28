@@ -11,13 +11,15 @@ the innermost definition that contains it; a function in
 a `@class` is its method; a method's class is its `@receiver`, or else the innermost `@class` that contains it; a
 `@class` in a `@class` is `Outer.Inner` (T-0043), its methods `Outer.Inner.m`. `@qualifier` on a send is what it is
 sent on (Rust's `T::f()`, Java's and Kotlin's `C.f()`): its last name, if it is a path of names. `@extension` on a
-`@class` (Rust's `impl`): a class the file only extends, the host's only if another capture declares it. `@abstract`
+`@class` (Rust's `impl`): a class the file only extends, the host's only if another capture declares it, and joined
+to that declaration when one file holds it (T-0102). `@abstract`
 (T-0081): a method without a body, Java's abstract or an interface's, a Swift protocol's requirement. `@base` on a
 `@reference`: a base list's, its heir the `@receiver` (Swift's `extension B: P`), or else the class that holds it.
 
 - a node per file, function, method (`Class.method`), abstract (`Class.method`), class and action; the definitions of
   one kind and name in a file are one
-  (Rust's `struct T` and its `impl T`, Java's overloads); the ids carry the extension (`a_t_go`);
+  (Rust's `struct T` and its `impl T`, Java's overloads), and a class a file only extends is no node when one other
+  file declares it: its methods are that class's (T-0102); the ids carry the extension (`a_t_go`);
 - every link a call, a send or a reference makes is by the name alone (INFERRED), and only when the name has a single definition in the
   language (or family: C/C++, Java/Kotlin): a call or a send to a function or a method (an `apart` language, PHP: a
   call to a function, a send to a method), a reference to a class. A send never links a common name, unless its
@@ -38,7 +40,7 @@ import functools
 import os
 import re
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
@@ -718,6 +720,7 @@ def contribute(language: Language, project) -> dict:
                       "confidence": "EXTRACTED" if sure else "INFERRED", "source_file": rel,
                       "source_location": f"L{line}", "context": ""})
 
+    read_files = []  # (rel, the file's id, its definitions, the id of each that has its node, the uses)
     files = []  # (rel, the file's id, the id of each definition, the uses)
     marked = []  # the generated files (T-0079)
     callables: dict[str, list[str]] = defaultdict(list)  # bare name -> function and method ids
@@ -733,6 +736,10 @@ def contribute(language: Language, project) -> dict:
             results = list(pool.map(functools.partial(_read_named, language.name, project.root), rels))
     else:
         results = [_read_file(language, project.root, rel) for rel in rels]
+    # T-0102: a class a file only extends joins the class of that whole name, when one file declares it: no node of its
+    # own, its methods and uses that class's (Rust's `impl T` apart from its `struct T`). Declared in several files
+    # (libsignal's 26 `Error`s) or in none (`impl Tr for Vec<X>`), it stays its file's class.
+    once = Counter(d.name for r in results if r for d in r[0] if d.kind == "class" and not d.extension)
     for rel, result in zip(rels, results, strict=True):
         if result is None:
             print(f"graphe: {rel} does not parse ({language.name}): skipped", file=sys.stderr)
@@ -741,11 +748,17 @@ def contribute(language: Language, project) -> dict:
         if generated:
             marked.append(rel)
         fid = node(_id(rel), rel.rsplit("/", 1)[-1], "file", rel, 1, rel)
-        held = {d: node(f"{fid}_{d.kind}_{_id(d.name)}" if d.kind in ("action", "abstract") else f"{fid}_{_id(d.name)}",
-                        d.name if d.kind in ("class", "action") else f"{d.name}()", d.kind, rel, d.line, d.name)
-                for d in definitions}
+        own = {d: node(f"{fid}_{d.kind}_{_id(d.name)}" if d.kind in ("action", "abstract") else f"{fid}_{_id(d.name)}",
+                       d.name if d.kind in ("class", "action") else f"{d.name}()", d.kind, rel, d.line, d.name)
+               for d in definitions if not (d.extension and once[d.name] == 1)}
+        read_files.append((rel, fid, definitions, own, uses))
+    declaration = {d.name: i for *_, own, _ in read_files for d, i in own.items() if d.kind == "class" and not d.extension}
+    for rel, fid, definitions, own, uses in read_files:
+        held = {d: own.get(d) or declaration[d.name] for d in definitions}
         in_file = {d.name: held[d] for d in definitions if d.kind == "class"}
         for d in definitions:
+            if d not in own:
+                continue  # joined: its class has its node, its links, elsewhere
             # by the bare name a use carries: `Inner` for `Outer.Inner`, `m` for `T.m`; no call reaches an action
             if d.kind != "action":
                 (classes if d.kind == "class" else callables)[d.name.rsplit(".", 1)[-1]].append(held[d])
@@ -753,7 +766,8 @@ def contribute(language: Language, project) -> dict:
                 declared.add(d.name.rsplit(".", 1)[-1])
             if d.kind in ("method", "abstract"):
                 methods[tuple(d.name.rsplit(".", 2)[-2:])].append(held[d])
-            # a method's class holds it when it is defined in the same file (Go's type is often in another one)
+            # a method's class holds it when it is defined in the same file (Go's type is often in another one), or
+            # when its file's extension joined it (T-0102)
             cls = d.name.rsplit(".", 1)[0] if d.kind in ("method", "abstract") else None
             link(in_file.get(cls, fid), held[d], "contains", rel, d.line)
         files.append((rel, fid, held, uses))

@@ -32,7 +32,7 @@ Every language's query captures the same names; a query is written from the `tag
 | `@receiver` | Inside a `@method`: its type, when the method is declared outside it (Go's `func (r *T) M()`, Swift's `extension T`, Kotlin's extension function `fun T.m()`). |
 | `@call` | A bare call `f()`, with `@name` the name called. |
 | `@send` | A call on a receiver `x.m()`, a package `pkg.F()` or a path `T::f()`, with `@name` the method's name. |
-| `@extension` | On a `@class` that only extends a type (Rust's `impl`): the class is the host's only if another capture declares it, in any file (`struct`, `enum`, `trait`). |
+| `@extension` | On a `@class` that only extends a type (Rust's `impl`): the class is the host's only if another capture declares it, in any file (`struct`, `enum`, `trait`). Declared in one file, the extension's class is no node: it joins that declaration, which contains its methods, and a reference reaches that one class (T-0102); declared in several files, or in none, it stays its file's class. |
 | `@qualifier` | Inside a `@send`, optional: what it is sent on (`T` of `a::T::f()`, `C` of `C.f()`; Rust, Java, Kotlin). Its last name is kept when it is a path of names, generic arguments dropped (`Vec::<u8>`); `f().g()` and `new C().g()` have none. |
 | `@reference` | A use of a class that is not a call (`new C()`, `extends C`, Go's `T{}`), with `@name` the class. |
 | `@abstract` | A method without a body, with its `@name` (T-0081): Java's abstract or an interface's method, a Swift protocol's `func` requirement. Named `Class.method` as a method. |
@@ -122,7 +122,7 @@ A quirk the query cannot express is a `shortcut:` in its section here. A languag
   - `tolerant`: grammar 0.24.2 rejects a lifetime first in a trait object (`Box<dyn 's + FnOnce(..)>`), 1 of libsignal's 612 files; read all the same, it loses no definition (T-0040).
 - **Limits**:
   - `shortcut:` a macro's arguments are tokens to the grammar: a call inside `assert_eq!`, `vec![]`, `format!` is not a use (libsignal: 8604 macro invocations, BACKLOG.md); to parse a token tree as expressions when it parses.
-  - `shortcut:` the classes of one name are one node per file only: a `struct T` and its `impl` in another file are two classes, so `T { .. }` is ambiguous (libsignal: 605 of 3250); `impl<T> Tr for T` draws a class `T`, `impl Tr for Vec<X>` a class `Vec` (BACKLOG.md); to merge a class's nodes across files.
+  - An `impl T` in another file than its `struct T` joins it (T-0102): its methods are contained by the struct's class, and `T { .. }` reaches it (libsignal: class names in several files 510 -> 306, ambiguous `T { .. }` 605 -> 403). `shortcut:` a name several files declare (libsignal's 26 `Error`s, in 26 modules) keeps each `impl` its file's class, and `impl<T> Tr for T` still draws a class `T`, `impl Tr for Vec<X>` a class `Vec`; to read the `use` paths if a host's references to such a name stay ambiguous (a dedicated reader's work).
   - `shortcut:` a std type the host also declares is taken for the host's: libsignal's own `struct Duration` takes about 42 of its 50 `Duration::from_millis` sites, std's; to read the `use`s if a host's `callers` suffer.
   - `shortcut:` `Self::f()` names no class, so it is linked by `f` alone; to take the `impl`'s type if a host's `explain` needs it. `KeyPair::generate` stays ambiguous: 6 `struct KeyPair` each define it (the modules are no classes).
   - `shortcut:` a Rust file that does not parse is not named on stderr (`tolerant`); to name it if a host's garbage shows.
