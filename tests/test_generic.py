@@ -790,24 +790,32 @@ def test_a_qualifier_naming_a_host_class_narrows_the_candidates_to_its_methods(t
 
 def test_an_extension_in_another_file_joins_the_one_class_declared_under_its_name(tmp_path: Path):
     """T-0102: an `impl T` in another file than its `struct T` is no class node of its own: its methods are contained by
-    the struct's class, and `T { .. }` is linked. Two `struct Line` leave the `impl Line` its file's, as before, and a
-    type the host only extends (`impl From<X> for HashMap`) too."""
+    their file and, by name, by the struct's class, and `T { .. }` is linked. Two `struct Line` leave the `impl Line`
+    its file's, as before, and a trait's `impl`, which may extend another crate's type of that name
+    (`impl Tr for std::time::Duration`) or a type parameter (`impl<T> Tr for T`), too."""
     project = Project(tmp_path, {
-        "src/a.rs": "impl Point { fn new() {} }\n",  # before its declaration, in the files' order
+        "src/a.rs": "impl Point { fn new() {} }\nimpl Display for Point { fn fmt() {} }\n",  # before its declaration
         "src/b.rs": "struct Point {}\nfn main() { Point { x: 1 }; Line { y: 2 }; }\n",
         "src/c.rs": "struct Line {}\n",
         "src/d.rs": "struct Line {}\n",
         "src/e.rs": "impl Line { fn length() {} }\nimpl From<X> for HashMap<K, V> { fn from() {} }\n",
+        "src/f.rs": "struct Duration {}\nstruct T;\n",
+        "src/g.rs": "impl Ms for std::time::Duration { fn ms() {} }\nimpl<T: Clone> Tr for T { fn go() {} }\n",
     })
     rust = generic.contribute(RUST, project)
     ids = {n["id"] for n in rust["nodes"]}
     assert {n["id"] for n in rust["nodes"] if n["kind"] == "class"} == {
-        "src_b_rs_point", "src_c_rs_line", "src_d_rs_line", "src_e_rs_line", "src_e_rs_hashmap"}
+        "src_b_rs_point", "src_c_rs_line", "src_d_rs_line", "src_e_rs_line", "src_e_rs_hashmap", "src_f_rs_duration",
+        "src_f_rs_t", "src_g_rs_duration", "src_g_rs_t"}
     assert all(e["source"] in ids and e["target"] in ids for e in rust["links"])
-    contains = {(e["source"], e["target"]) for e in rust["links"] if e["relation"] == "contains"}
-    assert ("src_b_rs_point", "src_a_rs_point_new") in contains
-    assert ("src_e_rs_line", "src_e_rs_line_length") in contains
-    assert ("src_e_rs_hashmap", "src_e_rs_hashmap_from") in contains
+    contains = {(e["source"], e["target"], e["confidence"]) for e in rust["links"] if e["relation"] == "contains"}
+    assert {c for c in contains if c[1] == "src_a_rs_point_new"} == {
+        ("src_a_rs", "src_a_rs_point_new", "EXTRACTED"), ("src_b_rs_point", "src_a_rs_point_new", "INFERRED")}
+    assert ("src_b_rs_point", "src_a_rs_point_fmt", "INFERRED") in contains
+    assert ("src_e_rs_line", "src_e_rs_line_length", "EXTRACTED") in contains
+    assert ("src_e_rs_hashmap", "src_e_rs_hashmap_from", "EXTRACTED") in contains
+    assert ("src_g_rs_duration", "src_g_rs_duration_ms", "EXTRACTED") in contains
+    assert ("src_g_rs_t", "src_g_rs_t_go", "EXTRACTED") in contains
     references = {(e["source"], e["target"]) for e in rust["links"] if e["relation"] == "references"}
     assert references == {("src_b_rs_main", "src_b_rs_point")}
 

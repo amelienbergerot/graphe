@@ -12,14 +12,14 @@ a `@class` is its method; a method's class is its `@receiver`, or else the inner
 `@class` in a `@class` is `Outer.Inner` (T-0043), its methods `Outer.Inner.m`. `@qualifier` on a send is what it is
 sent on (Rust's `T::f()`, Java's and Kotlin's `C.f()`): its last name, if it is a path of names. `@extension` on a
 `@class` (Rust's `impl`): a class the file only extends, the host's only if another capture declares it, and joined
-to that declaration when one file holds it (T-0102). `@abstract`
-(T-0081): a method without a body, Java's abstract or an interface's, a Swift protocol's requirement. `@base` on a
+to that declaration when one file holds it (T-0102), unless `@outside` (`impl<T> Tr for T`). `@abstract` (T-0081): a method without a body, Java's abstract or an interface's, a Swift protocol's requirement. `@base` on a
 `@reference`: a base list's, its heir the `@receiver` (Swift's `extension B: P`), or else the class that holds it.
 
 - a node per file, function, method (`Class.method`), abstract (`Class.method`), class and action; the definitions of
   one kind and name in a file are one
   (Rust's `struct T` and its `impl T`, Java's overloads), and a class a file only extends is no node when one other
-  file declares it: its methods are that class's (T-0102); the ids carry the extension (`a_t_go`);
+  file declares it: its file and, by name, that class contain its methods (T-0102); the ids carry the extension
+  (`a_t_go`);
 - every link a call, a send or a reference makes is by the name alone (INFERRED), and only when the name has a single definition in the
   language (or family: C/C++, Java/Kotlin): a call or a send to a function or a method (an `apart` language, PHP: a
   call to a function, a send to a method), a reference to a class. A send never links a common name, unless its
@@ -72,6 +72,7 @@ class Definition(NamedTuple):
     name: str  # `f`, `T.m`, `T`, `liste`
     line: int
     extension: bool = False  # a class this file only extends (Rust's `impl T`, `impl Tr for Vec<X>`), declares nowhere
+    outside: bool = False  # an extension of no type of the host (Rust's `impl<T> Tr for T`), never joined (T-0102)
 
 
 class Use(NamedTuple):
@@ -141,6 +142,11 @@ GO = Language("go", {".go": (tree_sitter.Language(tree_sitter_go.language()), GO
     tolerant=True)
 
 # The functions of a trait without a body (`fn sides(&self);`) are not captured: they would make each name ambiguous.
+# An `impl` is `@extension`; one of a type parameter (`impl<T> Tr for T`) or of a path into the standard library
+# (`impl Tr for std::time::Duration`) is `@outside` too, as it extends no type of the host (T-0102).
+# shortcut: another crate's type is not told from the host's (`impl Tr for uuid::Uuid`, libsignal's 12 joined to its
+# FFI `struct Uuid`), its crates and the host's alike; to read Cargo's workspace if a host's joins suffer.
+_RS_PATH = "(scoped_type_identifier path: (_) @path name: (type_identifier) @name)"
 RUST_QUERY = """
 (function_item name: (identifier) @name) @function
 [(struct_item name: (type_identifier) @name)
@@ -155,13 +161,18 @@ RUST_QUERY = """
     (type_identifier) @name
     (generic_type type: (type_identifier) @name)
     (scoped_type_identifier name: (type_identifier) @name)])]) @class @extension
+(impl_item type_parameters: (type_parameters (type_parameter name: (type_identifier) @parameter))
+  type: [(type_identifier) @name (reference_type type: (type_identifier) @name)]
+  (#eq? @parameter @name)) @class @extension @outside
+(impl_item type: [_PATH (generic_type type: _PATH) (reference_type type: [_PATH (generic_type type: _PATH)])]
+  (#match? @path "^(std|core|alloc)(::|$)")) @class @extension @outside
 (call_expression function: (identifier) @name) @call
 (call_expression function: (field_expression field: (field_identifier) @name)) @send
 (call_expression function: (scoped_identifier path: (_)? @qualifier name: (identifier) @name)) @send
 (struct_expression name: [
   (type_identifier) @name
   (scoped_type_identifier name: (type_identifier) @name)]) @reference
-"""
+""".replace("_PATH", _RS_PATH)
 
 # The common names: the standard library's and the usual crates' (tokio, futures, http) that one function of
 # libsignal would collect from every `Vec::with_capacity`, `std::future::ready`, `f.debug_struct(..).field` (T-0032,
@@ -583,14 +594,18 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
     if root.has_error and not language.tolerant:
         raise SyntaxError(file)
     generated = _marked(root, original)  # erasure keeps every length: the tree's offsets hold in `original`
-    found = []  # (start, end, role, name node, receiver, node)
+    # (start, end, role, name) -> (start, end, role, name node, receiver, node, ...): a node two patterns capture is one,
+    # `@outside` if either says so (Rust's `impl<T> Tr for T` is an `impl` too)
+    found: dict[tuple[int, int, str, int], tuple] = {}
     for _, captures in tree_sitter.QueryCursor(_query(grammar, text)).matches(root):
         role = next(r for r in DEFINITIONS + USES if r in captures)
         node, name = captures[role][0], captures["name"][0]
         if name.is_missing:  # a name the grammar inserted to recover: C++'s `enum : int {..}` (T-0034)
             continue
-        found.append((node.start_byte, node.end_byte, role, name, captures.get("receiver", [None])[0], node,
-                      captures.get("qualifier", [None])[0], "extension" in captures, "base" in captures))
+        key = (node.start_byte, node.end_byte, role, name.start_byte)
+        foreign = "outside" in captures or key in found and found[key][-1]
+        found[key] = (*key[:3], name, captures.get("receiver", [None])[0], node, captures.get("qualifier", [None])[0],
+                      "extension" in captures, "base" in captures, foreign)
     definitions, uses = [], []
     # A file's definitions of one kind and name are one: Rust's `struct T` and its `impl T`, Java's overloads.
     # shortcut: the line (and the extent) is the first one's; to give the node every line if `explain --source`
@@ -602,8 +617,9 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
     bare = None  # the last action without a body, and its node: it leads to the case that follows it
     # By position, an outer node before the inner one it starts with (`f(g())`), a definition before a use there.
     declared = set()  # the (kind, name) a capture other than an `@extension` defines
-    for start, end, role, name_node, receiver, node, qualifier, extension, base in sorted(
-            found, key=lambda f: (f[0], -f[1], f[2] in USES)):
+    outside = set()  # the (kind, name) an `@outside` extends
+    for start, end, role, name_node, receiver, node, qualifier, extension, base, foreign in sorted(
+            found.values(), key=lambda f: (f[0], -f[1], f[2] in USES)):
         while stack and stack[-1][0] <= start:
             stack.pop()
         name, line = name_node.text.decode("utf-8", "replace"), name_node.start_point[0] + 1
@@ -635,6 +651,8 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
             definitions.append(by_kind_name[kind, name])
         if not extension:
             declared.add((kind, name))
+        if foreign:
+            outside.add((kind, name))
         if bare and kind == "action" and bare[0].name != name:
             following = bare[1].next_named_sibling
             while following is not None and following.type == "comment":
@@ -647,7 +665,8 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
             bare = (by_kind_name[kind, name], node) if empty else None
         stack.append((end, by_kind_name[kind, name]))
     # marked once the whole file is read: its `struct T` may follow its `impl T`
-    final = {d: d._replace(extension=(d.kind, d.name) not in declared) for d in definitions}
+    final = {d: d._replace(extension=(d.kind, d.name) not in declared, outside=(d.kind, d.name) in outside)
+             for d in definitions}
     return list(final.values()), [u._replace(owner=final.get(u.owner)) for u in uses], generated
 
 
@@ -736,10 +755,11 @@ def contribute(language: Language, project) -> dict:
             results = list(pool.map(functools.partial(_read_named, language.name, project.root), rels))
     else:
         results = [_read_file(language, project.root, rel) for rel in rels]
-    # T-0102: a class a file only extends joins the class of that whole name, when one file declares it: no node of its
-    # own, its methods and uses that class's (Rust's `impl T` apart from its `struct T`).
-    # shortcut: declared in several files (libsignal's 26 `Error`s) or in none (`impl Tr for Vec<X>`), it stays its
-    # file's class, no import telling which `Error` it extends; to read Rust's `use` if a host's `T { .. }` suffer.
+    # T-0102: a class a file only extends (Rust's `impl T`, `impl Tr for T`) joins the class of that whole name, when
+    # one file declares it: no node of its own, its uses that class's, its methods contained by that class (by name)
+    # and by their file. One `@outside` (`impl<T> Tr for T`, `impl Tr for std::time::Duration`) stays its file's class.
+    # shortcut: declared in several files (libsignal's 26 `Error`s) or in none, it stays its file's class too, no
+    # import telling which `Error` it extends; to read Rust's `use` if a host's `T { .. }` suffer.
     declaring = Counter(d.name for r in results if r for d in r[0] if d.kind == "class" and not d.extension)
     for rel, result in zip(rels, results, strict=True):
         if result is None:
@@ -751,12 +771,13 @@ def contribute(language: Language, project) -> dict:
         fid = node(_id(rel), rel.rsplit("/", 1)[-1], "file", rel, 1, rel)
         own = {d: node(f"{fid}_{d.kind}_{_id(d.name)}" if d.kind in ("action", "abstract") else f"{fid}_{_id(d.name)}",
                        d.name if d.kind in ("class", "action") else f"{d.name}()", d.kind, rel, d.line, d.name)
-               for d in definitions if not (d.extension and declaring[d.name] == 1)}
+               for d in definitions if not (d.extension and not d.outside and declaring[d.name] == 1)}
         read_files.append((rel, fid, definitions, own, uses))
     declaration = {d.name: i for *_, own, _ in read_files for d, i in own.items() if d.kind == "class" and not d.extension}
     for rel, fid, definitions, own, uses in read_files:
         held = {d: own.get(d) or declaration[d.name] for d in definitions}
-        in_file = {d.name: held[d] for d in definitions if d.kind == "class"}
+        in_file = {d.name: i for d, i in own.items() if d.kind == "class"}
+        joined = {d.name for d in definitions if d not in own}
         for d in definitions:
             if d not in own:
                 continue  # joined: its class has its node, its links, elsewhere
@@ -767,10 +788,12 @@ def contribute(language: Language, project) -> dict:
                 declared.add(d.name.rsplit(".", 1)[-1])
             if d.kind in ("method", "abstract"):
                 methods[tuple(d.name.rsplit(".", 2)[-2:])].append(held[d])
-            # a method's class holds it when it is defined in the same file (Go's type is often in another one), or
-            # when its file's extension joined it (T-0102)
+            # a method's class holds it when it is defined in the same file (Go's type is often in another one); the
+            # class its file's extension joined holds it too, by name (T-0102)
             cls = d.name.rsplit(".", 1)[0] if d.kind in ("method", "abstract") else None
             link(in_file.get(cls, fid), held[d], "contains", rel, d.line)
+            if cls in joined:
+                link(declaration[cls], held[d], "contains", rel, d.line, sure=False)
         files.append((rel, fid, held, uses))
     functions = {n["id"] for n in nodes if n["kind"] == "function"}
     declarations = {n["id"] for n in nodes if n["kind"] == "abstract"}

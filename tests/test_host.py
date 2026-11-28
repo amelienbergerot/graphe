@@ -1034,6 +1034,21 @@ def test_affected_lists_the_definitions_of_a_deleted_file_and_a_method_removed_f
     assert "removed (no longer in the graph):\n  a b.py: n\n  r.rb: cree\n  vieux.py: ancien\n" in r.stdout, r.stdout
 
 
+def test_affected_gives_a_method_removed_from_a_joined_impl_to_the_struct_s_class(tmp_path: Path):
+    """T-0102, after the review: the `impl Point` of `a.rs` joined the `struct Point` of `b.rs`, which holds the
+    lines between its methods there: a method removed among them touches `Point`, whose users are then listed."""
+    host = _host(tmp_path, {}, tracked=".")
+    _write(host, "b.rs", "struct Point {}\n\nfn main() {\n    Point { x: 1 };\n}\n")
+    _write(host, "a.rs", "impl Point {\n    fn new() {}\n\n    fn old() {}\n\n    fn last() {}\n}\n")
+    _commit(host)
+    _write(host, "a.rs", "impl Point {\n    fn new() {}\n\n    fn last() {}\n}\n")
+    r = _run(host, "affected")
+    assert r.returncode == 0, r.stderr
+    assert "touched (1):\n  b.rs: Point:1\n" in r.stdout, r.stdout
+    assert "removed (no longer in the graph):\n  a.rs: old\n" in r.stdout, r.stdout
+    assert "\n  b.rs: main:3\n" in r.stdout.split("Point (b.rs:1):")[1], r.stdout
+
+
 def test_affected_reads_a_diff_with_a_form_feed_and_a_removed_top_level_line(tmp_path: Path):
     """T-0075, after the review: a page break (`^L`) is a line of its own; a top-level line removed after a function
     is the file's, not the function's."""

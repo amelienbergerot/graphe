@@ -987,7 +987,17 @@ def affected(graph: nx.DiGraph, rev: str, depth: int) -> int:
     for file, hunks in _changes(rev).items():
         nodes = by_file.get(file, [])
         bodies = [(_line(graph, n), int(graph.nodes[n]["end"]), n) for n in nodes if graph.nodes[n].get("end")]
-        classes = [b for b in bodies if graph.nodes[b[2]]["kind"] == "class"]
+        # T-0102: a class of another file that contains methods of this one (Rust's joined `impl T`) holds the lines
+        # from the first to the last. shortcut: not the `impl`'s own extent, so a method removed before the first or
+        # after the last is its file's; to give the class each file's extent if a host's `affected` misses one.
+        held = defaultdict(list)
+        for start, end, n in bodies:
+            for c in graph.predecessors(n):
+                if graph.nodes[c]["kind"] == "class" and graph.nodes[c]["source_file"] != file and \
+                        "contains" in graph[c][n]["relations"]:
+                    held[c] += [start, end]
+        bodies += [(min(lines), max(lines), c) for c, lines in held.items()]
+        classes =[b for b in bodies if graph.nodes[b[2]]["kind"] == "class"]
         whole = next((n for n in nodes if graph.nodes[n]["kind"] == "file"), None)
         for start, added, removed in hunks:
             # a document's prose ("function of ...") defines nothing
