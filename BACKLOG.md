@@ -83,7 +83,7 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   the graph sees, most of the 17 others inside a macro. Parsing a token tree
   as expressions when it parses would recover them.
 - **A method declared in another file than its class is contained by its
-  file.** (libsignal, sample host, 2026-11-28, T-0102) Measuring T-0102: a
+  file.** (libsignal and protobuf, sample hosts, 2026-11-28, T-0102) Measuring T-0102: a
   method by `@receiver` (Swift's `extension T`, Kotlin's `fun T.f()`, C++'s
   `T::f` in a `.cc`) whose class one other file declares is contained by its
   own file, not by that class: libsignal's Swift 123, its Kotlin and Java

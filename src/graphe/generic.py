@@ -737,9 +737,10 @@ def contribute(language: Language, project) -> dict:
     else:
         results = [_read_file(language, project.root, rel) for rel in rels]
     # T-0102: a class a file only extends joins the class of that whole name, when one file declares it: no node of its
-    # own, its methods and uses that class's (Rust's `impl T` apart from its `struct T`). Declared in several files
-    # (libsignal's 26 `Error`s) or in none (`impl Tr for Vec<X>`), it stays its file's class.
-    once = Counter(d.name for r in results if r for d in r[0] if d.kind == "class" and not d.extension)
+    # own, its methods and uses that class's (Rust's `impl T` apart from its `struct T`).
+    # shortcut: declared in several files (libsignal's 26 `Error`s) or in none (`impl Tr for Vec<X>`), it stays its
+    # file's class, no import telling which `Error` it extends; to read Rust's `use` if a host's `T { .. }` suffer.
+    declaring = Counter(d.name for r in results if r for d in r[0] if d.kind == "class" and not d.extension)
     for rel, result in zip(rels, results, strict=True):
         if result is None:
             print(f"graphe: {rel} does not parse ({language.name}): skipped", file=sys.stderr)
@@ -750,7 +751,7 @@ def contribute(language: Language, project) -> dict:
         fid = node(_id(rel), rel.rsplit("/", 1)[-1], "file", rel, 1, rel)
         own = {d: node(f"{fid}_{d.kind}_{_id(d.name)}" if d.kind in ("action", "abstract") else f"{fid}_{_id(d.name)}",
                        d.name if d.kind in ("class", "action") else f"{d.name}()", d.kind, rel, d.line, d.name)
-               for d in definitions if not (d.extension and once[d.name] == 1)}
+               for d in definitions if not (d.extension and declaring[d.name] == 1)}
         read_files.append((rel, fid, definitions, own, uses))
     declaration = {d.name: i for *_, own, _ in read_files for d, i in own.items() if d.kind == "class" and not d.extension}
     for rel, fid, definitions, own, uses in read_files:
