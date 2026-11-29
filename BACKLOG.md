@@ -232,12 +232,38 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   extension files' other functions but turn a test class's methods into
   functions (the error node holds the whole class); a newer grammar, when
   one is published, or erasing the trailing comma (`erased`).
-- **A file's gtest tests are one function.** (protobuf, sample host,
-  2026-11-19, T-0034) `TEST_F(Suite, Name) { .. }` parses as a function
-  `TEST_F`: protobuf's 4824 tests are one `TEST_F`, `TEST`, `TEST_P` or
-  `TYPED_TEST` per file, so `callers` says `TEST_F` where grep says the test
-  name. Naming a test by its suite and name (`Suite.Name`) would take a
-  query of its own for a macro call with a body.
+- **141 of protobuf's gtest tests are no function of their name.** (protobuf,
+  sample host, 2026-11-29, T-0105) Looking for each `TEST*(Suite, Name)` grep
+  finds as a node `Suite.Name`: 4735 of 4876 are functions; 7 are methods
+  `MapFieldStateTest.MapFieldStateTest.Clear`... (`map_field_test.cc`: the
+  grammar's recovery puts them in that class's body, so a call `Clear()`
+  reaches them as it reaches a method), 134 are no definition
+  (in an error node, among them `arena_unittest.cc` 29, `text_format_unittest.cc` 28,
+  `map_field_test.cc` 7, `memory_align_test.cc` 13), their calls their
+  file's or the enclosing definition's. Found by comparing grep's matches
+  with `read()`'s definitions, file by file. What cuts each file's parse is
+  not looked for: a macro the grammar does not know, likely; to erase it
+  (`erased`) once named, if a host's `explain` of such a test is needed.
+- **The core takes a gtest test's `Name` for its name.** (protobuf, sample
+  host, 2026-11-29, T-0105) The generic reader reaches a function by its
+  whole name, so no call reaches a test `Suite.Name`; but the core and the
+  CLI take a node's last name (cli.py's `_unattributed`, `_missed`,
+  `_called`, the generated files' report; core.py's `bearers`). On protobuf,
+  `explain` of a test `S.TestAny` counts the 36 Python calls to the
+  generated `TestAny` as "calls named `TestAny` the graph could not
+  attribute" (5 names, 50 sites, `outside`), `_called` says such a test is
+  called, and `testing/protobuf_test.md`'s `NoArena` (a parameter's value)
+  `names` `FieldWithArenaTest.NoArena`. Found by diffing `unattributed` and
+  the `names` links before and after T-0105. The core giving a function its
+  whole name, as the generic reader does, would avoid it (no other
+  reader's function has a dot in its name; a method `C.m` keeps `m`).
+- **A host's own gtest wrapper is one function per file.** (protobuf, sample
+  host, 2026-11-29, T-0105) protobuf's `PB_TEST(Suite, Name)` and
+  `PB_TEST_F` (51 and 23, `src/google/protobuf/testing/protobuf_test.h`)
+  wrap gtest's: the generic reader names gtest's five macros only, so each
+  file's `PB_TEST` tests are one function `PB_TEST`, as gtest's were before
+  T-0105. Found by counting every `*TEST*(` grep finds at a line's start.
+  A host setting naming its test macros (`graphe.toml`) would avoid it.
 - **Only its author can install the tool.** (All hosts, 2026-11-18, the
   user's request) The install depends on a local clone, an editable
   `uv tool install` and PowerShell (README); ADR 0001 says "for a single
@@ -316,6 +342,16 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 Settled by tickets (2026-11-29):
 
+- **A file's gtest tests are one function.** [T-0105] (protobuf, sample host,
+  2026-11-19, T-0034) `TEST_F(Suite, Name) { .. }` parses as a function
+  `TEST_F`: protobuf's 4824 tests are one `TEST_F`, `TEST`, `TEST_P` or
+  `TYPED_TEST` per file, so `callers` says `TEST_F` where grep says the test
+  name. Naming a test by its suite and name (`Suite.Name`) would take a
+  query of its own for a macro call with a body.
+  T-0105: such a definition is the function `Suite.Name` (`@suite`), owning
+  its calls; on protobuf the 259 functions `TEST*` give way to 4735
+  functions `Suite.Name` and 7 methods, 0 dangling; the 134 others, in error
+  nodes, are an entry of their own (Open).
 - **Java's anonymous classes lose their methods to the enclosing class.**
   [T-0103] (protobuf, sample host, 2026-11-19, T-0033) The 325 methods of an
   anonymous class (`new Runnable() { public void run() {..} }`) are the
