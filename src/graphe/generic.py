@@ -13,7 +13,8 @@ a `@class` is its method; a method's class is its `@receiver`, or else the inner
 sent on (Rust's `T::f()`, Java's and Kotlin's `C.f()`): its last name, if it is a path of names. `@extension` on a
 `@class` (Rust's `impl`): a class the file only extends, the host's only if another capture declares it, and joined
 to that declaration when one file holds it (T-0102), unless `@outside` (`impl<T> Tr for T`), which no reference
-reaches either. `@abstract` (T-0081): a method without a body, Java's abstract or an interface's, a Swift protocol's
+reaches either; an `@outside` `@class` that extends nothing is named by a type it is not (Java's anonymous class,
+T-0103), no reference's target nor a qualifier's class. `@abstract` (T-0081): a method without a body, Java's abstract or an interface's, a Swift protocol's
 requirement. `@base` on a `@reference`: a base list's, its heir the `@receiver` (Swift's `extension B: P`), or else the class that holds it.
 
 - a node per file, function, method (`Class.method`), abstract (`Class.method`), class and action; the definitions of
@@ -202,7 +203,12 @@ RUST = Language("rust", {".rs": (tree_sitter.Language(tree_sitter_rust.language(
     tolerant=True)
 
 # A method without a body, abstract or an interface's, is `@abstract` (T-0081), a native one none (its body is in C or
-# Rust, libsignal's JNI); a constructor is the method `C.C`.
+# Rust, libsignal's JNI); a constructor is the method `C.C`. An anonymous class's body (T-0103) is a `@class` named by
+# the type it builds, `A.Runnable` in `A`, `@outside` as no type of the host: no reference reaches it, the `new`
+# before its body stays the enclosing definition's. shortcut: two anonymous `Runnable`s of a class are one, and one with
+# a nested class `A.Runnable`; to number them if a host's `explain` needs them apart. shortcut: the type it builds is
+# no base of it, so its methods override nothing (protobuf: 12 `overrides` lost, `AllocatedBuffer`'s own anonymous
+# subclass); to make it a `@base` of the body if a host's calls through a declaration stay ambiguous.
 JAVA_QUERY = """
 [(class_declaration name: (identifier) @name)
  (interface_declaration name: (identifier) @name)
@@ -211,6 +217,10 @@ JAVA_QUERY = """
 (method_declaration name: (identifier) @name body: (block)) @method
 ((method_declaration name: (identifier) @name !body) @abstract (#not-match? @abstract "\\\\bnative\\\\b"))
 (constructor_declaration name: (identifier) @name) @method
+(object_creation_expression type: [
+  (type_identifier) @name
+  (scoped_type_identifier (type_identifier) @name .)
+  (generic_type [(type_identifier) @name (scoped_type_identifier (type_identifier) @name .)])] (class_body) @class @outside)
 (method_invocation !object name: (identifier) @name) @call
 (method_invocation object: (_) @qualifier name: (identifier) @name) @send
 (object_creation_expression type: [
@@ -444,8 +454,10 @@ SWIFT = Language("swift", {".swift": (tree_sitter.Language(tree_sitter_swift.lan
 
 # Kotlin (T-0038): the grammar ships no `tags.scm`, the query is ours. A class, an interface, an enum and an `object`
 # are classes; a companion object is none, its functions its class's. A function is captured as a direct child of a
-# file or of a type's body, so an anonymous object's (`object : Runnable { override fun run() }`) and a local one are
-# none, their calls their enclosing function's. shortcut: an abstract one (no body) is none, where Java's is
+# file or of a type's body, an anonymous object's too: `object : Runnable { }` in `A` is the class `A.Runnable`, by its
+# first supertype, as Java's anonymous class (T-0103); a bare `object { }` and a local function are none, their calls
+# their enclosing function's. shortcut: an anonymous object outside any class is the bare `Runnable`; to name it by its
+# file if a host's `explain` confuses it. shortcut: an abstract one (no body) is none, where Java's is
 # `@abstract` (T-0081): a Kotlin implementation of a Java interface overrides it (its supertypes are `@base`), a Kotlin
 # interface's function has no declaration; to capture it if a host's Kotlin calls through an interface stay ambiguous.
 # An extension function
@@ -466,11 +478,15 @@ _KT_FUNCTION = ("[(function_declaration . name: (identifier) @name (function_bod
                 "(function_declaration (modifiers) . name: (identifier) @name (function_body)) "
                 "(function_declaration (type_parameters) . name: (identifier) @name (function_body)) "
                 "(secondary_constructor \"constructor\" @name)]")
+_KT_SPECIFIERS = (f"(delegation_specifier {_KT_TYPE})", f"(delegation_specifier (constructor_invocation {_KT_TYPE}))",
+                  f"(delegation_specifier (explicit_delegation {_KT_TYPE}))")
 KOTLIN_QUERY = f"""
 [(class_declaration name: (identifier) @name) (object_declaration name: (identifier) @name)] @class
 (source_file {_KT_FUNCTION} @function)
 (class_declaration [(class_body {_KT_FUNCTION} @function) (enum_class_body {_KT_FUNCTION} @function)])
 [(object_declaration (class_body {_KT_FUNCTION} @function)) (companion_object (class_body {_KT_FUNCTION} @function))]
+(object_literal (delegation_specifiers . [{" ".join(_KT_SPECIFIERS)}]) (class_body) @class @outside)
+(object_literal (delegation_specifiers) (class_body {_KT_FUNCTION} @function))
 (function_declaration {_KT_RECEIVER} . name: (identifier) @name (function_body)) @function
 (function_declaration (nullable_type {_KT_RECEIVER}) . name: (identifier) @name (function_body)) @function
 (call_expression (identifier) @name (#not-match? @name "^[A-Z]")) @call
@@ -478,11 +494,10 @@ KOTLIN_QUERY = f"""
 (call_expression (navigation_expression . (_) @qualifier (identifier) @name .) (#not-match? @name "^[A-Z]")) @send
 (call_expression (navigation_expression (identifier) @name .) (#match? @name "^[A-Z]")) @reference
 """ + "".join(
-    # a base list (T-0081) but an anonymous object's (`object : Listener`), whose methods are no class's own
+    # a base list (T-0081) but an anonymous object's (`object : Listener`), as Java's anonymous class (T-0103)
     f"({parent} (delegation_specifiers {specifier} @reference{'' if parent == 'object_literal' else ' @base'}))\n"
     for parent in ("class_declaration", "object_declaration", "companion_object", "object_literal")
-    for specifier in (f"(delegation_specifier {_KT_TYPE})", f"(delegation_specifier (constructor_invocation {_KT_TYPE}))",
-                      f"(delegation_specifier (explicit_delegation {_KT_TYPE}))"))
+    for specifier in _KT_SPECIFIERS)
 
 # The common names: `get` (78 sends, `CompletableFuture.get`, linked to `TestingIntBox.get`), `toString` (32), `map`
 # (31, mostly a collection's, linked to `RequestResult.map`) and `hashCode`, measured on libsignal (T-0038, `check`);
@@ -618,8 +633,6 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
     # A file's definitions of one kind and name are one: Rust's `struct T` and its `impl T`, Java's overloads.
     # shortcut: the line (and the extent) is the first one's; to give the node every line if `explain --source`
     # needs the others. A class in a class is `Outer.Inner` (T-0043), so `X.Builder` and `Y.Builder` stay apart.
-    # shortcut: an anonymous class is no class, its methods the enclosing class's (`A.run`); to make its body a
-    # `@class` if a host needs them apart.
     by_kind_name: dict[tuple[str, str], Definition] = {}
     stack: list[tuple[int, Definition]] = []  # the open definitions: (their end, them)
     bare = None  # the last action without a body, and its node: it leads to the case that follows it
@@ -800,7 +813,7 @@ def contribute(language: Language, project) -> dict:
             # reference an `@outside` (`impl<T> Tr for T` is no host's `struct T`)
             if d.kind != "action" and not (d.kind == "class" and d.outside):
                 (classes if d.kind == "class" else callables)[d.name.rsplit(".", 1)[-1]].append(held[d])
-            if d.kind == "class" and not d.extension:
+            if d.kind == "class" and not d.extension and not d.outside:  # Java's anonymous `Runnable` is no host's
                 declared.add(d.name.rsplit(".", 1)[-1])
             if d.kind in ("method", "abstract"):
                 methods[tuple(d.name.rsplit(".", 2)[-2:])].append(held[d])

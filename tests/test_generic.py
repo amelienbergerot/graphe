@@ -196,9 +196,9 @@ def test_java_overloads_are_one_method_and_a_scoped_type_is_its_last_name():
                     ("reference", "MessageOrBuilder", 12, "AOrBuilder")}
 
 
-def test_a_java_nested_class_is_outer_dot_inner_and_an_anonymous_ones_methods_are_its_enclosing_classs():
+def test_a_java_nested_class_is_outer_dot_inner():
     """protobuf (T-0043): each generated message's `Builder` is `Message.Builder`, else the `Builder`s of one file are
-    one class; an anonymous class is still no class (a `shortcut:`)."""
+    one class; an anonymous class is named by its type in its enclosing class (T-0103)."""
     definitions, uses = _read(JAVA, "src/Outer.java", """        class Outer {
             void m() { new Inner(); new Runnable() { public void run() { go(); } }; }
 
@@ -213,12 +213,58 @@ def test_a_java_nested_class_is_outer_dot_inner_and_an_anonymous_ones_methods_ar
 
         class Top {}
         """)
-    assert definitions == {("class", "Outer", 1), ("method", "Outer.m", 2), ("method", "Outer.run", 2),
+    assert definitions == {("class", "Outer", 1), ("method", "Outer.m", 2), ("class", "Outer.Runnable", 2),
+                           ("method", "Outer.Runnable.run", 2),
                            ("class", "Outer.Inner", 4), ("method", "Outer.Inner.m", 5),
                            ("class", "Outer.Inner.Deeper", 7), ("method", "Outer.Inner.Deeper.Deeper", 8),
                            ("class", "Top", 13)}
     assert uses == {("reference", "Inner", 2, "Outer.m"), ("reference", "Runnable", 2, "Outer.m"),
-                    ("call", "go", 2, "Outer.run"), ("call", "helper", 5, "Outer.Inner.m")}
+                    ("call", "go", 2, "Outer.Runnable.run"), ("call", "helper", 5, "Outer.Inner.m")}
+
+
+def test_an_anonymous_class_is_named_by_its_type_in_its_enclosing_class_and_is_no_reference_target(tmp_path: Path):
+    """protobuf (T-0103): `new Runnable() { .. }` in `A` is the class `A.Runnable`, its methods its own; two of one
+    class are one, generic or qualified; Kotlin's `object : Runnable` the same, and a bare `object { }` stays none. The
+    built type's references stay the enclosing method's and linked to the host's interface, not to the anonymous class."""
+    definitions, uses = _read(JAVA, "src/A.java", """\
+        class A { void f() { new Runnable() { public void run() { g(); } }; } }
+        class B {
+            Comparator<X> c = new java.util.Comparator<X>() { public int compare(X a, X b) { return 0; } };
+            void h() { new Runnable() { public void run() {} }; }
+        }
+        """)
+    assert definitions == {("class", "A", 1), ("method", "A.f", 1), ("class", "A.Runnable", 1),
+                           ("method", "A.Runnable.run", 1), ("class", "B", 2), ("class", "B.Comparator", 3),
+                           ("method", "B.Comparator.compare", 3), ("method", "B.h", 4), ("class", "B.Runnable", 4),
+                           ("method", "B.Runnable.run", 4)}
+    assert ("call", "g", 1, "A.Runnable.run") in uses and ("reference", "Runnable", 1, "A.f") in uses
+    assert ("reference", "Comparator", 3, "B") in uses
+
+    definitions, uses = _read(KOTLIN, "src/k.kt", """\
+        class K {
+            fun f() {
+                val r = object : Runnable, B() {
+                    override fun run() { g() }
+                }
+                val s = object {
+                    fun bare() { h() }
+                }
+            }
+        }
+        """)
+    assert definitions == {("class", "K", 1), ("method", "K.f", 2), ("class", "K.Runnable", 3),
+                           ("method", "K.Runnable.run", 4)}
+    assert ("call", "g", 4, "K.Runnable.run") in uses and ("call", "h", 7, "K.f") in uses
+    assert ("reference", "Runnable", 3, "K.f") in uses
+
+    project = Project(tmp_path, {
+        "src/Listener.java": "interface Listener { void on(); }\n",
+        "src/A.java": "class A {\n    void f() {\n        new Listener() { public void on() {} };\n    }\n}\n",
+        "src/B.java": "class B {\n    Listener l = new Listener() { public void on() {} };\n}\n",
+    })
+    java = generic.contribute(JAVA, project)
+    assert {(e["source"], e["target"]) for e in java["links"] if e["relation"] == "references"} == {
+        ("src_a_java_a_f", "src_listener_java_listener"), ("src_b_java_b", "src_listener_java_listener")}
 
 
 def test_a_cpp_method_defined_outside_its_class_is_named_by_its_innermost_scope():
@@ -493,8 +539,8 @@ def test_a_swift_defer_or_a_standard_function_libsignal_shadows_is_no_call():
 
 def test_a_kotlin_class_its_methods_and_its_calls():
     """libsignal (T-0038): a class, an interface, an enum and an `object` are classes, a companion object's functions
-    its class's; a secondary constructor is the method `C.constructor`; an abstract function, an anonymous object's
-    and a local one are no definitions. `b()` is a call, `x.c()`, `y?.z()` and `this.m()` are sends; a call to a
+    its class's; a secondary constructor is the method `C.constructor`; an anonymous object is named by its type
+    (T-0103); an abstract function and a local one are no definitions. `b()` is a call, `x.c()`, `y?.z()` and `this.m()` are sends; a call to a
     capitalised name, `D(..)`, `Foo.Bar(..)`, `Array<Int>(..)`, and a supertype are references by the last name."""
     definitions, uses = _read(KOTLIN, "src/c.kt", """\
         class C(val x: Int) : B(), P, a.Q<Int> {
@@ -526,11 +572,12 @@ def test_a_kotlin_class_its_methods_and_its_calls():
         fun top() { listOf(1).map { it.u() }; Array<Int>(1) { 0 } }
         """)
     assert definitions == {("class", "C", 1), ("method", "C.constructor", 2), ("method", "C.m", 5),
+                           ("class", "C.Runnable", 7), ("method", "C.Runnable.run", 8),
                            ("method", "C.s", 13), ("class", "P", 16), ("method", "P.w", 18), ("class", "O", 20),
                            ("method", "O.o", 21), ("class", "E", 23), ("method", "E.e", 25), ("function", "top", 27)}
     assert uses == {("reference", "B", 1, "C"), ("reference", "P", 1, "C"), ("reference", "Q", 1, "C"),
                     ("call", "b", 3, "C.constructor"), ("send", "c", 6, "C.m"), ("send", "z", 6, "C.m"),
-                    ("reference", "Bar", 6, "C.m"), ("reference", "Runnable", 7, "C.m"), ("send", "m", 8, "C.m"),
+                    ("reference", "Bar", 6, "C.m"), ("reference", "Runnable", 7, "C.m"), ("send", "m", 8, "C.Runnable.run"),
                     ("reference", "D", 10, "C.m"), ("send", "k", 10, "C.m"), ("send", "s", 13, "C.s"),
                     ("reference", "P", 20, "O"), ("call", "listOf", 27, "top"), ("send", "map", 27, "top"),
                     ("send", "u", 27, "top"), ("reference", "Array", 27, "top")}
