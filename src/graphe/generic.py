@@ -407,9 +407,9 @@ PHP = Language("php", {".php": (tree_sitter.Language(tree_sitter_php.language_ph
 # operator and subscript requirements are no declarations, and a stored property's initial value or observers
 # (`didSet`) call from the class; to capture them if a host's `explain` needs them. shortcut: an operator's id is its
 # name's slug made unique (`C.==` and `C.!=` both `c___`, the second read `_2`); to name them by words if a host's
-# saved ids move. A protocol's `func` requirement is
-# `@abstract` (T-0081), and a base list, a type's, a protocol's or an extension's, is `@base`. shortcut: an `init`
-# and a property requirement are none, `init` a common name and a property often stored; to capture them if a host's calls through a protocol's property stay ambiguous.
+# saved ids move. A protocol's `func` requirement is `@abstract` (T-0081), and a base list, a type's, a protocol's or
+# an extension's, is `@base`. shortcut: an `init` and a property requirement are none, `init` a common name and a
+# property often stored; to capture them if a host's calls through a protocol's property stay ambiguous.
 # shortcut: a call to a capitalised name (`C(..)`, `Foo.Bar(..)`) is a reference to that type, a lower-case one
 # a call, Swift's naming convention; to tell them apart by their definitions if a host breaks it. shortcut: the grammar
 # reads `defer { }` as a call `defer`, and the standard `withUnsafePointer(to:)` and `withUnsafeMutablePointer(to:)`

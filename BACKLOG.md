@@ -355,7 +355,6 @@ Settled by tickets (2026-11-29):
   function's statements is a `@local` definition (no send reaches it), an
   operator the method `T.==`, a subscript `T.subscript`; on libsignal 39
   definitions more, 64 call sites moved to them, 4 wrong links lost.
-
 - **Java's anonymous classes lose their methods to the enclosing class.**
   [T-0103] (protobuf, sample host, 2026-11-19, T-0033) The 325 methods of an
   anonymous class (`new Runnable() { public void run() {..} }`) are the
