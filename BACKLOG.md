@@ -238,7 +238,7 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `MapFieldStateTest.MapFieldStateTest.Clear`... (`map_field_test.cc`: the
   grammar's recovery puts them in that class's body, so a call `Clear()`
   reaches them as it reaches a method), 134 are no definition
-  (in an error node: `arena_unittest.cc` 29, `text_format_unittest.cc` 28,
+  (in an error node, among them `arena_unittest.cc` 29, `text_format_unittest.cc` 28,
   `map_field_test.cc` 7, `memory_align_test.cc` 13), their calls their
   file's or the enclosing definition's. Found by comparing grep's matches
   with `read()`'s definitions, file by file. What cuts each file's parse is
