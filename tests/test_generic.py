@@ -542,6 +542,83 @@ def test_a_swift_extension_is_no_class_its_methods_are_its_types():
     assert uses == {("reference", "P", 1, None), ("call", "s", 2, "Bar.k"), ("send", "init", 3, "Bar.init")}
 
 
+def test_a_swift_nested_function_owns_its_calls():
+    """T-0104: a `func` in a function, a method or a closure is a definition, the owner of its body's calls (libsignal's
+    `check` in `ChatServiceTests.swift`): in a type, its method (the generic reader's rule); elsewhere, a function."""
+    definitions, uses = _read(SWIFT, "Sources/n.swift", """\
+        class C {
+            func m() {
+                func check(_ x: Int) { g() }
+                if true { func inner() { h() } }
+                k()
+            }
+        }
+        func top() { func nested() { z() } }
+        extension D { func em() { func en() { y() } } }
+        """)
+    assert definitions == {("class", "C", 1), ("method", "C.m", 2), ("method", "C.check", 3), ("method", "C.inner", 4),
+                           ("function", "top", 8), ("function", "nested", 8), ("method", "D.em", 9),
+                           ("function", "en", 9)}
+    assert uses == {("call", "g", 3, "C.check"), ("call", "h", 4, "C.inner"), ("call", "k", 5, "C.m"),
+                    ("call", "z", 8, "nested"), ("call", "y", 9, "en")}
+
+
+def test_a_swift_operator_and_subscript_are_methods():
+    """T-0104: an operator is the method named by its operator (`T.==`), in a type or an extension, a function at the
+    file's level (libsignal's `internal func ==`); a subscript is the method `T.subscript`; each owns its calls."""
+    definitions, uses = _read(SWIFT, "Sources/o.swift", """\
+        struct T: Equatable {
+            static func == (a: T, b: T) -> Bool { eq() }
+            static prefix func - (a: T) -> T { neg() }
+            subscript(i: Int) -> Int { get { at() } set { put() } }
+            func f() -> [Int] { [] }
+        }
+        extension D { static func <=> (a: D, b: D) -> Bool { cmp() }
+            subscript(i: Int) -> Int { at() } }
+        func != (a: T, b: T) -> Bool { ne() }
+        """)
+    assert definitions == {("class", "T", 1), ("method", "T.==", 2), ("method", "T.-", 3),
+                           ("method", "T.subscript", 4), ("method", "T.f", 5), ("method", "D.<=>", 7),
+                           ("method", "D.subscript", 8), ("function", "!=", 9)}
+    assert uses == {("reference", "Equatable", 1, "T"), ("call", "eq", 2, "T.=="), ("call", "neg", 3, "T.-"),
+                    ("call", "at", 4, "T.subscript"), ("call", "put", 4, "T.subscript"), ("call", "cmp", 7, "D.<=>"),
+                    ("call", "at", 8, "D.subscript"), ("call", "ne", 9, "!=")}
+
+
+def test_a_swift_nested_function_is_no_member(tmp_path: Path):
+    """T-0104, libsignal: its test's nested `check` is no member of `ChatServiceTests`, so `client.check()` and
+    `ChatServiceTests.check()` still reach `Client.check` alone, and it overrides no protocol's `check`; a bare
+    `check()` is a candidate by name: beside `Client.check`, ambiguous."""
+    project = Project(tmp_path / "nested", {
+        "Sources/client.swift": """\
+            protocol Checking {
+                func check()
+            }
+            class Client: Checking {
+                func check() {}
+            }
+            """,
+        "Tests/t.swift": """\
+            class ChatServiceTests: Checking {
+                func testIt() {
+                    func check() { client.check() }
+                    check()
+                    ChatServiceTests.check()
+                }
+            }
+            """,
+    })
+    swift = generic.contribute(SWIFT, project)
+    links = {(e["source"], e["target"], e["relation"]) for e in swift["links"]}
+    nested, client = "tests_t_swift_chatservicetests_check", "sources_client_swift_client_check"
+    assert {(s, t) for s, t, r in links if r == "calls"} == {
+        (nested, client), ("tests_t_swift_chatservicetests_testit", client)}
+    assert {(s, t) for s, t, r in links if r == "overrides"} == {
+        (client, "sources_client_swift_abstract_checking_check")}
+    assert {(s["text"], s["verdict"]) for s in swift["sites"]} == {
+        ("client.check", "ours?"), ("check", "ambiguous"), ("ChatServiceTests.check", "ours?")}
+
+
 def test_a_swift_defer_or_a_standard_function_libsignal_shadows_is_no_call():
     """T-0037: the grammar reads `defer { }` as a call `defer`; the standard `withUnsafePointer(to:)` (24 on
     libsignal) would be linked to libsignal's method of that name."""

@@ -18,6 +18,8 @@ T-0103), no reference's target nor a qualifier's class. `@abstract` (T-0081): a 
 requirement. `@base` on a `@reference`: a base list's, its heir the `@receiver` (Swift's `extension B: P`), or else the class that holds it.
 `@suite` on a `@function` (T-0105): a name its `@name` is qualified by, gtest's `TEST_F(S, A)` the function `S.A`, no
 other capture of its node's; no call reaches it, a function being reached by its whole name.
+`@local` on a `@function` (T-0104): one in a function (Swift's nested `func`), no member, so no send's candidate, no
+`C.f()`'s, overriding nothing; a bare call reaches it by name.
 
 - a node per file, function, method (`Class.method`), abstract (`Class.method`), class and action; the definitions of
   one kind and name in a file are one
@@ -78,6 +80,7 @@ class Definition(NamedTuple):
     extension: bool = False  # a class this file only extends (Rust's `impl T`, `impl Tr for Vec<X>`), declares nowhere
     outside: bool = False  # an extension of no type of the host (Rust's `impl<T> Tr for T`), never joined (T-0102)
     lines: tuple[int, ...] = ()  # the line of each capture it merges (two `impl T` of a file), T-0102
+    local: bool = False  # a function in a function (Swift's nested `func`), no member: only a bare call reaches it
 
 
 class Use(NamedTuple):
@@ -397,11 +400,16 @@ PHP = Language("php", {".php": (tree_sitter.Language(tree_sitter_php.language_ph
 # method is captured as a direct child of its body, the only way to tell a type's from an extension's; `init` is
 # `C.init`, a computed property `var p: T { .. }` the method `C.p` (577 on libsignal, whose 670 calls would be their
 # class's; reading `x.p` is no call, so it has no caller). A type is named by its last name, generic or not.
-# shortcut: a nested function, an operator (`static func ==`) and a subscript are no definitions, and a stored
-# property's initial value or observers (`didSet`) call from the class; to capture them if a host's `explain` needs
-# them. A protocol's `func` requirement is `@abstract` (T-0081), and a base list, a type's, a protocol's or an
-# extension's, is `@base`. shortcut: an `init` and a property requirement are none, `init` a common name and a property
-# often stored; to capture them if a host's calls through a protocol's property stay ambiguous.
+# T-0104: an operator is the method named by it (`C.==`, a function at the file's level), a subscript the method
+# `C.subscript`, and a `func` in a function, a method or a closure a definition, owning its calls: in a type its
+# method (`C.check`), elsewhere a function, by the generic reader's rules (an extension is no class), and `@local`,
+# no member. An operator and a subscript have no caller: `a == b` and `x[i]` are no calls. shortcut: a protocol's
+# operator and subscript requirements are no declarations, and a stored property's initial value or observers
+# (`didSet`) call from the class; to capture them if a host's `explain` needs them. shortcut: an operator's id is its
+# name's slug made unique (`C.==` and `C.!=` both `c___`, the second read `_2`); to name them by words if a host's
+# saved ids move. A protocol's `func` requirement is `@abstract` (T-0081), and a base list, a type's, a protocol's or
+# an extension's, is `@base`. shortcut: an `init` and a property requirement are none, `init` a common name and a
+# property often stored; to capture them if a host's calls through a protocol's property stay ambiguous.
 # shortcut: a call to a capitalised name (`C(..)`, `Foo.Bar(..)`) is a reference to that type, a lower-case one
 # a call, Swift's naming convention; to tell them apart by their definitions if a host breaks it. shortcut: the grammar
 # reads `defer { }` as a call `defer`, and the standard `withUnsafePointer(to:)` and `withUnsafeMutablePointer(to:)`
@@ -413,14 +421,24 @@ _SW_EXTENDED = _SW_LAST.format(c="receiver")
 _SW_TYPE = _SW_LAST.format(c="name")
 _SW_FUNCTION = ("[(function_declaration name: (simple_identifier) @name body: (_)) "
                 "(init_declaration \"init\" @name body: (_)) "
+                "(subscript_declaration \"subscript\" @name) "
                 "(property_declaration name: (pattern bound_identifier: (simple_identifier) @name) "
                 "computed_value: (_))]")
+# an operator's name is a token of its own (`==`, a custom `<=>`), the grammar's `name:` its return type's too; a
+# predicate in an alternation would filter all its branches, so its patterns are apart
+_SW_OPERATOR = '(function_declaration name: _ @name body: (_))'
+_SW_IS_OPERATOR = '(#match? @name "^[-/=+!*%<>&|^~?.]+$")'
 SWIFT_QUERY = f"""
 [(class_declaration name: (type_identifier) @name) (protocol_declaration name: (type_identifier) @name)] @class
 (source_file (function_declaration name: (simple_identifier) @name body: (_)) @function)
+(statements (function_declaration name: (simple_identifier) @name body: (_)) @function @local)
 (class_declaration name: (type_identifier) body: [(class_body {_SW_FUNCTION} @function)
                                                    (enum_class_body {_SW_FUNCTION} @function)])
 (class_declaration name: {_SW_EXTENDED} body: (class_body {_SW_FUNCTION} @method))
+(source_file {_SW_OPERATOR} @function {_SW_IS_OPERATOR})
+(class_declaration name: (type_identifier) body: [(class_body {_SW_OPERATOR} @function)
+                                                   (enum_class_body {_SW_OPERATOR} @function)] {_SW_IS_OPERATOR})
+(class_declaration name: {_SW_EXTENDED} body: (class_body {_SW_OPERATOR} @method) {_SW_IS_OPERATOR})
 (call_expression (simple_identifier) @name
  (#not-match? @name "^([A-Z]|(defer|withUnsafePointer|withUnsafeMutablePointer)$)")) @call
 (call_expression (simple_identifier) @name (#match? @name "^[A-Z]")) @reference
@@ -639,7 +657,8 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
         key = (node.start_byte, node.end_byte, role, name.start_byte)
         foreign = "outside" in captures or key in found and found[key][-1]
         found[key] = (*key[:3], name, captures.get("receiver", [None])[0], node, captures.get("qualifier", [None])[0],
-                      "extension" in captures, "base" in captures, captures.get("suite", [None])[0], foreign)
+                      "extension" in captures, "base" in captures, "local" in captures,
+                      captures.get("suite", [None])[0], foreign)
     # a `@suite`'s definition (gtest's `TEST_F(S, A)`, T-0105) is its node's only one: not the function `TEST_F` too
     suited = {key[:3] for key, f in found.items() if f[-2] is not None}
     found = {key: f for key, f in found.items() if key[:3] not in suited or f[-2] is not None}
@@ -653,8 +672,9 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
     # By position, an outer node before the inner one it starts with (`f(g())`), a definition before a use there.
     declared = set()  # the (kind, name) a capture other than an `@extension` defines
     inside = set()  # the (kind, name) a capture other than an `@outside` defines: `impl T` beside `impl Tr for std::T`
+    members = set()  # the (kind, name) a capture other than a `@local` defines: a method beside a nested namesake
     lines: dict[tuple[str, str], list[int]] = defaultdict(list)
-    for start, end, role, name_node, receiver, node, qualifier, extension, base, suite, foreign in sorted(
+    for start, end, role, name_node, receiver, node, qualifier, extension, base, local, suite, foreign in sorted(
             found.values(), key=lambda f: (f[0], -f[1], f[2] in USES)):
         while stack and stack[-1][0] <= start:
             stack.pop()
@@ -689,6 +709,8 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
             definitions.append(by_kind_name[kind, name])
         if not extension:
             declared.add((kind, name))
+        if not local:
+            members.add((kind, name))
         # an `@outside` block is no line of its class's (T-0102). shortcut: its methods merge with the file's others all
         # the same (`T.from` of `impl From<T> for std::T` beside `impl T`); to name them apart if a host's do.
         if not foreign:
@@ -707,7 +729,8 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
         stack.append((end, by_kind_name[kind, name]))
     # marked once the whole file is read: its `struct T` may follow its `impl T`
     final = {d: d._replace(extension=(d.kind, d.name) not in declared, outside=(d.kind, d.name) not in inside,
-                           lines=tuple(lines[d.kind, d.name])) for d in definitions}
+                           lines=tuple(lines[d.kind, d.name]), local=(d.kind, d.name) not in members)
+             for d in definitions}
     return list(final.values()), [u._replace(owner=final.get(u.owner)) for u in uses], generated
 
 
@@ -836,7 +859,8 @@ def contribute(language: Language, project) -> dict:
             if d.kind == "class" and not d.extension and not d.outside:  # Java's anonymous `Runnable` is no host's
                 declared.add(d.name.rsplit(".", 1)[-1])
             cls = d.name.rsplit(".", 1)[0] if d.kind in ("method", "abstract") else None
-            if cls and cls not in anonymous:  # an anonymous `Retriever`'s `get` is no `Retriever.get()` (T-0103)
+            # an anonymous `Retriever`'s `get` is no `Retriever.get()` (T-0103), a nested `check` no `C.check()` (T-0104)
+            if cls and cls not in anonymous and not d.local:
                 methods[tuple(d.name.rsplit(".", 2)[-2:])].append(held[d])
             # a method's class holds it when it is defined in the same file (Go's type is often in another one); the
             # class its file's extension joined holds it too, by name (T-0102)
@@ -848,6 +872,9 @@ def contribute(language: Language, project) -> dict:
         if n["id"] in also:
             n["also"] = also[n["id"]]
     functions ={n["id"] for n in nodes if n["kind"] == "function"}
+    # T-0104: a nested function is no member, no send's candidate. shortcut: a bare call reaches it by name from
+    # anywhere, its scope unread; to read the enclosing function's if a host's nested names make its calls ambiguous.
+    local_ids = {i for *_, held, _ in files for d, i in held.items() if d.local}
     declarations = {n["id"] for n in nodes if n["kind"] == "abstract"}
     # T-0081: a method overrides the declaration of its name in its class (Swift's protocol extension) or in a class
     # its base list names, when there is one: its class by its whole name (its bases gathered from all its files,
@@ -868,7 +895,7 @@ def contribute(language: Language, project) -> dict:
     overrides: dict[str, set[str]] = defaultdict(set)  # a method's id -> the declarations it overrides
     for rel, _, held, _ in files:
         for d, i in held.items():
-            if d.kind == "method":
+            if d.kind == "method" and not d.local:
                 cls, name = d.name.rsplit(".", 1)
                 for targets in [abstracts.get(d.name, [])] + [
                         [t for t in methods.get((base, name), []) if t in declarations] for base in sorted(bases[cls])]:
@@ -893,6 +920,8 @@ def contribute(language: Language, project) -> dict:
             if u.kind != "reference":
                 if language.apart:
                     ours = [t for t in ours if (t in functions) == (u.kind == "call")]
+                if u.kind == "send":
+                    ours = [t for t in ours if t not in local_ids]
                 ours = named or ours
                 # T-0081: a declaration settles a tie only: several definitions that all override it, or none
                 concrete = [t for t in ours if t not in declarations]
