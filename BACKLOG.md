@@ -218,14 +218,14 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   receiver's type, a dedicated reader's work (ADR 0003).
 - **A Kotlin file in the grammar's blind spots is skipped whole.**
   (protobuf, sample host, 2026-11-19, T-0038) `tree-sitter-kotlin` 1.1.0
-  reads neither a trailing comma in type parameters (`T : Any,` then `>`,
-  `ExtendableMessageExtensions.kt` and its lite twin) nor a soft keyword used
-  as a name (`by = "foo"`, the "evil names" tests `Proto2Test.kt`,
-  `Proto3Test.kt`, `Proto2LiteTest.kt`): 5 of protobuf's 23 Kotlin files are
-  skipped and named at each build. Being `tolerant` would keep the two
-  extension files' other functions but turn a test class's methods into
-  functions (the error node holds the whole class); a newer grammar, when
-  one is published, or erasing the trailing comma (`erased`).
+  does not read a soft keyword used as a name (`by = "foo"`, the "evil
+  names" tests `Proto2Test.kt`, `Proto3Test.kt`, `Proto2LiteTest.kt`): 3 of
+  protobuf's 23 Kotlin files are skipped and named at each build. Being
+  `tolerant` would turn a test class's methods into functions (the error
+  node holds the whole class); a newer grammar, when one is published. The
+  trailing comma in type parameters (`T : Any,` then `>`,
+  `ExtendableMessageExtensions.kt` and its lite twin) is erased since
+  T-0109: both are read.
 - **141 of protobuf's gtest tests are no function of their name.** (protobuf,
   sample host, 2026-11-29, T-0105) Looking for each `TEST*(Suite, Name)` grep
   finds as a node `Suite.Name`: 4735 of 4876 are functions; 7 are methods

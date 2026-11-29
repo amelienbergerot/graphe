@@ -538,7 +538,11 @@ KOTLIN = Language("kotlin", {".kt": (tree_sitter.Language(tree_sitter_kotlin.lan
     "toTypedArray", "joinToString", "contains", "isEmpty", "isNotEmpty", "set", "add", "addAll", "put",
     "clear", "copyOf", "copyOfRange", "contentEquals", "contentHashCode", "close", "split",
     "getOrNull", "getOrThrow", "getOrElse",
-    "onSuccess", "onFailure", "fold", "iterator", "next", "hasNext"}))
+    "onSuccess", "onFailure", "fold", "iterator", "next", "hasNext"}),
+    # The grammar (1.1.0) does not read a trailing comma before `>` (`T : Any,` then `>` on the next line): protobuf's
+    # `ExtendableMessageExtensions.kt` and its lite twin were skipped whole (T-0109). The comma is erased, as C#'s `#if`
+    # lines are; outside type arguments and parameters `,` is never followed by `>`, but in a string or a comment.
+    erased=re.compile(rb",(?=\s*>)"))
 
 # Java and Kotlin are one family (T-0042), as C and C++: a Kotlin call to its host's Java is linked, and the reverse.
 # Each file keeps its grammar and query; the common names are both lists. Not `tolerant`, as each was. shortcut: Java's
@@ -549,7 +553,7 @@ KOTLIN = Language("kotlin", {".kt": (tree_sitter.Language(tree_sitter_kotlin.lan
 # Kotlin definition so named (protobuf's generated `Any.unpack(X.class)` to its Kotlin `ProtoAny.unpack`, 3 links, 8
 # sites; Kotlin's `"s".toByteArray()` would be to a host's single Java `toByteArray`); to never reference Kotlin's
 # standard types, or to link a call to the other language's definitions only (BACKLOG.md), if a host's `callers` suffer.
-JVM = Language("java", {**JAVA.grammars, **KOTLIN.grammars}, JAVA.common | KOTLIN.common)
+JVM = Language("java", {**JAVA.grammars, **KOTLIN.grammars}, JAVA.common | KOTLIN.common, erased=KOTLIN.erased)
 
 
 # C and C++ (T-0034): the upstream `tags.scm` capture no call. A query pattern sees direct children only, so the
@@ -641,7 +645,7 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
     if language.erased:
         source = language.erased.sub(lambda m: b" " * len(m[0]), source)
     root = tree_sitter.Parser(grammar).parse(source).root_node
-    # shortcut: unless the language is `tolerant`, one error node skips the whole file (protobuf: 5 Kotlin files,
+    # shortcut: unless the language is `tolerant`, one error node skips the whole file (protobuf: 3 Kotlin files,
     # BACKLOG.md); to make it `tolerant` once measured on its host, or a newer grammar, when one is published.
     if root.has_error and not language.tolerant:
         raise SyntaxError(file)
