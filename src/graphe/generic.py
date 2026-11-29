@@ -577,7 +577,7 @@ CPP_QUERY = _C_DEFINITIONS.format(
 (function_definition declarator: (function_declarator declarator: (identifier) @_test
   parameters: (parameter_list . (parameter_declaration type: (type_identifier) @suite)
                               . (parameter_declaration type: (type_identifier) @name) .))
-  body: (_) (#any-of? @_test "TEST" "TEST_F" "TEST_P" "TYPED_TEST")) @function
+  body: (_) (#any-of? @_test "TEST" "TEST_F" "TEST_P" "TYPED_TEST" "TYPED_TEST_P")) @function
 """
 
 _C = tree_sitter.Language(tree_sitter_c.language())
