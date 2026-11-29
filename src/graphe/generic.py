@@ -16,6 +16,8 @@ to that declaration when one file holds it (T-0102), unless `@outside` (`impl<T>
 reaches either; an `@outside` `@class` that extends nothing is named by a type it is not (Java's anonymous class,
 T-0103), no reference's target nor a qualifier's class. `@abstract` (T-0081): a method without a body, Java's abstract or an interface's, a Swift protocol's
 requirement. `@base` on a `@reference`: a base list's, its heir the `@receiver` (Swift's `extension B: P`), or else the class that holds it.
+`@suite` on a `@function` (T-0105): a name its `@name` is qualified by, gtest's `TEST_F(S, A)` the function `S.A`, no
+other capture of its node's; no call reaches it, a function being reached by its whole name.
 
 - a node per file, function, method (`Class.method`), abstract (`Class.method`), class and action; the definitions of
   one kind and name in a file are one
@@ -571,6 +573,11 @@ CPP_QUERY = _C_DEFINITIONS.format(
 (call_expression function: (qualified_identifier name: [{_CPP_QUALIFIED.format(n=_CPP_CALL)}])) @send
 (new_expression type: [{_CPP_QUALIFIED.format(n=_CPP_TYPE)}]) @reference
 (base_class_clause [{_CPP_QUALIFIED.format(n=_CPP_TYPE)}]) @reference
+; gtest's `TEST_F(Suite, Name) {{..}}`, which parses as a function `TEST_F`: the function `Suite.Name` (T-0105)
+(function_definition declarator: (function_declarator declarator: (identifier) @test
+  parameters: (parameter_list . (parameter_declaration type: (type_identifier) @suite)
+                              . (parameter_declaration type: (type_identifier) @name) .))
+  body: (_) (#any-of? @test "TEST" "TEST_F" "TEST_P" "TYPED_TEST")) @function
 """
 
 _C = tree_sitter.Language(tree_sitter_c.language())
@@ -632,7 +639,10 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
         key = (node.start_byte, node.end_byte, role, name.start_byte)
         foreign = "outside" in captures or key in found and found[key][-1]
         found[key] = (*key[:3], name, captures.get("receiver", [None])[0], node, captures.get("qualifier", [None])[0],
-                      "extension" in captures, "base" in captures, foreign)
+                      "extension" in captures, "base" in captures, captures.get("suite", [None])[0], foreign)
+    # a `@suite`'s definition (gtest's `TEST_F(S, A)`, T-0105) is its node's only one: not the function `TEST_F` too
+    tests = {key[:3] for key, f in found.items() if f[-2] is not None}
+    found = {key: f for key, f in found.items() if key[:3] not in tests or f[-2] is not None}
     definitions, uses = [], []
     # A file's definitions of one kind and name are one: Rust's `struct T` and its `impl T`, Java's overloads.
     # shortcut: the line (and the extent) is the first one's; to give the node every line if `explain --source`
@@ -644,11 +654,13 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
     declared = set()  # the (kind, name) a capture other than an `@extension` defines
     inside = set()  # the (kind, name) a capture other than an `@outside` defines: `impl T` beside `impl Tr for std::T`
     lines: dict[tuple[str, str], list[int]] = defaultdict(list)
-    for start, end, role, name_node, receiver, node, qualifier, extension, base, foreign in sorted(
+    for start, end, role, name_node, receiver, node, qualifier, extension, base, suite, foreign in sorted(
             found.values(), key=lambda f: (f[0], -f[1], f[2] in USES)):
         while stack and stack[-1][0] <= start:
             stack.pop()
         name, line = name_node.text.decode("utf-8", "replace"), name_node.start_point[0] + 1
+        if suite is not None:
+            name = f"{suite.text.decode('utf-8', 'replace')}.{name}"
         if role in USES:
             used = source[start:name_node.end_byte].decode("utf-8", "replace")
             # a path of names only, its generic arguments dropped (`Vec::<u8>`); `f().g`, `new C().g` have none
@@ -815,9 +827,12 @@ def contribute(language: Language, project) -> dict:
                 also[held[d]] += [f"{rel}:L{line}" for line in d.lines]
                 continue
             # by the bare name a use carries: `Inner` for `Outer.Inner`, `m` for `T.m`; no call reaches an action, no
-            # reference an `@outside` (`impl<T> Tr for T` is no host's `struct T`)
+            # reference an `@outside` (`impl<T> Tr for T` is no host's `struct T`); a function's name is whole, so a
+            # gtest test (`S.A`) is no call's. shortcut: the core still takes its last name (`explain`'s unattributed
+            # calls, a document's `names`: protobuf's 50 Python `TestAny()`...); to give it the whole name if one misleads.
             if d.kind != "action" and not (d.kind == "class" and d.outside):
-                (classes if d.kind == "class" else callables)[d.name.rsplit(".", 1)[-1]].append(held[d])
+                bare = d.name if d.kind == "function" else d.name.rsplit(".", 1)[-1]
+                (classes if d.kind == "class" else callables)[bare].append(held[d])
             if d.kind == "class" and not d.extension and not d.outside:  # Java's anonymous `Runnable` is no host's
                 declared.add(d.name.rsplit(".", 1)[-1])
             cls = d.name.rsplit(".", 1)[0] if d.kind in ("method", "abstract") else None

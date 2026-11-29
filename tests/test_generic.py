@@ -730,6 +730,29 @@ def test_a_cpp_call_to_a_c_function_is_linked_and_its_header_prototype_is_no_def
         ("src_user_cc_use", "upb_arena_c_upb_arena_new"), ("upb_arena_h_holder_reset", "upb_arena_c_upb_arena_new")]
 
 
+def test_a_gtest_test_is_a_function_named_by_its_suite_and_name(tmp_path: Path):
+    """protobuf (T-0105): `TEST_F(S, A) {..}` reads as a function `TEST_F`, so a file's tests were one. Each is now
+    `S.A`, owning its calls; no call reaches it by `A`, so a function `A` stays linked. A macro outside gtest's four
+    stays a function of its name."""
+    project = Project(tmp_path, {
+        "src/s_test.cc": """\
+            TEST_F(S, A) { A(); }
+            TEST_F(S, B) { helper(); }
+            TEST(T, A) {}
+            namespace n { TYPED_TEST(U, C) {} TEST_P(P, D) {} }
+            MY_TEST(V, E) { helper(); }
+            """,
+        "src/a.cc": "void A() {}\nvoid helper() {}\n",
+    })
+    c = generic.contribute(C, project)
+    assert {(n["kind"], n["name"]) for n in c["nodes"] if n["kind"] != "file"} == {
+        ("function", "S.A"), ("function", "S.B"), ("function", "T.A"), ("function", "U.C"), ("function", "P.D"),
+        ("function", "MY_TEST"), ("function", "A"), ("function", "helper")}
+    assert sorted((e["source"], e["target"]) for e in c["links"] if e["relation"] == "calls") == [
+        ("src_s_test_cc_my_test", "src_a_cc_helper"), ("src_s_test_cc_s_a", "src_a_cc_a"),
+        ("src_s_test_cc_s_b", "src_a_cc_helper")]
+
+
 def test_a_kotlin_call_to_a_java_method_is_linked_and_the_reverse(tmp_path: Path):
     """libsignal (T-0042): its Kotlin calls its Java's `nativeHandle`; Java calls a Kotlin top-level function through
     its file class (`FooKt.fromKotlin()`). `Foo.java` and `Foo.kt` keep their own ids."""

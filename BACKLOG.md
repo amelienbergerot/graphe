@@ -232,12 +232,17 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   extension files' other functions but turn a test class's methods into
   functions (the error node holds the whole class); a newer grammar, when
   one is published, or erasing the trailing comma (`erased`).
-- **A file's gtest tests are one function.** (protobuf, sample host,
-  2026-11-19, T-0034) `TEST_F(Suite, Name) { .. }` parses as a function
-  `TEST_F`: protobuf's 4824 tests are one `TEST_F`, `TEST`, `TEST_P` or
-  `TYPED_TEST` per file, so `callers` says `TEST_F` where grep says the test
-  name. Naming a test by its suite and name (`Suite.Name`) would take a
-  query of its own for a macro call with a body.
+- **141 of protobuf's gtest tests are no function of their name.** (protobuf,
+  sample host, 2026-11-29, T-0105) Looking for each `TEST*(Suite, Name)` grep
+  finds as a node `Suite.Name`: 4683 of 4824 are functions; 7 are methods
+  `MapFieldStateTest.MapFieldStateTest.Clear`... (`map_field_test.cc`: the
+  grammar's recovery puts them in that class's body), 134 are no definition
+  (in an error node: `arena_unittest.cc` 29, `text_format_unittest.cc` 28,
+  `map_field_test.cc` 7, `memory_align_test.cc` 13), their calls their
+  file's or the enclosing definition's. Found by comparing grep's matches
+  with `read()`'s definitions, file by file. What cuts each file's parse is
+  not looked for: a macro the grammar does not know, likely; to erase it
+  (`erased`) once named, if a host's `explain` of such a test is needed.
 - **Only its author can install the tool.** (All hosts, 2026-11-18, the
   user's request) The install depends on a local clone, an editable
   `uv tool install` and PowerShell (README); ADR 0001 says "for a single
@@ -316,6 +321,16 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 Settled by tickets (2026-11-29):
 
+- **A file's gtest tests are one function.** [T-0105] (protobuf, sample host,
+  2026-11-19, T-0034) `TEST_F(Suite, Name) { .. }` parses as a function
+  `TEST_F`: protobuf's 4824 tests are one `TEST_F`, `TEST`, `TEST_P` or
+  `TYPED_TEST` per file, so `callers` says `TEST_F` where grep says the test
+  name. Naming a test by its suite and name (`Suite.Name`) would take a
+  query of its own for a macro call with a body.
+  T-0105: such a definition is the function `Suite.Name` (`@suite`), owning
+  its calls; on protobuf the 258 functions `TEST*` give way to 4683
+  functions `Suite.Name` and 7 methods, 0 dangling; the 134 others, in error
+  nodes, are an entry of their own (Open).
 - **Java's anonymous classes lose their methods to the enclosing class.**
   [T-0103] (protobuf, sample host, 2026-11-19, T-0033) The 325 methods of an
   anonymous class (`new Runnable() { public void run() {..} }`) are the
