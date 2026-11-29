@@ -118,11 +118,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   57624 -> 20009 of the Java sites (the sites 118387 -> 62041). Kept, they
   stay ambiguous: what is left
   is the host's choice.
-- **Java's anonymous classes lose their methods to the enclosing class.**
-  (protobuf, sample host, 2026-11-19, T-0033) The 325 methods of an
-  anonymous class (`new Runnable() { public void run() {..} }`) are the
-  enclosing class's (`A.run`). Making the anonymous body a class would keep
-  them apart. Java's nested classes are `Outer.Inner` since T-0043 (Settled).
 - **A C amalgamation makes every name it repeats ambiguous.** (protobuf,
   sample host, 2026-11-19, T-0034) `php/ext/google/protobuf/php-upb.{c,h}`
   and `ruby/ext/google/protobuf_c/ruby-upb.{c,h}` are upb's sources
@@ -318,6 +313,17 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   if a host has an index; set aside on 2026-11-27 (T-0071).
 
 ## Settled
+
+Settled by tickets (2026-11-29):
+
+- **Java's anonymous classes lose their methods to the enclosing class.**
+  [T-0103] (protobuf, sample host, 2026-11-19, T-0033) The 325 methods of an
+  anonymous class (`new Runnable() { public void run() {..} }`) are the
+  enclosing class's (`A.run`). Making the anonymous body a class would keep
+  them apart. Java's nested classes are `Outer.Inner` since T-0043 (Settled).
+  T-0103: the body is the class `A.Runnable`, Kotlin's `object :` too; on
+  protobuf its 326 declarations are 186 methods of 139 classes (a class's
+  bodies of one type merged), 151 call sites from them, none lost.
 
 Settled by tickets (2026-11-28):
 
