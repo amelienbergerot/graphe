@@ -39,7 +39,7 @@ Every language's query captures the same names; a query is written from the `tag
 | `@abstract` | A method without a body, with its `@name` (T-0081): Java's abstract or an interface's method, a Swift protocol's `func` requirement. Named `Class.method` as a method. |
 | `@base` | On a `@reference`, a base list's (`extends B`, `implements I`, Swift's `: P`, Kotlin's supertypes): its heir is the `@receiver` when there is one (Swift's `extension B: P`), or else the class that holds it. |
 | `@action` | An entry point's action (PHP's `case 'x':`, T-0045), with `@name` the action: a definition named as it is, in no class. |
-| `@suite` | On a `@function`, a name its `@name` is qualified by (gtest's `TEST_F(Suite, Name)`, T-0105): the function `Suite.Name`, which replaces any other capture of its node (the function `TEST_F`). No call reaches it: a function is reached by its whole name, and no call writes `Suite.Name`. |
+| `@suite` | On a `@function`, a name its `@name` is qualified by (gtest's `TEST_F(Suite, Name)`, T-0105): the function `Suite.Name`, which replaces any other capture of its node (the function `TEST_F`). No call reaches it: a function is reached by its whole name, and no call writes `Suite.Name`; one inside a `@class` is its method `C.Suite.Name`, reached by its last name as a method is. |
 
 - A use belongs to the innermost definition that contains it; outside any, to its file.
 - An `@action` inside any definition is none (a function's own `switch`, one nested in an action): its uses stay that definition's. An `@action` holding nothing past its name (`case 'liste':`, then `case 'relister':`) leads to the next one.

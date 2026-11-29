@@ -574,10 +574,10 @@ CPP_QUERY = _C_DEFINITIONS.format(
 (new_expression type: [{_CPP_QUALIFIED.format(n=_CPP_TYPE)}]) @reference
 (base_class_clause [{_CPP_QUALIFIED.format(n=_CPP_TYPE)}]) @reference
 ; gtest's `TEST_F(Suite, Name) {{..}}`, which parses as a function `TEST_F`: the function `Suite.Name` (T-0105)
-(function_definition declarator: (function_declarator declarator: (identifier) @test
+(function_definition declarator: (function_declarator declarator: (identifier) @_test
   parameters: (parameter_list . (parameter_declaration type: (type_identifier) @suite)
                               . (parameter_declaration type: (type_identifier) @name) .))
-  body: (_) (#any-of? @test "TEST" "TEST_F" "TEST_P" "TYPED_TEST")) @function
+  body: (_) (#any-of? @_test "TEST" "TEST_F" "TEST_P" "TYPED_TEST")) @function
 """
 
 _C = tree_sitter.Language(tree_sitter_c.language())
@@ -641,8 +641,8 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
         found[key] = (*key[:3], name, captures.get("receiver", [None])[0], node, captures.get("qualifier", [None])[0],
                       "extension" in captures, "base" in captures, captures.get("suite", [None])[0], foreign)
     # a `@suite`'s definition (gtest's `TEST_F(S, A)`, T-0105) is its node's only one: not the function `TEST_F` too
-    tests = {key[:3] for key, f in found.items() if f[-2] is not None}
-    found = {key: f for key, f in found.items() if key[:3] not in tests or f[-2] is not None}
+    suited = {key[:3] for key, f in found.items() if f[-2] is not None}
+    found = {key: f for key, f in found.items() if key[:3] not in suited or f[-2] is not None}
     definitions, uses = [], []
     # A file's definitions of one kind and name are one: Rust's `struct T` and its `impl T`, Java's overloads.
     # shortcut: the line (and the extent) is the first one's; to give the node every line if `explain --source`
