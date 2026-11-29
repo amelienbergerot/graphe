@@ -322,7 +322,8 @@ Settled by tickets (2026-11-29):
   enclosing class's (`A.run`). Making the anonymous body a class would keep
   them apart. Java's nested classes are `Outer.Inner` since T-0043 (Settled).
   T-0103: the body is the class `A.Runnable`, Kotlin's `object :` too; on
-  protobuf 139 classes, 186 methods, 256 `calls` moved to them, none lost.
+  protobuf its 326 declarations are 186 methods of 139 classes (a class's
+  bodies of one type merged), 151 call sites from them, none lost.
 
 Settled by tickets (2026-11-28):
 
