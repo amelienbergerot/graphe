@@ -30,16 +30,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   The string constants a function assigns or returns, kept as its notes or
   searchable like its displayed texts, would have avoided the search.
 
-- **The Python reader sometimes takes three times as long on Django.**
-  (Django, sample host, 2026-11-27, measured for the parallel build) Of six
-  builds at `9e2e5a3`, four took 36 to 42 s (the Python reader 15.9 s
-  warm, 22.5 s cold), one warm build 65.9 s (the reader 45.7 s), one cold
-  57.3 s (35.4 s); the cause is not found. T-0026 saw the first reads of a
-  fresh cache take 16 to 29 s (the antivirus, probably). Timing the cache's
-  reads apart from the ast walk on a slow run would tell; it weighs more
-  than a parallel build would save on Django. T-0087 saw it again, warm:
-  three builds of the same code 65.2, 73.8 and 41.9 s, then 41.5 to 45.5 s
-  once alternated with the new code's.
 - **On a large repository, a stale query still waits for the whole
   resolution.** (Django, sample host, 2026-11-25, T-0026) ~68 s per stale
   query on this machine: each Python file's definitions are cached, but the
@@ -333,6 +323,24 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 ## Settled
 
 Settled by tickets (2026-11-29):
+
+- **The Python reader sometimes takes three times as long on Django.**
+  [T-0111] (Django, sample host, 2026-11-27, measured for the parallel build)
+  Of six builds at `9e2e5a3`, four took 36 to 42 s (the Python reader 15.9 s
+  warm, 22.5 s cold), one warm build 65.9 s (the reader 45.7 s), one cold
+  57.3 s (35.4 s); T-0026 saw the first reads of a fresh cache take 16 to
+  29 s, T-0087 three warm builds of the same code 65.2, 73.8 and 41.9 s.
+  T-0111: Windows Defender. Timed by part, the part that grows is reading the
+  cache's 2943 entries: 20 to 64 s against 0.3 s, on the first build after
+  they are written (4 of 4, once the next build too), the disk idle,
+  MsMpEng 35 to 51% (2 to 8% otherwise), the machine at 8 to 14% load.
+  Defender's own recording of a cycle: 2942 `.pickle` scanned in 23.2 s,
+  2336 `.py` in 10.4 s (the cold build's source reads, 10.9 s), the 2954
+  `.tmp` writes 0.85 s. With `graphe/cache` excluded, 4 first builds of 5
+  read it in 0.3 to 0.7 s, the slow one the first after adding the
+  exclusion. Configuration, not code: the README says what to exclude. The
+  sources' rescans (10 to 16 s, in 4 builds of 20) the exclusion does not
+  avoid. A single cache file would be one scan, not 2943: not built.
 
 - **A Kotlin file with a trailing comma in type parameters is skipped
   whole.** [T-0109] (protobuf, sample host, 2026-11-19, T-0038)

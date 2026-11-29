@@ -98,6 +98,8 @@ With `[tickets]`, a build fetches the issues and their comments (not the pull re
 
 Every key, and the local extensions: [docs/contribution.md](docs/contribution.md).
 
+On Windows, Defender's real-time scan reads each file graphe writes to `graphe/cache` the first time a build opens it: on Django, the first build after the cache is written took 54 to 98 s instead of 33 s, its 2943 entries scanned in 20 to 64 s (T-0111). Excluding the host's cache folder from the scan, in an elevated PowerShell, avoids it: `Add-MpPreference -ExclusionPath <host>\graphe\cache`. Graphe alone writes there, and reads the entries back (`pickle`) as it runs the host's extensions: trust the host as you would for a build.
+
 A gap in the graph (a call it should have linked, a language it misreads) is welcome in the [GitHub issues](https://github.com/amelienbergerot/graphe/issues).
 
 ## How it works
