@@ -216,16 +216,14 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `this.toFfiArgType()` (generated test code: `fun MyTestEnum.Unit.toFfiArgType()`
   and its siblings, one per type) are not attributed: linking them needs the
   receiver's type, a dedicated reader's work (ADR 0003).
-- **A Kotlin file in the grammar's blind spots is skipped whole.**
+- **A Kotlin file with a soft keyword used as a name is skipped whole.**
   (protobuf, sample host, 2026-11-19, T-0038) `tree-sitter-kotlin` 1.1.0
   does not read a soft keyword used as a name (`by = "foo"`, the "evil
   names" tests `Proto2Test.kt`, `Proto3Test.kt`, `Proto2LiteTest.kt`): 3 of
   protobuf's 23 Kotlin files are skipped and named at each build. Being
   `tolerant` would turn a test class's methods into functions (the error
-  node holds the whole class); a newer grammar, when one is published. The
-  trailing comma in type parameters (`T : Any,` then `>`,
-  `ExtendableMessageExtensions.kt` and its lite twin) is erased since
-  T-0109: both are read.
+  node holds the whole class); a newer grammar, when one is published. Its
+  other blind spot, the trailing comma, is settled (T-0109, below).
 - **141 of protobuf's gtest tests are no function of their name.** (protobuf,
   sample host, 2026-11-29, T-0105) Looking for each `TEST*(Suite, Name)` grep
   finds as a node `Suite.Name`: 4735 of 4876 are functions; 7 are methods
@@ -335,6 +333,16 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 ## Settled
 
 Settled by tickets (2026-11-29):
+
+- **A Kotlin file with a trailing comma in type parameters is skipped
+  whole.** [T-0109] (protobuf, sample host, 2026-11-19, T-0038)
+  `tree-sitter-kotlin` 1.1.0 does not read `T : Any,` then `>`:
+  `ExtendableMessageExtensions.kt` and its lite twin, 2 of the 5 Kotlin
+  files skipped and named at each build. Erasing the trailing comma
+  (`erased`) would read them.
+  T-0109: the JVM entry erases a comma before `>`, columns kept; both files
+  read, 2 files and 6 methods more, their 6 calls ambiguous, 0 dangling; the
+  Java links identical on protobuf and libsignal.
 
 - **A file's gtest tests are one function.** [T-0105] (protobuf, sample host,
   2026-11-19, T-0034) `TEST_F(Suite, Name) { .. }` parses as a function

@@ -542,10 +542,13 @@ KOTLIN = Language("kotlin", {".kt": (tree_sitter.Language(tree_sitter_kotlin.lan
     # The grammar (1.1.0) does not read a trailing comma before `>` (`T : Any,` then `>` on the next line): protobuf's
     # `ExtendableMessageExtensions.kt` and its lite twin were skipped whole (T-0109). The comma is erased, as C#'s `#if`
     # lines are; outside type arguments and parameters `,` is never followed by `>`, but in a string or a comment.
+    # shortcut: a comment between the comma and `>` (`T : Any, // c`) keeps the file skipped; to skip comments in the
+    # pattern if a host's file is.
     erased=re.compile(rb",(?=\s*>)"))
 
 # Java and Kotlin are one family (T-0042), as C and C++: a Kotlin call to its host's Java is linked, and the reverse.
-# Each file keeps its grammar and query; the common names are both lists. Not `tolerant`, as each was. shortcut: Java's
+# Each file keeps its grammar and query; the common names are both lists, the erasure Kotlin's (T-0109: Java has no
+# `,` before `>`, its files unchanged). Not `tolerant`, as each was. shortcut: Java's
 # `start`, `of` and `remove` silence 16 of libsignal's Kotlin sends to its own; out, Java's `List.of` would be linked to
 # Kotlin's `BadgeVisibility.of` (35 sends) and 501 of protobuf's sends made ambiguous; to give each grammar its own list
 # if a host's Kotlin loses more. shortcut: Kotlin's `ByteArray(n)`, the standard library's, is a reference to a Java
