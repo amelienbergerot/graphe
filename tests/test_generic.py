@@ -692,6 +692,20 @@ def test_a_kotlin_extension_function_is_a_method_of_its_receiver():
                            ("method", "Throwable.toResult", 3), ("class", "K", 4), ("method", "String.inside", 5)}
 
 
+def test_a_kotlin_trailing_comma_in_type_parameters_is_erased():
+    """protobuf (T-0109): `tree-sitter-kotlin` 1.1.0 does not read `T : Any,` then `>`, which skipped
+    `ExtendableMessageExtensions.kt` whole; the JVM entry blanks that comma, on one line or before the next."""
+    definitions, uses = _read(JVM, "src/x.kt", """\
+        fun <T : Any,> f() { g() }
+        operator fun <
+          M : Message<M>,
+          T : Any,
+        > M.get(e: T): T = h(e)
+        """)
+    assert definitions == {("function", "f", 1), ("method", "M.get", 5)}
+    assert uses == {("call", "g", 1, "f"), ("call", "h", 5, "M.get")}
+
+
 class Project:
     """What `contribute(project)` receives (docs/contribution.md), over files in a temporary folder."""
 
