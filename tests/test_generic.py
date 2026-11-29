@@ -256,8 +256,25 @@ def test_an_anonymous_class_is_named_by_its_type_in_its_enclosing_class_and_is_n
                            ("method", "K.Runnable.run", 4)}
     assert ("call", "g", 4, "K.Runnable.run") in uses and ("call", "h", 7, "K.f") in uses
     assert ("reference", "Runnable", 3, "K.f") in uses
+    definitions, _ = _read(KOTLIN, "src/f.kt", """\
+        class F {
+            val r = object : () -> Unit {
+                override fun invoke() {}
+            }
+        }
+        """)
+    assert definitions == {("class", "F", 1)}  # in review: a function type names no class, its functions none
 
-    project = Project(tmp_path, {
+    project = Project(tmp_path / "qualified", {
+        "src/Retriever.java": "class Retriever {\n    static void get() {}\n}\n",
+        "src/A.java": "class A {\n    void f() {\n        new Retriever() { void get() {} };\n    }\n}\n",
+        "src/U.java": "class U {\n    void u() {\n        Retriever.get();\n    }\n}\n",
+    })
+    java = generic.contribute(JAVA, project)  # in review: an anonymous `Retriever`'s `get` is no `Retriever.get()`
+    assert ("src_u_java_u_u", "src_retriever_java_retriever_get", "calls") in {
+        (e["source"], e["target"], e["relation"]) for e in java["links"]}
+
+    project = Project(tmp_path / "listener", {
         "src/Listener.java": "interface Listener { void on(); }\n",
         "src/A.java": "class A {\n    void f() {\n        new Listener() { public void on() {} };\n    }\n}\n",
         "src/B.java": "class B {\n    Listener l = new Listener() { public void on() {} };\n}\n",

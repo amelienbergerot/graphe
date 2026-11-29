@@ -206,7 +206,8 @@ RUST = Language("rust", {".rs": (tree_sitter.Language(tree_sitter_rust.language(
 # Rust, libsignal's JNI); a constructor is the method `C.C`. An anonymous class's body (T-0103) is a `@class` named by
 # the type it builds, `A.Runnable` in `A`, `@outside` as no type of the host: no reference reaches it, the `new`
 # before its body stays the enclosing definition's. shortcut: two anonymous `Runnable`s of a class are one, and one with
-# a nested class `A.Runnable`; to number them if a host's `explain` needs them apart. shortcut: the type it builds is
+# a nested class `A.Runnable`, its line the first one's (the others' lines their enclosing method's for `affected`); to
+# number them if a host's `explain` needs them apart. shortcut: the type it builds is
 # no base of it, so its methods override nothing (protobuf: 12 `overrides` lost, `AllocatedBuffer`'s own anonymous
 # subclass); to make it a `@base` of the body if a host's calls through a declaration stay ambiguous.
 JAVA_QUERY = """
@@ -478,15 +479,18 @@ _KT_FUNCTION = ("[(function_declaration . name: (identifier) @name (function_bod
                 "(function_declaration (modifiers) . name: (identifier) @name (function_body)) "
                 "(function_declaration (type_parameters) . name: (identifier) @name (function_body)) "
                 "(secondary_constructor \"constructor\" @name)]")
-_KT_SPECIFIERS = (f"(delegation_specifier {_KT_TYPE})", f"(delegation_specifier (constructor_invocation {_KT_TYPE}))",
-                  f"(delegation_specifier (explicit_delegation {_KT_TYPE}))")
+_KT_SPECIFIER = ("(delegation_specifier {t})", "(delegation_specifier (constructor_invocation {t}))",
+                 "(delegation_specifier (explicit_delegation {t}))")
+_KT_SPECIFIERS = tuple(s.format(t=_KT_TYPE) for s in _KT_SPECIFIER)
+# an anonymous object's functions where its first supertype names it a class: not `object : () -> Unit`
+_KT_NAMED = " ".join(s.format(t=_KT_LAST.format(c="supertype")) for s in _KT_SPECIFIER)
 KOTLIN_QUERY = f"""
 [(class_declaration name: (identifier) @name) (object_declaration name: (identifier) @name)] @class
 (source_file {_KT_FUNCTION} @function)
 (class_declaration [(class_body {_KT_FUNCTION} @function) (enum_class_body {_KT_FUNCTION} @function)])
 [(object_declaration (class_body {_KT_FUNCTION} @function)) (companion_object (class_body {_KT_FUNCTION} @function))]
 (object_literal (delegation_specifiers . [{" ".join(_KT_SPECIFIERS)}]) (class_body) @class @outside)
-(object_literal (delegation_specifiers) (class_body {_KT_FUNCTION} @function))
+(object_literal (delegation_specifiers . [{_KT_NAMED}]) (class_body {_KT_FUNCTION} @function))
 (function_declaration {_KT_RECEIVER} . name: (identifier) @name (function_body)) @function
 (function_declaration (nullable_type {_KT_RECEIVER}) . name: (identifier) @name (function_body)) @function
 (call_expression (identifier) @name (#not-match? @name "^[A-Z]")) @call
@@ -804,6 +808,7 @@ def contribute(language: Language, project) -> dict:
         held = {d: own.get(d) or declaration[d.name] for d in definitions}
         in_file = {d.name: i for d, i in own.items() if d.kind == "class"}
         joined = {d.name for d in definitions if d not in own}
+        anonymous = {d.name for d in definitions if d.kind == "class" and d.outside and not d.extension}
         for d in definitions:
             if d not in own:
                 # joined: its class has its node, its links, elsewhere, and its blocks here for the core (`also`)
@@ -815,11 +820,11 @@ def contribute(language: Language, project) -> dict:
                 (classes if d.kind == "class" else callables)[d.name.rsplit(".", 1)[-1]].append(held[d])
             if d.kind == "class" and not d.extension and not d.outside:  # Java's anonymous `Runnable` is no host's
                 declared.add(d.name.rsplit(".", 1)[-1])
-            if d.kind in ("method", "abstract"):
+            cls = d.name.rsplit(".", 1)[0] if d.kind in ("method", "abstract") else None
+            if cls and cls not in anonymous:  # an anonymous `Retriever`'s `get` is no `Retriever.get()` (T-0103)
                 methods[tuple(d.name.rsplit(".", 2)[-2:])].append(held[d])
             # a method's class holds it when it is defined in the same file (Go's type is often in another one); the
             # class its file's extension joined holds it too, by name (T-0102)
-            cls = d.name.rsplit(".", 1)[0] if d.kind in ("method", "abstract") else None
             link(in_file.get(cls, fid), held[d], "contains", rel, d.line)
             if cls in joined:
                 link(declaration[cls], held[d], "contains", rel, d.line, sure=False)
