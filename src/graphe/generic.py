@@ -405,7 +405,9 @@ PHP = Language("php", {".php": (tree_sitter.Language(tree_sitter_php.language_ph
 # method (`C.check`), elsewhere a function, by the generic reader's rules (an extension is no class), and `@local`,
 # no member. An operator and a subscript have no caller: `a == b` and `x[i]` are no calls. shortcut: a protocol's
 # operator and subscript requirements are no declarations, and a stored property's initial value or observers
-# (`didSet`) call from the class; to capture them if a host's `explain` needs them. A protocol's `func` requirement is
+# (`didSet`) call from the class; to capture them if a host's `explain` needs them. shortcut: an operator's id is its
+# name's slug made unique (`C.==` and `C.!=` both `c___`, the second read `_2`); to name them by words if a host's
+# saved ids move. A protocol's `func` requirement is
 # `@abstract` (T-0081), and a base list, a type's, a protocol's or an extension's, is `@base`. shortcut: an `init`
 # and a property requirement are none, `init` a common name and a property often stored; to capture them if a host's calls through a protocol's property stay ambiguous.
 # shortcut: a call to a capitalised name (`C(..)`, `Foo.Bar(..)`) is a reference to that type, a lower-case one
@@ -872,7 +874,7 @@ def contribute(language: Language, project) -> dict:
     functions ={n["id"] for n in nodes if n["kind"] == "function"}
     # T-0104: a nested function is no member, no send's candidate. shortcut: a bare call reaches it by name from
     # anywhere, its scope unread; to read the enclosing function's if a host's nested names make its calls ambiguous.
-    local = {i for *_, held, _ in files for d, i in held.items() if d.local}
+    local_ids = {i for *_, held, _ in files for d, i in held.items() if d.local}
     declarations = {n["id"] for n in nodes if n["kind"] == "abstract"}
     # T-0081: a method overrides the declaration of its name in its class (Swift's protocol extension) or in a class
     # its base list names, when there is one: its class by its whole name (its bases gathered from all its files,
@@ -919,7 +921,7 @@ def contribute(language: Language, project) -> dict:
                 if language.apart:
                     ours = [t for t in ours if (t in functions) == (u.kind == "call")]
                 if u.kind == "send":
-                    ours = [t for t in ours if t not in local]
+                    ours = [t for t in ours if t not in local_ids]
                 ours = named or ours
                 # T-0081: a declaration settles a tie only: several definitions that all override it, or none
                 concrete = [t for t in ours if t not in declarations]
