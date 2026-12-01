@@ -153,6 +153,16 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `Edition`, `IsValid`, `Feature`). Swift (T-0037) made 3 of libsignal's
   ambiguous (`doc/src/net/chat.md` naming `connectAuthenticatedChat`,
   until then TypeScript's; `description`, `metadata`).
+  T-0110 prefers the languages a document's fences, else its folders, name
+  (two at most): 3 links gained, none of these 28. Their documents
+  (`docs/design/editions/*.md`, `cmake/README.md`) have no language folder
+  and their fences none (`proto`, `bash`), or C++, which bears the name twice
+  (`docs/implementing_proto3_presence.md`: `has_presence` in a `.cc` and a
+  `.hpp`), or several (`doc/src/net/chat.md`: Kotlin, Swift, TypeScript,
+  both `connectAuthenticatedChat` kept); a name
+  in a code block has no backticks, so a block's own fence hints nothing.
+  What would: a file name (`cpp-apis-for-edition-zero.md`), the nearest
+  fence before the name, or the code a document's blocks call.
 - **C#'s generated messages make their methods' names ambiguous.**
   (protobuf, sample host, 2026-11-19, T-0035) Every generated message
   defines `WriteTo`, `Clone`, `CalculateSize`, `MergeFrom` (about 348 each),
