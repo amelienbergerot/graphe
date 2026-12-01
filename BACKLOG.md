@@ -30,16 +30,16 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   The string constants a function assigns or returns, kept as its notes or
   searchable like its displayed texts, would have avoided the search.
 
-- **The Python reader sometimes takes three times as long on Django.**
-  (Django, sample host, 2026-11-27, measured for the parallel build) Of six
-  builds at `9e2e5a3`, four took 36 to 42 s (the Python reader 15.9 s
-  warm, 22.5 s cold), one warm build 65.9 s (the reader 45.7 s), one cold
-  57.3 s (35.4 s); the cause is not found. T-0026 saw the first reads of a
-  fresh cache take 16 to 29 s (the antivirus, probably). Timing the cache's
-  reads apart from the ast walk on a slow run would tell; it weighs more
-  than a parallel build would save on Django. T-0087 saw it again, warm:
-  three builds of the same code 65.2, 73.8 and 41.9 s, then 41.5 to 45.5 s
-  once alternated with the new code's.
+- **Windows Defender at times rescans a host's sources: 10 to 16 s a build.**
+  (Django, sample host, 2026-11-29, T-0111) In 4 of 27 timed builds, the
+  `.py` reads took 9.8 to 16.2 s against 0.5 s, the Python reader's or the
+  core's (`enrich` 14.4 s against 3.5), MsMpEng at 33 to 51%, once with
+  `graphe/cache` excluded; Defender's recording of one gives 2336 `.py`
+  scanned in 10.4 s. A cold build so hit took 52.2 s, its reader 35.2 s:
+  the slow cold build of the entry T-0111 settled. What triggers the rescan
+  is not measured; excluding the host's folder would avoid it, its files
+  then unscanned. A Defender recording around a slow build without a fresh
+  cache would tell the trigger.
 - **On a large repository, a stale query still waits for the whole
   resolution.** (Django, sample host, 2026-11-25, T-0026) ~68 s per stale
   query on this machine: each Python file's definitions are cached, but the
@@ -343,6 +343,22 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 ## Settled
 
 Settled by tickets (2026-11-29):
+
+- **The Python reader sometimes takes three times as long on Django.**
+  [T-0111] (Django, sample host, 2026-11-27, measured for the parallel build)
+  Of six builds at `9e2e5a3`, four took 36 to 42 s (the Python reader 15.9 s
+  warm, 22.5 s cold), one warm build 65.9 s (the reader 45.7 s), one cold
+  57.3 s (35.4 s); the cause is not found. T-0026 saw the first reads of a
+  fresh cache take 16 to 29 s (the antivirus, probably). Timing the cache's
+  reads apart from the ast walk on a slow run would tell; it weighs more
+  than a parallel build would save on Django. T-0087 saw it again, warm:
+  three builds of the same code 65.2, 73.8 and 41.9 s, then 41.5 to 45.5 s
+  once alternated with the new code's.
+  T-0111: Windows Defender scans each cache entry when the build after its
+  writing first reads it: 20 to 64 s against 0.3 s, 4 of 4 such builds;
+  `graphe/cache` excluded, 0.3 to 0.7 s (docs/sample-hosts.md). The README
+  says what to exclude. A single cache file would be one scan, not 2943: not
+  built. The sources' rescans are an entry of their own (Open).
 
 - **A Kotlin file with a trailing comma in type parameters is skipped
   whole.** [T-0109] (protobuf, sample host, 2026-11-19, T-0038)
