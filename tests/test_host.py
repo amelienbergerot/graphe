@@ -859,6 +859,7 @@ def test_a_name_two_languages_define_links_to_the_language_its_document_names(tm
         "java/Outils.java": "class Outils {\n    void envoyer() {}\n}\n",
         "exemple.md": "Then `envoyer()`:\n\n```python\nenvoyer()\n```\n",
         "java/LISEZMOI.md": "`envoyer` sends.\n\n```bash\nmvn test\n```\n",  # a fence that names no language
+        "java/py.md": "`envoyer`\n\n```py,ignore\nenvoyer()\n```\n",  # the fence before the folder; `py` is Python
         "LISEZMOI.md": "`envoyer` sends.\n",
         "deux.md": "`envoyer`\n\n```python\nenvoyer()\n```\n\n~~~java\nnew Outils().envoyer();\n~~~\n",
         "trois.md": "`envoyer`\n\n```python\nenvoyer()\n```\n\n```go\nx()\n```\n\n```rust\ny();\n```\n",  # 3: none
@@ -866,8 +867,8 @@ def test_a_name_two_languages_define_links_to_the_language_its_document_names(tm
     assert _run(host, "build").returncode == 0
     links = {(e["source"], e["target"]): e["relations"] for e in _graph(host)["links"]}
     python, java = "outils_envoyer", "java_outils_java_outils_envoyer"
-    assert links.get(("document_exemple_md", python)) == ["names"]
-    assert ("document_exemple_md", java) not in links
+    for doc in ("document_exemple_md", "document_java_py_md"):
+        assert links.get((doc, python)) == ["names"] and (doc, java) not in links
     assert links.get(("document_java_lisezmoi_md", java)) == ["names"]
     assert ("document_java_lisezmoi_md", python) not in links
     for doc in ("document_lisezmoi_md", "document_deux_md", "document_trois_md"):
