@@ -24,7 +24,10 @@ And:
   an identifier (`[documents] identifier`, `T-` and four digits by default)
   is a ticket: the code that contains its identifier (in its body or its
   comment) and the other documents lead to it by `cites`. A document leads
-  to the functions it names between backticks (`names`, by the name);
+  to the functions it names between backticks (`names`, by the name); a name
+  several bear goes to the one in the languages the document names (T-0110):
+  its code blocks' fences (` ```python `), else its folders (`java/`), two
+  languages at most;
 - T-0095: with `[tickets] github` (graphe.toml, issues.py), an issue whose
   title starts with an identifier is that ticket, before a file of the same
   identifier (then a document); its body and its comments cite and name as
@@ -65,6 +68,22 @@ QUALIFIED = re.compile(r"\b([A-Z]\w*)\.(\w+)\b")
 AFTER_DOT = re.compile(r"(?<=\w\.)\w+")
 # Names too common to be followed from one file to another by the name.
 NAME_MIN = 4
+# T-0110: a code block's fence opens with its language's word (```` ```python ````); a folder may be one too (`java/`).
+FENCE = re.compile(r"^ {0,3}(?:`{3,}|~{3,})[ \t]*([^\s`{]+)", re.M)
+# The suffixes of the language a word names, as a fence or a folder writes it. `c` is `.c` alone: the C reader reads
+# a `.h` as C++ (protobuf: a document in C would name hpb's C++ `Fuse`).
+LANGUAGES = {
+    **dict.fromkeys(("python", "py"), (".py",)), **dict.fromkeys(("java",), (".java",)),
+    **dict.fromkeys(("kotlin", "kt"), (".kt",)), **dict.fromkeys(("csharp", "cs", "c#"), (".cs",)),
+    "c": (".c",), **dict.fromkeys(("cpp", "c++"), (".h", ".cc", ".cpp", ".cxx", ".hpp")),
+    **dict.fromkeys(("go", "golang"), (".go",)), **dict.fromkeys(("rust", "rs"), (".rs",)),
+    **dict.fromkeys(("ruby", "rb"), (".rb",)), "swift": (".swift",), "php": (".php",),
+    **dict.fromkeys(("javascript", "js", "jsx"), (".js", ".mjs", ".jsx")),
+    **dict.fromkeys(("typescript", "ts", "tsx"), (".ts", ".tsx")), **dict.fromkeys(("gdscript", "gd"), (".gd",)),
+}
+# A document that names more languages hints none: protobuf's field_presence.md, in 8, would give its `repeated`, the
+# proto keyword, to C++'s generated `Declaration::repeated()`.
+LANGUAGES_MAX = 2
 VALUE = re.compile(r'"([a-z][a-z0-9_]{3,})"')
 VALUE_FILES_MAX = 8
 VALUE_BODIES_MAX = 10
@@ -544,10 +563,17 @@ def _link_documents(graph: nx.DiGraph, root: Path, bodies: dict, others: list[tu
             for ident in sorted(_cited(pattern, line)):
                 if ident in tickets and tickets[ident] != did:  # not from itself to itself
                     _add_link(graph, did, tickets[ident], "cites", rel if url else f"{rel}:{i}", "EXTRACTED")
+        # T-0110: the languages the document names, by its fences, else its folders (an issue has none).
+        named_in = {LANGUAGES[w] for m in FENCE.findall(text) if (w := m.lower()) in LANGUAGES} \
+            or {LANGUAGES[w] for w in ([] if url else rel.lower().split("/")[:-1]) if w in LANGUAGES}
+        suffixes = tuple(s for language in named_in for s in language) if len(named_in) <= LANGUAGES_MAX else ()
         for name in set(NAMED.findall(text)):
             last = name.rsplit(".", 1)[-1]
-            if len(last) >= NAME_MIN and len(bearers.get(last, [])) == 1:
-                _add_link(graph, did, bearers[last][0], "names", rel, "INFERRED")
+            named = bearers.get(last, [])
+            if len(named) > 1 and suffixes:
+                named = [n for n in named if graph.nodes[n]["source_file"].endswith(suffixes)]
+            if len(last) >= NAME_MIN and len(named) == 1:
+                _add_link(graph, did, named[0], "names", rel, "INFERRED")
 
 
 def lines_without_comments(lines: list[str]) -> list[str]:

@@ -852,6 +852,28 @@ def test_a_document_names_a_function_written_with_its_arguments(tmp_path: Path):
     assert r.returncode == 0 and "  names (1) [by name]\n    T-0001\n" in r.stdout, r.stdout + r.stderr
 
 
+def test_a_name_two_languages_define_links_to_the_language_its_document_names(tmp_path: Path):
+    """T-0110: by the document's fences, else its folders; with no hint, or two languages named, by neither."""
+    host = _host(tmp_path, {
+        "outils.py": "def envoyer():\n    return 1\n",
+        "java/Outils.java": "class Outils {\n    void envoyer() {}\n}\n",
+        "exemple.md": "Then `envoyer()`:\n\n```python\nenvoyer()\n```\n",
+        "java/LISEZMOI.md": "`envoyer` sends.\n\n```bash\nmvn test\n```\n",  # a fence that names no language
+        "LISEZMOI.md": "`envoyer` sends.\n",
+        "deux.md": "`envoyer`\n\n```python\nenvoyer()\n```\n\n~~~java\nnew Outils().envoyer();\n~~~\n",
+        "trois.md": "`envoyer`\n\n```python\nenvoyer()\n```\n\n```go\nx()\n```\n\n```rust\ny();\n```\n",  # 3: none
+    }, tracked=".")
+    assert _run(host, "build").returncode == 0
+    links = {(e["source"], e["target"]): e["relations"] for e in _graph(host)["links"]}
+    python, java = "outils_envoyer", "java_outils_java_outils_envoyer"
+    assert links.get(("document_exemple_md", python)) == ["names"]
+    assert ("document_exemple_md", java) not in links
+    assert links.get(("document_java_lisezmoi_md", java)) == ["names"]
+    assert ("document_java_lisezmoi_md", python) not in links
+    for doc in ("document_lisezmoi_md", "document_deux_md", "document_trois_md"):
+        assert not {(doc, python), (doc, java)} & links.keys()
+
+
 def test_explain_says_why_it_could_not_attribute_the_calls_of_its_name(tmp_path: Path):
     """T-0025, T-0074: Django's `Model.objects.filter()`: two methods bear the name; a bare call the reader cannot
     attribute; a module of ours that lacks the name."""
