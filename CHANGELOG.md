@@ -6,6 +6,8 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
+The generic reader names a host's gtest wrapper as it names gtest's tests: an upper-case macro whose name ends in `TEST`, `TEST_F` or `TEST_P` (protobuf's `PB_TEST(Suite, Name) { .. }`, `PB_TEST_F`) is the function `Suite.Name`, which owns its calls, where a file's were one function `PB_TEST`. Another macro (`TEST_2D(S, A) {}`) and a constructor of two unnamed parameters stay what their name says. On protobuf, 71 of its 74 wrapped tests are functions `Suite.Name`, the 10 functions `PB_TEST` and `PB_TEST_F` gone, their 123 call sites owned by the tests, no target lost, the other nodes and links identical, 0 dangling; libsignal's and Grid Zero's graphs unchanged. The ids `<file>_pb_test` and `<file>_pb_test_f` are gone, each test's is `<file>_suite_name` (T-0117).
+
 ## 0.7.0
 
 0.5.0 (T-0098: T-0099, T-0100) and 0.6.0 (T-0101: T-0102 to T-0105) were never released: their changes are in this one, with T-0106's (T-0107 to T-0110) and T-0111.

@@ -253,13 +253,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   the `names` links before and after T-0105. The core giving a function its
   whole name, as the generic reader does, would avoid it (no other
   reader's function has a dot in its name; a method `C.m` keeps `m`).
-- **A host's own gtest wrapper is one function per file.** (protobuf, sample
-  host, 2026-11-29, T-0105) protobuf's `PB_TEST(Suite, Name)` and
-  `PB_TEST_F` (51 and 23, `src/google/protobuf/testing/protobuf_test.h`)
-  wrap gtest's: the generic reader names gtest's five macros only, so each
-  file's `PB_TEST` tests are one function `PB_TEST`, as gtest's were before
-  T-0105. Found by counting every `*TEST*(` grep finds at a line's start.
-  A host setting naming its test macros (`graphe.toml`) would avoid it.
 - **Only its author can install the tool.** (All hosts, 2026-11-18, the
   user's request) The install depends on a local clone, an editable
   `uv tool install` and PowerShell (README); ADR 0001 says "for a single
@@ -337,6 +330,21 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 ## Settled
 
 Settled by tickets (2026-12-02):
+
+- **A host's own gtest wrapper is one function per file.** [T-0117]
+  (protobuf, sample host, 2026-11-29, T-0105) protobuf's
+  `PB_TEST(Suite, Name)` and `PB_TEST_F` (51 and 23,
+  `src/google/protobuf/testing/protobuf_test.h`) wrap gtest's: the generic
+  reader names gtest's five macros only, so each file's `PB_TEST` tests are
+  one function `PB_TEST`, as gtest's were before T-0105. Found by counting
+  every `*TEST*(` grep finds at a line's start. A host setting naming its
+  test macros (`graphe.toml`) would avoid it.
+  T-0117: no setting; the C++ query takes any upper-case macro ending in
+  `TEST`, `TEST_F` or `TEST_P`. 71 of the 74 are `Suite.Name` (10 functions
+  `PB_TEST*` gone, their 123 call sites owned by the tests, no target lost);
+  2 are in a `#define`'s body, 1 the grammar reads as an `#undef`'s
+  argument; nothing else changed, 0 dangling; libsignal's and Grid Zero's
+  graphs identical.
 
 - **Kotlin's `ByteArray(32)` is a reference to a Java class of its name.**
   [T-0108] (libsignal, sample host, 2026-11-19, T-0042) Since Java and
