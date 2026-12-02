@@ -6,6 +6,10 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
+## 0.7.0
+
+0.5.0 (T-0098: T-0099, T-0100) and 0.6.0 (T-0101: T-0102 to T-0105) were never released: their changes are in this one, with T-0106's (T-0107 to T-0110) and T-0111.
+
 The generic reader no longer takes a bare Kotlin call that builds a standard type (`ByteArray(32)`, the other arrays, `Pair`, `Triple`, `String`, `Char`, `Any`, `Regex`, the ranges) for a reference to a host's class of that name; Java's `new ByteArray()` still is one, and so are a Kotlin supertype and a qualified call (`a.b.ByteArray(n)`). On libsignal, 19 `references` links from Kotlin to its Java `zkgroup.internal.ByteArray` gone (23 sites), the 5 left its own (`DonationPermit.kt`'s supertypes), nothing else changed, 0 dangling; protobuf's graph identical (T-0108).
 
 A file whose leading comments hold the whole line `/* Amalgamated source file */`, upb's amalgamator's header, is a generated file: `graphe check` and REPORT.md name it, and its `exclude` line holds it when its names are ambiguous; kept, it is read and linked as before. On protobuf, its 4 amalgamations of upb (`php/ext/google/protobuf/php-upb.{c,h}`, `ruby/ext/google/protobuf_c/ruby-upb.{c,h}`) join the generated files, 204 -> 208, with 10276 to 12643 ambiguous calls on their names each; protobuf's, libsignal's and gitea's `graphe.json` identical (T-0107).
