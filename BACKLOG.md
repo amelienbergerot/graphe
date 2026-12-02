@@ -118,20 +118,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   57624 -> 20009 of the Java sites (the sites 118387 -> 62041). Kept, they
   stay ambiguous: what is left
   is the host's choice.
-- **A C amalgamation makes every name it repeats ambiguous.** (protobuf,
-  sample host, 2026-11-19, T-0034) `php/ext/google/protobuf/php-upb.{c,h}`
-  and `ruby/ext/google/protobuf_c/ruby-upb.{c,h}` are upb's sources
-  concatenated: each upb function is defined 3 times, so
-  `upb_Arena_Malloc`'s 197 calls are not attributed (grep: 212 lines).
-  Without those 4 files, `ambiguous` 79088 -> 56664 and `ours?` 36523 ->
-  48720 of the C/C++ sites. A `graphe.toml` `exclude` would drop them; telling a
-  generated or concatenated file from the code would be the generic reader's
-  own, as Java's repeated generated file. T-0079 (2026-11-27) does not name
-  them: their header is `/* Amalgamated source file */`, no marker it
-  knows, and protobuf marks no `linguist-generated`. With 34 of its 44
-  generated `.pb.h`/`.pb.cc` dropped (the line's), `ambiguous` 79092 ->
-  66005 of the C/C++ sites; a marker for upb's amalgamator would name its
-  4 amalgamation files.
 - **A C++ class whose declaration an `#ifdef` cuts is lost.** (protobuf,
   sample host, 2026-11-19, T-0034) `class PROTOBUF_EXPORT` / `#ifdef
   __clang__` / `ABSL_ATTRIBUTE_WARN_UNUSED` / `#endif` / `Arena final {`:
@@ -341,6 +327,28 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   if a host has an index; set aside on 2026-11-27 (T-0071).
 
 ## Settled
+
+Settled by tickets (2026-12-02):
+
+- **A C amalgamation makes every name it repeats ambiguous.** [T-0107]
+  (protobuf, sample host, 2026-11-19, T-0034)
+  `php/ext/google/protobuf/php-upb.{c,h}`
+  and `ruby/ext/google/protobuf_c/ruby-upb.{c,h}` are upb's sources
+  concatenated: each upb function is defined 3 times, so
+  `upb_Arena_Malloc`'s 197 calls are not attributed (grep: 212 lines).
+  Without those 4 files, `ambiguous` 79088 -> 56664 and `ours?` 36523 ->
+  48720 of the C/C++ sites. A `graphe.toml` `exclude` would drop them; telling a
+  generated or concatenated file from the code would be the generic reader's
+  own, as Java's repeated generated file. T-0079 (2026-11-27) does not name
+  them: their header is `/* Amalgamated source file */`, no marker it
+  knows, and protobuf marks no `linguist-generated`. With 34 of its 44
+  generated `.pb.h`/`.pb.cc` dropped (the line's), `ambiguous` 79092 ->
+  66005 of the C/C++ sites; a marker for upb's amalgamator would name its
+  4 amalgamation files.
+  T-0107: that marker, a whole line in the leading comments, names the 4
+  among the generated files (204 -> 208), 10276 to 12643 ambiguous calls on
+  their names each, and `check`'s `exclude` line holds them. Kept, they
+  stay ambiguous: what is left is the host's choice.
 
 Settled by tickets (2026-11-29):
 
