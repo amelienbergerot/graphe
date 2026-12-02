@@ -196,17 +196,13 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   (`ChatServiceTestBase.swift`) defines one without conforming to
   `NiceReturnConverter` (its generic parameter does): leaving out a test
   file would settle it, the host's choice.
-- **A library's name in Kotlin or Java is linked to the other one's
-  definition.** (libsignal and protobuf, sample hosts, 2026-11-19, T-0042)
-  Since Java and Kotlin are one entry, Kotlin's `ByteArray(32)`, the standard
-  library's, is a `references` link to libsignal's Java
-  `zkgroup.internal.ByteArray` (24 links; libsignal's Kotlin imports its own
-  as `SignalByteArray`), and protobuf's Java `any.unpack(X.class)`, its
-  generated `Any`'s, a `calls` link to its Kotlin `inline` extension
-  `ProtoAny.unpack` (3 links, 8 sites). A capitalised call is taken for a
-  type of the host by its last name: a list of Kotlin's standard types
-  (`ByteArray`, `IntArray`, `Pair`...) never referenced, as the common names
-  are for sends, would drop the first.
+- **A Java send to a library is linked to a Kotlin definition of its
+  name.** (protobuf, sample host, 2026-11-19, T-0042) Since Java and Kotlin
+  are one entry, protobuf's Java `any.unpack(X.class)`, its generated
+  `Any`'s, is a `calls` link to its Kotlin `inline` extension
+  `ProtoAny.unpack` (3 links, 8 sites). Reading the receiver's type would
+  drop it. Kotlin's standard types in the other direction are settled
+  (T-0108, below).
 - **A Kotlin extension function of one name on several types is
   ambiguous.** (libsignal, sample host, 2026-11-19, T-0038) Its 40
   `this.toFfiArgType()` (generated test code: `fun MyTestEnum.Unit.toFfiArgType()`
@@ -329,6 +325,19 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 ## Settled
 
 Settled by tickets (2026-12-02):
+
+- **Kotlin's `ByteArray(32)` is a reference to a Java class of its name.**
+  [T-0108] (libsignal, sample host, 2026-11-19, T-0042) Since Java and
+  Kotlin are one entry, Kotlin's `ByteArray(32)`, the standard library's, is
+  a `references` link to libsignal's Java `zkgroup.internal.ByteArray` (24
+  links; libsignal's Kotlin imports its own as `SignalByteArray`). A
+  capitalised call is taken for a type of the host by its last name: a list
+  of Kotlin's standard types never referenced would drop it.
+  T-0108: the Kotlin query references no standard type a call builds
+  (`ByteArray`, the other arrays, `Pair`, `String`...); 19 of the 24 links
+  gone (23 sites), the 5 left right (`DonationPermit.kt`'s supertypes write
+  `org.signal.libsignal.zkgroup.internal.ByteArray`), nothing else changed,
+  0 dangling; protobuf's graph identical.
 
 - **A C amalgamation makes every name it repeats ambiguous.** [T-0107]
   (protobuf, sample host, 2026-11-19, T-0034)

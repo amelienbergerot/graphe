@@ -635,7 +635,7 @@ def test_a_kotlin_class_its_methods_and_its_calls():
     """libsignal (T-0038): a class, an interface, an enum and an `object` are classes, a companion object's functions
     its class's; a secondary constructor is the method `C.constructor`; an anonymous object is named by its type
     (T-0103); an abstract function and a local one are no definitions. `b()` is a call, `x.c()`, `y?.z()` and `this.m()` are sends; a call to a
-    capitalised name, `D(..)`, `Foo.Bar(..)`, `Array<Int>(..)`, and a supertype are references by the last name."""
+    capitalised name, `D(..)`, `Foo.Bar(..)`, `Box<Int>(..)`, and a supertype are references by the last name."""
     definitions, uses = _read(KOTLIN, "src/c.kt", """\
         class C(val x: Int) : B(), P, a.Q<Int> {
             constructor(y: String) : this(1) {
@@ -663,7 +663,7 @@ def test_a_kotlin_class_its_methods_and_its_calls():
             A, B;
             fun e() {}
         }
-        fun top() { listOf(1).map { it.u() }; Array<Int>(1) { 0 } }
+        fun top() { listOf(1).map { it.u() }; Box<Int>(1) { 0 } }
         """)
     assert definitions == {("class", "C", 1), ("method", "C.constructor", 2), ("method", "C.m", 5),
                            ("class", "C.Runnable", 7), ("method", "C.Runnable.run", 8),
@@ -674,7 +674,7 @@ def test_a_kotlin_class_its_methods_and_its_calls():
                     ("reference", "Bar", 6, "C.m"), ("reference", "Runnable", 7, "C.m"), ("send", "m", 8, "C.Runnable.run"),
                     ("reference", "D", 10, "C.m"), ("send", "k", 10, "C.m"), ("send", "s", 13, "C.s"),
                     ("reference", "P", 20, "O"), ("call", "listOf", 27, "top"), ("send", "map", 27, "top"),
-                    ("send", "u", 27, "top"), ("reference", "Array", 27, "top")}
+                    ("send", "u", 27, "top"), ("reference", "Box", 27, "top")}
 
 
 def test_a_kotlin_extension_function_is_a_method_of_its_receiver():
@@ -871,6 +871,26 @@ def test_a_kotlin_call_to_a_java_method_is_linked_and_the_reverse(tmp_path: Path
         ("src_foo_kt_bar_m", "src_foo_java_foo_nativehandle", "calls"),
         ("src_foo_kt_bar_m", "src_foo_java_foo", "references"),
         ("src_foo_java_foo_usekotlin", "src_foo_kt_fromkotlin", "calls")}
+
+
+def test_a_kotlin_standard_type_is_no_reference_to_a_java_class_of_its_name(tmp_path: Path):
+    """libsignal (T-0108): Kotlin's `ByteArray(32)`, bare or qualified, is the standard library's, not its Java
+    `zkgroup.internal.ByteArray`; Java's `new ByteArray()` is, and so is a Kotlin call to a type the list lacks."""
+    project = Project(tmp_path, {
+        "src/ByteArray.java": "class ByteArray {}\nclass Other {}\n",
+        "src/Use.java": "class Use { void m() { new ByteArray(); } }\n",
+        "src/Use.kt": """\
+            fun k() {
+                ByteArray(32)
+                kotlin.ByteArray(1)
+                Pair(1, 2)
+                Other()
+            }
+            """,
+    })
+    jvm = generic.contribute(JVM, project)
+    assert {(e["source"], e["target"]) for e in jvm["links"] if e["relation"] == "references"} == {
+        ("src_use_java_use_m", "src_bytearray_java_bytearray"), ("src_use_kt_k", "src_bytearray_java_other")}
 
 
 def test_two_nested_builders_of_one_file_are_two_nodes_and_a_call_both_define_is_ambiguous(tmp_path: Path):
