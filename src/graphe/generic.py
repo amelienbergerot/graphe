@@ -504,6 +504,14 @@ _KT_SPECIFIER = ("(delegation_specifier {t})", "(delegation_specifier (construct
 _KT_SPECIFIERS = tuple(s.format(t=_KT_TYPE) for s in _KT_SPECIFIER)
 # an anonymous object's functions where its first supertype names it a class: not `object : () -> Unit`
 _KT_NAMED = " ".join(s.format(t=_KT_LAST.format(c="supertype")) for s in _KT_SPECIFIER)
+# The standard library's types a bare call builds, never a reference to the host's: libsignal's `ByteArray(32)` went to
+# its Java `zkgroup.internal.ByteArray` (19 links, T-0108). In the Kotlin query, so Java's `new ByteArray()` stays
+# linked; a qualified call (`a.b.ByteArray(n)`) and a supertype name their type, and stay linked too. `#not-match?`, as
+# `#not-any-of?` filters nothing in py-tree-sitter 0.26.1. shortcut: a hand-kept list, a host's own Kotlin `Pair` no
+# longer referenced by `Pair(..)`, and `kotlin.ByteArray(n)` still referenced; to extend the list, or to read the
+# imports, if a host's `callers` of a class show a standard type or miss its own.
+_KT_NOT_STANDARD = ("(#not-match? @name \"^((Byte|Short|Int|Long|Float|Double|Boolean|Char|UByte|UShort|UInt|ULong)?"
+                    "Array|Pair|Triple|String|Char|Any|Regex|(Int|Long|Char|UInt|ULong)Range)$\")")
 KOTLIN_QUERY = f"""
 [(class_declaration name: (identifier) @name) (object_declaration name: (identifier) @name)] @class
 (source_file {_KT_FUNCTION} @function)
@@ -514,7 +522,7 @@ KOTLIN_QUERY = f"""
 (function_declaration {_KT_RECEIVER} . name: (identifier) @name (function_body)) @function
 (function_declaration (nullable_type {_KT_RECEIVER}) . name: (identifier) @name (function_body)) @function
 (call_expression (identifier) @name (#not-match? @name "^[A-Z]")) @call
-(call_expression (identifier) @name (#match? @name "^[A-Z]")) @reference
+(call_expression (identifier) @name (#match? @name "^[A-Z]") {_KT_NOT_STANDARD}) @reference
 (call_expression (navigation_expression . (_) @qualifier (identifier) @name .) (#not-match? @name "^[A-Z]")) @send
 (call_expression (navigation_expression (identifier) @name .) (#match? @name "^[A-Z]")) @reference
 """ + "".join(
@@ -551,11 +559,10 @@ KOTLIN = Language("kotlin", {".kt": (tree_sitter.Language(tree_sitter_kotlin.lan
 # `,` before `>`, its files unchanged). Not `tolerant`, as each was. shortcut: Java's
 # `start`, `of` and `remove` silence 16 of libsignal's Kotlin sends to its own; out, Java's `List.of` would be linked to
 # Kotlin's `BadgeVisibility.of` (35 sends) and 501 of protobuf's sends made ambiguous; to give each grammar its own list
-# if a host's Kotlin loses more. shortcut: Kotlin's `ByteArray(n)`, the standard library's, is a reference to a Java
-# class so named (libsignal's `zkgroup.internal.ByteArray`, 24 links), and a Java send to a library is linked to a
-# Kotlin definition so named (protobuf's generated `Any.unpack(X.class)` to its Kotlin `ProtoAny.unpack`, 3 links, 8
-# sites; Kotlin's `"s".toByteArray()` would be to a host's single Java `toByteArray`); to never reference Kotlin's
-# standard types, or to link a call to the other language's definitions only (BACKLOG.md), if a host's `callers` suffer.
+# if a host's Kotlin loses more. Kotlin's standard types are no reference (`_KT_NOT_STANDARD`, T-0108). shortcut: a Java
+# send to a library is linked to a Kotlin definition so named (protobuf's generated `Any.unpack(X.class)` to its Kotlin
+# `ProtoAny.unpack`, 3 links, 8 sites; Kotlin's `"s".toByteArray()` would be to a host's single Java `toByteArray`); to
+# read the receiver's type (BACKLOG.md), if a host's `callers` suffer.
 JVM = Language("java", {**JAVA.grammars, **KOTLIN.grammars}, JAVA.common | KOTLIN.common, erased=KOTLIN.erased)
 
 
