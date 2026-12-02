@@ -606,12 +606,13 @@ CPP_QUERY = _C_DEFINITIONS.format(
 (new_expression type: [{_CPP_QUALIFIED.format(n=_CPP_TYPE)}]) @reference
 (base_class_clause [{_CPP_QUALIFIED.format(n=_CPP_TYPE)}]) @reference
 ; gtest's `TEST_F(Suite, Name) {{..}}`, which parses as a function `TEST_F`: the function `Suite.Name` (T-0105), and
-; a host's wrapper named like them (protobuf's `PB_TEST`, `PB_TEST_F`, T-0117), not `TEST_2D(..)` nor a constructor.
-; shortcut: a wrapper named otherwise (`MY_CASE(S, N)`) stays one function per file; a list in `graphe.toml` if a host has one
+; a host's wrapper named like them (protobuf's `PB_TEST`, `PB_TEST_F`, T-0117), not `TEST_2D(..)`, `LATEST(A, B) {{..}}`
+; nor another constructor. shortcut: a wrapper named otherwise (`MY_CASE(S, N)`) stays one function per file, and a macro
+; so named that defines no test is taken for one; to a list in `graphe.toml` if a host has either
 (function_definition declarator: (function_declarator declarator: (identifier) @_test
   parameters: (parameter_list . (parameter_declaration type: (type_identifier) @suite)
                               . (parameter_declaration type: (type_identifier) @name) .))
-  body: (_) (#match? @_test "^[A-Z0-9_]*TEST(_[FP])?$")) @function
+  body: (_) (#match? @_test "^([A-Z0-9]+_)*TEST(_[FP])?$")) @function
 """
 
 _C = tree_sitter.Language(tree_sitter_c.language())

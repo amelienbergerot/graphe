@@ -240,6 +240,10 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   with `read()`'s definitions, file by file. What cuts each file's parse is
   not looked for: a macro the grammar does not know, likely; to erase it
   (`erased`) once named, if a host's `explain` of such a test is needed.
+  T-0117 adds 3 of its 74 `PB_TEST*` (2026-12-02): 2 written in a
+  `#define`'s body (`PB_TEST_DEFINE_TWO_ON_SAME_LINE`), which no reader
+  expands, and 1 the grammar reads as the argument of the `#undef` before it
+  (`testing/protobuf_test_test.cc:602`), its calls its file's.
 - **The core takes a gtest test's `Name` for its name.** (protobuf, sample
   host, 2026-11-29, T-0105) The generic reader reaches a function by its
   whole name, so no call reaches a test `Suite.Name`; but the core and the
@@ -339,8 +343,8 @@ Settled by tickets (2026-12-02):
   one function `PB_TEST`, as gtest's were before T-0105. Found by counting
   every `*TEST*(` grep finds at a line's start. A host setting naming its
   test macros (`graphe.toml`) would avoid it.
-  T-0117: no setting; the C++ query takes any upper-case macro ending in
-  `TEST`, `TEST_F` or `TEST_P`. 71 of the 74 are `Suite.Name` (10 functions
+  T-0117: no setting; the C++ query takes any upper-case macro ending in an
+  underscore and `TEST`, `TEST_F` or `TEST_P`. 71 of the 74 are `Suite.Name` (10 functions
   `PB_TEST*` gone, their 123 call sites owned by the tests, no target lost);
   2 are in a `#define`'s body, 1 the grammar reads as an `#undef`'s
   argument; nothing else changed, 0 dangling; libsignal's and Grid Zero's
