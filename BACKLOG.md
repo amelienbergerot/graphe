@@ -203,6 +203,18 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `ProtoAny.unpack` (3 links, 8 sites). Reading the receiver's type would
   drop it. Kotlin's standard types in the other direction are settled
   (T-0108, below).
+- **Kotlin's standard types are a hand-kept list, right or wrong by name
+  alone.** (libsignal and protobuf, sample hosts, 2026-12-02, T-0108) A
+  bare call to a standard type is no reference (`_KT_NOT_STANDARD`: the
+  arrays, `Pair`, `Triple`, `String`, `Char`, `Any`, `Regex`, the ranges).
+  The list errs both ways, unmeasured: none of these occurs on either host.
+  A standard name outside it (`Exception`, `IllegalStateException`,
+  `StringBuilder`, `ArrayList`, `HashMap`, `Result`, `Lazy`) is still
+  referenced when the host has a class of that name. A host's own Kotlin
+  class of a listed name (`Pair`) is no longer referenced by a bare
+  `Pair(..)`. And `kotlin.ByteArray(n)`, qualified, is still a reference.
+  Reading a Kotlin file's imports would settle all three: a name imported
+  from the host is the host's; otherwise it is the standard library's.
 - **A Kotlin extension function of one name on several types is
   ambiguous.** (libsignal, sample host, 2026-11-19, T-0038) Its 40
   `this.toFfiArgType()` (generated test code: `fun MyTestEnum.Unit.toFfiArgType()`
