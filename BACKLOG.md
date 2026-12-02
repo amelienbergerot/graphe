@@ -333,7 +333,7 @@ Settled by tickets (2026-12-02):
   links; libsignal's Kotlin imports its own as `SignalByteArray`). A
   capitalised call is taken for a type of the host by its last name: a list
   of Kotlin's standard types never referenced would drop it.
-  T-0108: the Kotlin query references no standard type a call builds
+  T-0108: the Kotlin query references no standard type a bare call builds
   (`ByteArray`, the other arrays, `Pair`, `String`...); 19 of the 24 links
   gone (23 sites), the 5 left right (`DonationPermit.kt`'s supertypes write
   `org.signal.libsignal.zkgroup.internal.ByteArray`), nothing else changed,

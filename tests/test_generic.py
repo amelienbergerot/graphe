@@ -874,23 +874,26 @@ def test_a_kotlin_call_to_a_java_method_is_linked_and_the_reverse(tmp_path: Path
 
 
 def test_a_kotlin_standard_type_is_no_reference_to_a_java_class_of_its_name(tmp_path: Path):
-    """libsignal (T-0108): Kotlin's `ByteArray(32)`, bare or qualified, is the standard library's, not its Java
-    `zkgroup.internal.ByteArray`; Java's `new ByteArray()` is, and so is a Kotlin call to a type the list lacks."""
+    """libsignal (T-0108): Kotlin's bare `ByteArray(32)` and `Pair(1, 2)` are the standard library's, not its Java
+    `zkgroup.internal.ByteArray`; Java's `new ByteArray()` is, and so are a Kotlin supertype (`DonationPermit.kt`'s) and
+    a qualified call, which name the type, and a call to a type the list lacks."""
     project = Project(tmp_path, {
-        "src/ByteArray.java": "class ByteArray {}\nclass Other {}\n",
+        "src/ByteArray.java": "class ByteArray {}\nclass Pair {}\nclass Other {}\n",
         "src/Use.java": "class Use { void m() { new ByteArray(); } }\n",
         "src/Use.kt": """\
             fun k() {
                 ByteArray(32)
-                kotlin.ByteArray(1)
                 Pair(1, 2)
                 Other()
             }
+            fun q() { a.b.ByteArray(1) }
+            class K : ByteArray()
             """,
     })
     jvm = generic.contribute(JVM, project)
     assert {(e["source"], e["target"]) for e in jvm["links"] if e["relation"] == "references"} == {
-        ("src_use_java_use_m", "src_bytearray_java_bytearray"), ("src_use_kt_k", "src_bytearray_java_other")}
+        ("src_use_java_use_m", "src_bytearray_java_bytearray"), ("src_use_kt_k", "src_bytearray_java_other"),
+        ("src_use_kt_q", "src_bytearray_java_bytearray"), ("src_use_kt_k_2", "src_bytearray_java_bytearray")}
 
 
 def test_two_nested_builders_of_one_file_are_two_nodes_and_a_call_both_define_is_ambiguous(tmp_path: Path):
