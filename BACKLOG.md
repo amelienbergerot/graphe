@@ -244,6 +244,17 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `#define`'s body (`PB_TEST_DEFINE_TWO_ON_SAME_LINE`), which no reader
   expands, and 1 the grammar reads as the argument of the `#undef` before it
   (`testing/protobuf_test_test.cc:602`), its calls its file's.
+- **A gtest wrapper is known by its name alone.** (protobuf, sample host,
+  2026-12-02, T-0117) The C++ query takes an upper-case macro named `TEST`,
+  `TEST_F` or `TEST_P`, alone or after an underscore, for a test
+  `Suite.Name`. Two risks, neither seen on a sample host: a wrapper named
+  otherwise (`MY_CASE(S, N) { .. }`, a lower-case or CamelCase one, a
+  suffixed `PB_TEST_WITH_PARAM`) stays one function per file, as
+  `PB_TEST` was before T-0117; and a host's macro so named that defines no
+  test (`MY_TEST(A, B) { .. }` building something else) is taken for one, its
+  `A.B` a function no call reaches. Found by reviewing T-0117's pattern, not
+  by a host. A list of the host's test macros in `graphe.toml`, beside or in
+  place of the pattern, would avoid both.
 - **The core takes a gtest test's `Name` for its name.** (protobuf, sample
   host, 2026-11-29, T-0105) The generic reader reaches a function by its
   whole name, so no call reaches a test `Suite.Name`; but the core and the
