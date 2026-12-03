@@ -582,7 +582,8 @@ def _link_documents(graph: nx.DiGraph, root: Path, bodies: dict, others: list[tu
         languages = {LANGUAGES[w] for w in words}  # `py` and `python` are one
         suffixes = tuple(s for language in languages for s in language) if len(languages) <= LANGUAGES_MAX else ()
         for name in set(NAMED.findall(text)):
-            last = name.rsplit(".", 1)[-1]
+            # A gtest test is borne by its whole name `Suite.Name` (T-0116), anything else by its last
+            last = name if name in bearers else name.rsplit(".", 1)[-1]
             candidates = bearers.get(last, [])
             if len(candidates) > 1 and suffixes:
                 candidates = [n for n in candidates if graph.nodes[n]["source_file"].endswith(suffixes)]

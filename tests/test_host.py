@@ -905,9 +905,10 @@ def test_a_gtest_test_is_reached_by_its_whole_name_a_nested_function_by_its_own(
     host = _host(tmp_path, {"s_test.cc": "TEST(S, Envoyer) { aide(); }\n",
                             "outils.py": "def g(x):\n    def aide():\n        return 1\n    x.Envoyer()\n    x.aide()\n"
                                          "    return aide()\n",
-                            "LISEZMOI.md": "`Envoyer` sends.\n"}, tracked=".")
+                            "LISEZMOI.md": "`Envoyer` sends.\n", "tests.md": "`S.Envoyer` checks it.\n"}, tracked=".")
     r = _run(host, "explain", "S.Envoyer")
-    assert r.returncode == 0 and "could not attribute" not in r.stdout and "names" not in r.stdout, r.stdout + r.stderr
+    assert r.returncode == 0 and "could not attribute" not in r.stdout, r.stdout + r.stderr
+    assert "  names (1) [by name]\n    tests.md\n" in r.stdout, r.stdout  # its whole name, not `Envoyer`'s LISEZMOI.md
     r = _run(host, "explain", "g.aide")
     assert r.returncode == 0 and "  + 1 calls named `aide` the graph could not attribute:\n" in r.stdout, \
         r.stdout + r.stderr
