@@ -66,6 +66,21 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   not linked to them (`f.Error` is `common`, `Info` `ambiguous`, `Success`
   linked to gitea's other `Success`, the others `external`). A newer grammar
   would avoid it.
+- **A Go send on an interface is linked by its name alone.** (gitea, sample
+  host, 2026-12-03, T-0119) T-0119 links a send by its receiver's type, but
+  an interface's method specs are no nodes (T-0031: each would make its
+  implementations' name ambiguous), so `x.m()` on a declared interface
+  stays by name: 697 sends on gitea, measured by classifying every send's
+  receiver (`ours?`, `ambiguous` or `common` as before). Making the specs
+  `abstract` nodes, as Java's (T-0081), would link them for sure to the
+  declaration; Go's implementations are implicit (a method set), so which
+  methods override it would be found by comparing method sets.
+- **A Go receiver from an index, a `range` or a type assertion has no type.**
+  (gitea, sample host, 2026-12-03, T-0119) `xs[i].m()`, `for _, r := range
+  repos { r.m() }` and `x.(T).m()` stay by name: 2068 sends on gitea (713
+  `ambiguous`, 643 `ours?`, 316 `common`), measured by the form of each
+  send's receiver. A slice's, a map's and a channel's element type, and an
+  assertion's `T`, would type them, with the types T-0119 already reads.
 - **A Rust call inside a macro is not seen.** (libsignal, sample host,
   2026-11-19, T-0032) tree-sitter-rust leaves a macro's arguments as tokens:
   `assert_eq!(f(x), y)`, `vec![g()]`, `format!("{}", h())` hold no call.
@@ -83,6 +98,9 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   (Swift's extension is no class). Containing it by the class declared once
   under its receiver's name would give `explain T` its methods; to weigh
   against the C++ change it brings.
+  gitea's Go (2026-12-03, after T-0119): 285 of its 4535 methods, a type's
+  method in another file of its package. The Go reader knows the type by
+  its package (T-0118), so it could hold its methods for sure.
 - **A Rust path's modules do not tell two types of one name apart.**
   (libsignal, sample host, 2026-11-27, T-0080) A send qualified by a class
   of the host is linked to that class's method (T-0080), but only the
@@ -322,6 +340,9 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   build environment, which ADR 0002 set aside for the TypeScript compiler,
   and an index goes stale between runs. A local extension (ADR 0001) first,
   if a host has an index; set aside on 2026-11-27 (T-0071).
+  Go's packages and receivers are read without an index since T-0118 and
+  T-0119 (the Go reader, on tree-sitter): on gitea, 76588 sends and calls
+  linked for sure, 2592 left by name.
 
 ## Settled
 
