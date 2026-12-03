@@ -38,8 +38,9 @@ other capture of its node's; no call reaches it, a function being reached by its
   in their order;
 - a file that does not parse is skipped and named on stderr, unless the language is `tolerant` (C's macros, C#'s
   `#if`, Swift's newer syntax, Rust's `dyn 'a + Trait`);
-- a macro's arguments, tokens to the grammar, are parsed again as an expression for a language that says which
-  macros not to (`unparsed`, Rust's `quote!`): their uses are the enclosing definition's (T-0112).
+- a macro's arguments, tokens to the grammar, are parsed again as an expression when the query captures them
+  (`@tokens`, in the language's `wrapped` text, but its `templates`, Rust's `quote!`): their uses are the
+  enclosing definition's (T-0112).
 """
 
 from __future__ import annotations
@@ -72,9 +73,9 @@ class Language(NamedTuple):
     tolerant: bool = False  # a file that does not parse is read, not skipped (C's macros, C#, Swift, Rust)
     erased: re.Pattern[bytes] | None = None  # what it matches is blanked before parsing (one line, columns kept)
     apart: bool = False  # a call is linked to a function only, a send to a method only (PHP)
-    # T-0112: a macro's arguments parsed again as an expression (Rust's), but those of the macros named here, which
-    # generate code (`quote!`); None: none parsed again
-    unparsed: frozenset[str] | None = None
+    # T-0112: the text around a macro's arguments (its query's `@tokens`) that makes them an expression to parse again
+    wrapped: tuple[bytes, bytes] = (b"", b"")
+    templates: frozenset[str] = frozenset()  # the macros whose arguments are code to generate: not parsed again
 
 
 class Definition(NamedTuple):
@@ -148,6 +149,7 @@ RUST_QUERY = """
 (struct_expression name: [
   (type_identifier) @name
   (scoped_type_identifier name: (type_identifier) @name)]) @reference
+(macro_invocation macro: [(identifier) @name (scoped_identifier name: (identifier) @name)] (token_tree) @tokens)
 """.replace("_PATH", _RS_PATH).replace("_PRELUDE", _RS_PRELUDE)
 
 # The common names: the standard library's and the usual crates' (tokio, futures, http) that one function of
@@ -168,9 +170,10 @@ RUST = Language("rust", {".rs": (tree_sitter.Language(tree_sitter_rust.language(
     # read all the same (T-0040). shortcut: a Rust file that does not parse is not named on stderr; to name it if a
     # host's garbage shows.
     tolerant=True,
-    # T-0112: `quote!` and its kin hold code to generate, no call of their function. shortcut: a hand-kept list; to
-    # extend when a host's code-generating macro gives calls that are no one's.
-    unparsed=frozenset({"quote", "parse_quote", "quote_spanned"}))
+    # T-0112: a macro's arguments are parsed again as the value of a `let` (a `[..]` an array, a `{..}` a block);
+    # `quote!` and its kin hold code to generate, no call of their function. shortcut: a hand-kept list; to extend
+    # when a host's code-generating macro gives calls that are no one's.
+    wrapped=(b"fn __graphe__() { let _ = ", b"; }"), templates=frozenset({"quote", "parse_quote", "quote_spanned"}))
 
 # A method without a body, abstract or an interface's, is `@abstract` (T-0081), a native one none (its body is in C or
 # Rust, libsignal's JNI); a constructor is the method `C.C`. An anonymous class's body (T-0103) is a `@class` named by
@@ -636,7 +639,8 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
     original = source
     if language.erased:
         source = language.erased.sub(lambda m: b" " * len(m[0]), source)
-    root = tree_sitter.Parser(grammar).parse(source).root_node
+    parser = tree_sitter.Parser(grammar)
+    root = parser.parse(source).root_node
     # shortcut: unless the language is `tolerant`, one error node skips the whole file (protobuf: 3 Kotlin files,
     # BACKLOG.md); to make it `tolerant` once measured on its host, or a newer grammar, when one is published.
     if root.has_error and not language.tolerant:
@@ -645,12 +649,18 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
     # (start, end, role, name) -> (start, end, role, name node, receiver, node, ...): a node two patterns capture is one,
     # `@outside` if either says so (Rust's `impl<T> Tr for T` is an `impl` too)
     found: dict[tuple[int, int, str, int], tuple] = {}
-    shifted: dict[tuple[int, int, str], tuple[int, int]] = {}  # a macro's use (start, end, role) -> its (bytes, rows) shift
 
-    def capture(tree: tree_sitter.Node, delta: int = 0, rows: int = 0, inner: bool = False) -> None:
+    def capture(tree: tree_sitter.Node, shift: tuple[int, int] = (0, 0), depth: int = 0) -> None:
+        """The captures of a tree: the file's, or (T-0112) a macro's arguments parsed again, `shift` (bytes, rows)
+        from their place in the file, `depth` macros deep."""
+        delta = shift[0]
         for _, captures in tree_sitter.QueryCursor(_query(grammar, text)).matches(tree):
+            if "tokens" in captures:
+                if depth < 3 and captures["name"][0].text.decode("utf-8", "replace") not in language.templates:
+                    reparse(captures["tokens"][0], shift, depth)
+                continue
             role = next(r for r in DEFINITIONS + USES if r in captures)
-            if inner and role not in USES:  # a macro's arguments: their uses only, not the wrapper `fn` around them
+            if depth and role not in USES:  # a macro's arguments: their uses only, not the wrapper around them
                 continue
             node, name = captures[role][0], captures["name"][0]
             if name.is_missing:  # a name the grammar inserted to recover: C++'s `enum : int {..}` (T-0034)
@@ -659,33 +669,22 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
             foreign = "outside" in captures or key in found and found[key][-1]
             found[key] = (*key[:3], name, captures.get("receiver", [None])[0], node,
                           captures.get("qualifier", [None])[0], "extension" in captures, "base" in captures,
-                          "local" in captures, captures.get("suite", [None])[0], foreign)
-            if inner:
-                shifted[key[:3]] = (delta, rows)
+                          "local" in captures, shift, captures.get("suite", [None])[0], foreign)
 
-    def expand(tree: tree_sitter.Node, delta: int = 0, rows: int = 0, depth: int = 0) -> None:
-        """T-0112: a macro's arguments, tokens to the grammar (Rust's `assert_eq!(f(x), y)`), parsed again as an
-        expression in a wrapper; their uses are the enclosing definition's, at their place in the file. A macro whose
-        arguments do not parse so (its own syntax: `assert_matches!(x, P if ..)`) is left, as before.
-        shortcut: 3 macros deep (`assert_eq!(vec![f()], ..)`); to go deeper if a host's calls are lost there."""
-        for macro in tree_sitter.QueryCursor(_query(grammar, "(macro_invocation) @macro")).captures(tree).get("macro", []):
-            called = macro.child_by_field_name("macro")
-            tokens = next((c for c in macro.children if c.type == "token_tree"), None)
-            if called is None or tokens is None or len(tokens.text) < 2 or \
-                    called.text.decode("utf-8", "replace").rsplit("::", 1)[-1] in language.unparsed:
-                continue
-            prefix = b"fn __graphe__() { let _ = " + tokens.text[:1]
-            sub = tree_sitter.Parser(grammar).parse(prefix + tokens.text[1:] + b"; }").root_node
-            if sub.has_error:
-                continue
-            at, row = delta + tokens.start_byte + 1 - len(prefix), rows + tokens.start_point[0]
-            capture(sub, at, row, inner=True)
-            if depth < 2:
-                expand(sub, at, row, depth + 1)
+    def reparse(tokens: tree_sitter.Node, shift: tuple[int, int], depth: int) -> None:
+        """T-0112: a macro's arguments, a `@tokens` capture the grammar leaves unparsed (Rust's `assert_eq!(f(x), y)`),
+        parsed again as an expression in the language's `wrapped` text; their uses are the enclosing definition's, at
+        their place in the file. Arguments that do not parse so (`assert_matches!(x, P if ..)`) are left, as before.
+        shortcut: 3 macros deep (`assert_eq!(vec![f()], ..)`); to go deeper if a host's calls are lost there.
+        shortcut: a pattern argument without a guard reads as a call (`matches!(e, Error::Io(_))`, a send `Io`, mostly
+        `external`), and a definition among them is none (`m! { fn g() { h() } }`: `h` is the enclosing definition's,
+        the file's at the top); to skip a pattern's position if a host's sites suffer."""
+        before, after = language.wrapped
+        sub = parser.parse(before + tokens.text + after).root_node
+        if not sub.has_error:  # the wrapper sits on the first row: a row of `sub` is one of the file from the tokens'
+            capture(sub, (shift[0] + tokens.start_byte - len(before), shift[1] + tokens.start_point[0]), depth + 1)
 
     capture(root)
-    if language.unparsed is not None:
-        expand(root)
     # a `@suite`'s definition (gtest's `TEST_F(S, A)`, T-0105) is its node's only one: not the function `TEST_F` too
     suited = {key[:3] for key, f in found.items() if f[-2] is not None}
     found = {key: f for key, f in found.items() if key[:3] not in suited or f[-2] is not None}
@@ -701,11 +700,10 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
     inside = set()  # the (kind, name) a capture other than an `@outside` defines: `impl T` beside `impl Tr for std::T`
     members = set()  # the (kind, name) a capture other than a `@local` defines: a method beside a nested namesake
     lines: dict[tuple[str, str], list[int]] = defaultdict(list)
-    for start, end, role, name_node, receiver, node, qualifier, extension, base, local, suite, foreign in sorted(
-            found.values(), key=lambda f: (f[0], -f[1], f[2] in USES)):
+    for start, end, role, name_node, receiver, node, qualifier, extension, base, local, (delta, rows), suite, foreign \
+            in sorted(found.values(), key=lambda f: (f[0], -f[1], f[2] in USES)):
         while stack and stack[-1][0] <= start:
             stack.pop()
-        delta, rows = shifted.get((start, end, role), (0, 0))
         name, line = name_node.text.decode("utf-8", "replace"), name_node.start_point[0] + 1 + rows
         if suite is not None:
             name = f"{suite.text.decode('utf-8', 'replace')}.{name}"
