@@ -20,11 +20,16 @@ def test_the_measure_counts_searches_queries_and_followed_hints(tmp_path: Path):
     events = [
         _call("Bash", "2026-11-01T10:00:00Z", command="grep -rn old ."),  # before --since
         _call("Bash", command="grep -rn aider ."),
+        {"timestamp": "2026-12-01T10:00:00Z", "type": "attachment",  # SessionStart's line: no hint
+         "attachment": {"type": "hook_additional_context", "hookEvent": "SessionStart",
+                        "content": ["graphe: this repository has a code graph"]}},
         {"timestamp": "2026-12-01T10:00:01Z", "type": "attachment",
-         "attachment": {"type": "hook_additional_context", "content": ["graphe: `aider` is in the code graph"]}},
-        _call("Bash", command="cd x && graphe explain aider"),  # follows the hint
+         "attachment": {"type": "hook_additional_context", "hookEvent": "PreToolUse",
+                        "content": ["graphe: `aider` is in the code graph"]}},
+        _call("Bash", command="cd x && uv run graphe explain aider"),  # follows the hint
         {"timestamp": "2026-12-01T10:00:02Z", "type": "attachment",
-         "attachment": {"type": "hook_additional_context", "content": ["graphe: `f` is in the code graph"]}},
+         "attachment": {"type": "hook_additional_context", "hookEvent": "PreToolUse",
+                        "content": ["graphe: `f` is in the code graph"]}},
         _call("Read", file_path="a.py"),  # does not follow it
         _call("Grep", pattern="f"),
         _call("PowerShell", command="Select-String -Pattern f *.py"),

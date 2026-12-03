@@ -7,7 +7,7 @@ its size, its age and the commands (T-0123). Silent otherwise, and on any error;
 rebuilds the graph (a stale one is read as it is).
 
 It runs before every Bash call of the agent: this module imports the standard library alone, `graphe.root` only once
-the pattern is a name, never networkx nor a reader (T-0084).
+the pattern is a name or the session starts, never networkx nor a reader (T-0084).
 """
 
 from __future__ import annotations
@@ -27,8 +27,11 @@ HEAD_WORDS = re.compile(r"^(?:async\s+def|def|static\s+func|func|class|function|
 # The options of grep and rg whose separate value is not the pattern.
 GREP_VALUED = {"-A", "-B", "-C", "-m", "-f", "-g", "-t", "-T", "-j", "--glob", "--type", "--type-not", "--max-count",
                "--file", "--include", "--exclude", "--exclude-dir", "--color", "--colors", "--max-depth", "--context",
-               "--after-context", "--before-context", "--replace", "--threads"}
+               "--after-context", "--before-context", "--replace", "--threads", "-M", "--max-columns"}
+# grep's and rg's flags that take no value, so `-rnv` is an inverted search and `-tv` (rg's type `v`) is not
+FLAGS = "abcEFHhIiLlnoqRrsUuvwxz"
 SHOWN = 5  # the designations named when a name designates several nodes
+HINTED = 5  # the names of one search hinted, a line each (T-0123)
 
 
 def _grep_patterns(command: str) -> list[str]:
@@ -39,30 +42,70 @@ def _grep_patterns(command: str) -> list[str]:
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     words = list(lexer)  # an unbalanced quote raises: the hook stays silent
-    patterns = []
+    patterns, end = [], 0
     for head, word in enumerate(words):
-        if Path(word).name.removesuffix(".exe") not in ("grep", "rg") or head and words[head - 1] in ("|", "|&"):
-            continue  # `ls | grep x` searches no code
-        rest = iter(itertools.takewhile(lambda w: w.strip("();<>|&"), words[head + 1:]))  # up to `|`, `&&`, `;`
-        given, operand = [], None
+        # `ls | grep x` searches no code; `grep -rn rg src` is one grep, its `rg` a pattern
+        if head < end or Path(word).name.removesuffix(".exe") not in ("grep", "rg") or \
+                head and words[head - 1] in ("|", "|&"):
+            continue
+        span = list(itertools.takewhile(lambda w: w.strip("();<>|&"), words[head + 1:]))  # up to `|`, `&&`, `;`
+        end = head + 1 + len(span)
+        rest = iter(span)
+        given, operand, inverted = [], None, False
         for w in rest:
-            if w == "--invert-match" or re.fullmatch(r"-[a-zA-Z]*v[a-zA-Z]*", w):  # `grep -v x` looks for no x
-                given, operand = [], None
+            if w == "--":  # its operands follow, the first the pattern unless `-e` gave it
+                operand = operand or next(rest, None)
                 break
-            if w in ("-e", "--regexp"):
+            if w == "--invert-match" or re.fullmatch(f"-[{FLAGS}]*v[{FLAGS}]*", w):  # `grep -v x` looks for no x
+                inverted = True
+            elif w in ("-e", "--regexp"):
                 given.append(next(rest, ""))
             elif w in GREP_VALUED:
                 next(rest, None)
             elif not w.startswith("-") and operand is None:
                 operand = w
-        patterns += given or [operand or ""]
+        if not inverted:
+            patterns += given or ([operand] if operand else [])
     return patterns
 
 
+def _branches(pattern: str) -> list[str]:
+    """An alternation's branches at its top level (`a\\|b`, `a|b`), a group around the whole opened (`(a|b)`); a group
+    within a branch is no branch (`graphe \\(explain\\|callers\\)` looks for neither) (T-0123)."""
+    # shortcut: `(` and `\\(` both open a group, BRE's and ERE's alike, and a `|` in a bracket (`[|]`) splits; to parse
+    # by the tool's syntax if agents' patterns go unhinted.
+    marks = list(re.finditer(r"\\?[()|]", pattern))
+    depth, start, branches, closed = 0, 0, [], []
+    for m in marks:
+        depth += {"(": 1, ")": -1}.get(m[0][-1], 0)
+        if m[0][-1] == "|" and depth == 0:
+            branches.append(pattern[start:m.start()])
+            start = m.end()
+        elif depth == 0:
+            closed.append(m)
+    branches.append(pattern[start:])
+    if len(branches) == 1 and marks and marks[0].start() == 0 and closed == [marks[-1]] and marks[-1].end() == len(
+            pattern):  # one group, the whole pattern
+        return _branches(pattern[marks[0].end():marks[-1].start()])
+    return branches
+
+
 def _names(pattern: str) -> list[str]:
-    """The names an alternation's branches look for: `def aider\\b`, `aider\\(`, `a\\|b`, `a|b` (T-0123)."""
-    names = (re.sub(r"\\[b<>]|\\?\($", "", HEAD_WORDS.sub("", branch.strip())) for branch in re.split(r"\\?\|", pattern))
+    """The names an alternation's branches look for: `def aider\\b`, `aider\\(`, `a\\|b`, `(a|b)` (T-0123)."""
+    names = (re.sub(r"\\[b<>]|\\?\($", "", HEAD_WORDS.sub("", branch.strip())) for branch in _branches(pattern.strip()))
     return [name for name in names if re.fullmatch(r"[\w.]+", name)]
+
+
+def names(tool: str, tool_input: dict) -> list[str]:
+    """The names a search of the agent's looks for, once each: the Grep tool's, or grep and rg's in a shell command;
+    an unbalanced quote raises (T-0123)."""
+    if tool == "Grep":
+        patterns = [tool_input["pattern"]]
+    elif tool in ("Bash", "PowerShell"):
+        patterns = _grep_patterns(tool_input["command"])
+    else:
+        return []
+    return list(dict.fromkeys(name for pattern in patterns for name in _names(pattern)))
 
 
 def _keys(node: dict) -> set[str]:
@@ -104,18 +147,9 @@ def hook() -> int:
     try:
         data = json.loads(sys.stdin.buffer.read())
         event = data.get("hook_event_name", "PreToolUse")
-        names = []
-        if event != "SessionStart":
-            tool, tool_input = data["tool_name"], data["tool_input"]
-            if tool == "Grep":
-                patterns = [tool_input["pattern"]]
-            elif tool in ("Bash", "PowerShell"):
-                patterns = _grep_patterns(tool_input["command"])
-            else:
-                return 0
-            names = list(dict.fromkeys(name for pattern in patterns for name in _names(pattern)))
-            if not names:  # before any git call: the hook runs on every Bash command
-                return 0
+        looked = [] if event == "SessionStart" else names(data["tool_name"], data["tool_input"])
+        if event != "SessionStart" and not looked:  # before any git call: the hook runs on every Bash command
+            return 0
         if "cwd" in data:
             os.chdir(data["cwd"])  # the session's directory, not the one the hook was started in
         from graphe import root as graphe_root  # noqa: PLC0415 - its import runs git: a name only
@@ -124,10 +158,10 @@ def hook() -> int:
         if not graph.is_file():
             return 0
         nodes = json.loads(graph.read_bytes())["nodes"]
-        if event == "SessionStart":
-            line = _started(graph, nodes)
-        else:  # shortcut: a line per known name, five at most; to rank them if a long alternation's hints drown
-            line = "\n".join([line for name in names if (line := hint(name, nodes))][:SHOWN])
+        if event == "SessionStart":  # shortcut: the whole graph read for its size (0.5 s on protobuf's 83 MB); to
+            line = _started(graph, nodes)  # keep the count beside it if a session's start drags
+        else:  # shortcut: the first known names; to rank them if a long alternation's hints drown
+            line = "\n".join([line for name in looked if (line := hint(name, nodes))][:HINTED])
         if line:
             print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": line}}))
     except Exception:  # noqa: BLE001 - fail-open: a hook's error must never stop the agent's tool

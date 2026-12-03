@@ -1208,8 +1208,12 @@ def test_the_hook_reads_each_name_of_an_alternation_and_each_grep_of_a_command(t
                                  _hint(_hook(host, "Grep", {"pattern": "travailler"}))], both
     for command in (r'grep -rn "def aider\|nothing\|travailler" .', "rg -n 'aider|travailler'",
                     "grep -e aider -e travailler -r .", "grep -c x notes.txt; grep -rn aider . && rg travailler",
-                    "for f in *.py; do grep -n 'aider\\|travailler' $f; done", "git log | grep travailler; rg -e aider -e travailler"):
+                    "for f in *.py; do grep -n 'aider\\|travailler' $f; done", "git log | grep travailler; rg -e aider -e travailler",
+                    "grep -E '(aider|travailler)' .", "grep -rn aider rg; rg -tv travailler"):
         assert _hint(_hook(host, "Bash", {"command": command})) == both, command
+    for command in (r"grep -n 'graphe \(aider\|travailler\)' .", "grep -rnv aider .", "rg -i -- -v aider"):
+        r = _hook(host, "Bash", {"command": command})  # a group within a branch, an inverted search, the pattern `-v`
+        assert (r.returncode, r.stdout) == (0, ""), (command, r.stdout)
 
 
 def _started(host: Path, cwd: Path | None = None) -> subprocess.CompletedProcess:

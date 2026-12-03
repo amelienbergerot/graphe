@@ -17,13 +17,14 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-QUERY = re.compile(r"(^|[;&|(]\s*)graphe\s+(explain|callers|path|search|affected)\b")
+QUERY = re.compile(r"(^|[;&|(]\s*)(uv\s+run\s+)?graphe\s+(explain|callers|path|search|affected)\b")
 GREP = re.compile(r"(^|[;&|(]\s*)(grep|rg|Select-String)\b")
 COLUMNS = ("shell grep", "Grep", "Read", "graphe query", "hints", "followed")
 
 
 def tool_uses(transcript: Path, since: str):
-    """(kind, input) per event of a transcript from `since`: a tool call `("tool", name, input)` or a hook's hint."""
+    """(kind, name, input) per event of a transcript from `since`: a tool call `("tool", name, input)`, or a
+    PreToolUse hint of graphe's `("hint", None, None)` (not SessionStart's line)."""
     for line in transcript.read_text(encoding="utf-8", errors="replace").splitlines():
         try:
             event = json.loads(line)
@@ -31,8 +32,10 @@ def tool_uses(transcript: Path, since: str):
             continue
         if not isinstance(event, dict) or (event.get("timestamp") or "") < since:
             continue
-        if '"hook_additional_context"' in line and "graphe:" in line:
-            yield "hint", None, None
+        attachment = event.get("attachment") or {}
+        if attachment.get("type") == "hook_additional_context":
+            if attachment.get("hookEvent") == "PreToolUse" and "graphe:" in str(attachment.get("content")):
+                yield "hint", None, None
             continue
         content = (event.get("message") or {}).get("content")
         for block in content if isinstance(content, list) else ():
@@ -66,12 +69,12 @@ def replay(projects: Path, project: str, since: str) -> Counter:
 
     nodes = json.loads((root.root() / root.OUTPUT.name / "graphe.json").read_bytes())["nodes"]
     known = {key for n in nodes for key in hook._keys(n)}  # noqa: SLF001 - the hook's own designations
-    c = Counter()
+    c = Counter()  # shortcut: `ls | grep x` counts among the greps the hook leaves; to drop pipes if the share misleads
     for transcript in (projects / project).glob("*.jsonl"):
         for kind, name, given in tool_uses(transcript, since):
-            if kind == "tool" and name in ("Bash", "PowerShell") and GREP.search(command := given.get("command", "")):
+            if kind == "tool" and name in ("Bash", "PowerShell") and GREP.search(given.get("command", "")):
                 try:
-                    names = {n for p in hook._grep_patterns(command) for n in hook._names(p)}  # noqa: SLF001
+                    names = set(hook.names(name, given))
                 except ValueError:  # an unbalanced quote: the hook is silent
                     names = set()
                 c["greps"] += 1
