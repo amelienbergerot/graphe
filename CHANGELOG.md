@@ -6,6 +6,10 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
+## 0.8.1
+
+`graphe hook`'s help says what it does since 0.8.0: a line on the graph at a session's start, a grep for a node's name pointed to `explain`, held once a session when it looks for a definition (`[hook] strict = false`).
+
 ## 0.8.0
 
 A grep whose every name is a function, a method, a class or a constant of the graph (an abstract method, a test), none held before in the session, and which aims at code, is held (Claude Code's `permissionDecision: deny`, the whole command), the hook's lines as its reason: the agent asks the graph first, and a search for those names again goes through. It does not aim at code when it counts, lists or tests (`-c`, `-l`, `-q`, `| wc`), reads its input (`< f`, `<<<`, a heredoc) or its files from `xargs`, when a path, a glob or an rg type it is given reaches no file the graph reads code in (`README.md`, `--include='*.md'`, `-t md`), or when a `cd` before it leaves the repository; a heredoc's text is no command. The names held are kept in `graphe/hook-held.json`, by session, today's only; `[hook] strict = false` in `graphe.toml` turns the holding off; an error holds nothing and keeps the hint. `scripts/agent_usage.py --replay` counts and prints the commands held: on this repository's 656 greps since 2026-11-28, 82 reached, 27 held; of 20 held checked by hand, 17 looked for a definition or its callers, 2 for a word's occurrences (`\blocal\b`, `generated` in the tests' texts), 1 doubtful (T-0124).
