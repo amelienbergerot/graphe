@@ -152,9 +152,10 @@ def test_a_go_call_is_resolved_by_the_files_imports_and_package(tmp_path: Path, 
         "models/user/user.go": "package user_model\n\nfunc Get() {}\n",
     })
     graph = go.contribute(project)
-    # a method's class holds it in the class's file, its own file elsewhere
-    contains = {(e["source"], e["target"]) for e in graph["links"] if e["relation"] == "contains"}
-    assert {("b_b_go_store", "b_b_go_store_save"), ("b_close_go", "b_close_go_store_close")} <= contains
+    # a method's class holds it in the class's file; elsewhere its own file and its package's type hold it (T-0121)
+    contains = {(e["source"], e["target"], e["confidence"]) for e in graph["links"] if e["relation"] == "contains"}
+    assert {("b_b_go_store", "b_b_go_store_save", "EXTRACTED"), ("b_close_go", "b_close_go_store_close", "EXTRACTED"),
+            ("b_b_go_store", "b_close_go_store_close", "EXTRACTED")} <= contains
     links ={(e["source"], e["relation"], e["target"], e["confidence"]) for e in graph["links"]
              if e["relation"] != "contains"}
     assert links == {("a_a_go_caller", "calls", "a_a_go_helper", "EXTRACTED"),

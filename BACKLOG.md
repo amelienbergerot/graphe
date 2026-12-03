@@ -121,8 +121,9 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   under its receiver's name would give `explain T` its methods; to weigh
   against the C++ change it brings.
   gitea's Go (2026-12-03, after T-0119): 285 of its 4535 methods, a type's
-  method in another file of its package. The Go reader knows the type by
-  its package (T-0118), so it could hold its methods for sure.
+  method in another file of its package. Settled for Go by T-0121: its
+  package's type contains it too (EXTRACTED), as Go puts a receiver's type
+  in its method's package. The entry stays open for C++, Swift and Kotlin.
 - **A Rust path's modules do not tell two types of one name apart.**
   (libsignal, sample host, 2026-11-27, T-0080) A send qualified by a class
   of the host is linked to that class's method (T-0080), but only the
