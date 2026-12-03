@@ -14,8 +14,10 @@
                                      definitions removed, the callers
     graphe search PATTERN            by name, then by displayed texts and comments
     graphe install [--remove]        the git hooks that rebuild it
-    graphe hook                      Claude Code's PreToolUse hook (the plugin's): a
-                                     grep for a node's name is pointed to explain
+    graphe hook                      Claude Code's hook (the plugin's): a line on the
+                                     graph at a session's start; a grep for a node's
+                                     name pointed to explain, held once a session when
+                                     it looks for a definition ([hook] strict = false)
 
 A node is designated by its id, its name (`help`, `Class.method`),
 `file::name` (`tools.py::help`), a file by its path, or, in GDScript, by the
