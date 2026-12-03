@@ -124,6 +124,16 @@ def test_a_go_call_is_resolved_by_the_files_imports_and_package(tmp_path: Path, 
             \tb.Twice()
             }
 
+            func Blocks() {
+            \tif b := 1; b > 0 {
+            \t}
+            \tb.Twice()
+            }
+
+            var Handler = func(b int) {
+            \tb.Twice()
+            }
+
             type Kept = b.Store
 
             func Aliased() {
@@ -151,6 +161,9 @@ def test_a_go_call_is_resolved_by_the_files_imports_and_package(tmp_path: Path, 
                      ("a_a_go_caller", "calls", "b_b_go_twice", "EXTRACTED"),
                      ("a_a_go_caller", "calls", "models_user_user_go_get", "EXTRACTED"),
                      ("a_a_go_caller", "calls", "lib_core_core_go_do", "EXTRACTED"),
+                     # T-0119: `b` of the `if` is seen in the `if` only; the package-level literal's `b` hides the
+                     # package in its body (no link from the file)
+                     ("a_a_go_blocks", "calls", "b_b_go_twice", "EXTRACTED"),
                      # a sub-module by its own `go.mod`
                      ("a_a_go_caller", "calls", "tools_x_x_go_x", "EXTRACTED"),
                      ("a_a_go_caller", "references", "b_b_go_store", "EXTRACTED"),

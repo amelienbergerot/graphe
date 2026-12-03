@@ -7,7 +7,8 @@ per `type` declaration, one node per kind and name in a file. Its links are reso
   (a builtin: `len`, `string(b)`) is `external`;
 - `pkg.F()` and `pkg.T{}` by the file's imports: a host package by its folder (the import path less the module's,
   `go.mod`), `EXTRACTED`; a package outside the host is `external`, never linked by name;
-- a name the enclosing function declares (a parameter, its receiver, `:=`, `var`, `range`) is a variable, no package;
+- a local name (a parameter, its receiver, `:=`, `var`, `range`), where its block sees it (T-0119), is a variable, no
+  package;
 - any other send (`ctx.Tr()` on a receiver of unknown type) by the name alone over the host's functions and methods
   (`INFERRED`), as the generic reader did, until a receiver's type is read (T-0119).
 
@@ -49,6 +50,12 @@ COMMON = frozenset({
 DECLARING = {"parameter_declaration": "name", "variadic_parameter_declaration": "name", "short_var_declaration": "left",
              "var_spec": "name", "const_spec": "name", "range_clause": "left", "type_switch_statement": "alias",
              "receive_statement": "left"}
+PARAMETERS = {"parameter_declaration", "variadic_parameter_declaration"}
+# The nodes a local name's scope ends with (T-0119): a block, a statement whose header declares (`if x := ..`), a case,
+# a function; a function type's parameters (`cb func(user U)`) declare nothing the body sees.
+SCOPES = {"source_file", "function_declaration", "method_declaration", "func_literal", "function_type", "block",
+          "if_statement", "for_statement", "expression_switch_statement", "type_switch_statement", "select_statement",
+          "expression_case", "type_case", "default_case", "communication_case"}
 READ = ("package_clause", "import_spec", "type_alias", "function_declaration", "method_declaration", "type_spec",
         "call_expression", "type_conversion_expression", "composite_literal", "field_declaration", *DECLARING)
 QUERY = tree_sitter.Query(GRAMMAR, "[" + " ".join(f"({t})" for t in READ) + "] @node")
@@ -115,20 +122,19 @@ def read(file: str, source: bytes) -> File:
     root = tree_sitter.Parser(GRAMMAR).parse(source).root_node
     package, imports, aliases = "", {}, {}
     definitions: dict[tuple[str, str], Definition] = {}
-    uses: list[tuple[Use, Definition | None]] = []  # each with its function
-    # The names a function declares, anywhere in it (its receiver, parameters, `:=`, `var`, `range`): its uses are
-    # checked against them once it is walked. shortcut: one scope per top-level function, so a name declared in a block
-    # hides a package in the whole function; to scope by block if a host's `pkg.F()` are taken for variables.
-    names: dict[Definition, set[str]] = defaultdict(set)
+    uses: list[tuple[Use, int]] = []  # each with the position of its name, or of the name it is sent on
+    # The local names (a receiver, parameters, `:=`, `var`, `range`), each where it is seen (T-0119): from its
+    # declaration, or its function's start for a parameter, to its scope's end. Its uses are checked once all are known.
+    names: dict[str, list[tuple[int, int]]] = defaultdict(list)
     # The nodes the reader reads, selected by the query (in C: a walk of every node in Python took twice the generic
     # reader's time), by position, an outer node before the inner one it starts with (`f(g())`). The open definitions:
-    # (their end, them, their top-level function).
-    stack: list[tuple[int, Definition, Definition | None]] = []
+    # (their end, them).
+    stack: list[tuple[int, Definition]] = []
     for node in sorted(tree_sitter.QueryCursor(QUERY).captures(root).get("node", []),
                        key=lambda n: (n.start_byte, -n.end_byte)):
         while stack and stack[-1][0] <= node.start_byte:
             stack.pop()
-        owner, function = stack[-1][1:] if stack else (None, None)
+        owner = stack[-1][1] if stack else None
         kind = node.type
         if kind == "package_clause" and node.named_children:
             package = _text(node.named_children[-1])
@@ -149,15 +155,18 @@ def read(file: str, source: bytes) -> File:
         if defined and name is not None and not name.is_missing:
             whole = f"{receiver}.{_text(name)}" if defined == "method" else _text(name)
             owner = definitions.setdefault((defined, whole), Definition(defined, whole, name.start_point[0] + 1))
-            if defined != "class":
-                function = owner
-            stack.append((node.end_byte, owner, function))
-        # shortcut: a function literal at package level (`var h = func(user *U) {..}`) has no scope, so its parameter
-        # `user` does not hide the package `user`; to give it one if a host's `pkg.F()` are so mistaken.
-        field = DECLARING.get(kind) if function else None
-        for named in node.children_by_field_name(field) if field else ():
-            names[function].update(_text(n) for n in ([named] if named.type == "identifier" else named.named_children)
-                                   if n.type == "identifier")
+            stack.append((node.end_byte, owner))
+        field = DECLARING.get(kind)
+        scope = node if kind == "type_switch_statement" else node.parent if field else None
+        while scope is not None and scope.type not in SCOPES:
+            scope = scope.parent
+        if scope is not None and scope.type != "source_file":  # a package's own names are no local ones
+            for named in node.children_by_field_name(field):
+                seen = scope.start_byte if kind in PARAMETERS else \
+                    named.end_byte if kind == "type_switch_statement" else node.end_byte
+                for n in [named] if named.type == "identifier" else named.named_children:
+                    if n.type == "identifier":
+                        names[_text(n)].append((seen, scope.end_byte))
         used = None  # (kind, name node, the name it is on)
         if kind == "call_expression" and (called := node.child_by_field_name("function")) is not None:
             if called.type == "identifier":
@@ -183,10 +192,14 @@ def read(file: str, source: bytes) -> File:
         if used and used[1] is not None and not used[1].is_missing:
             role, name_node, on = used
             text = re.sub(r"\s+", "", source[node.start_byte:name_node.end_byte].decode("utf-8", "replace"))[:60]
-            uses.append((Use(role, _text(name_node), name_node.start_point[0] + 1, owner, text, on), function))
+            uses.append((Use(role, _text(name_node), name_node.start_point[0] + 1, owner, text, on), node.start_byte))
+
+    def local(name: str | None, at: int) -> bool:
+        return any(seen <= at < end for seen, end in names.get(name, ()))
+
     # a send on a local name is on a variable, no package; a bare call to one calls a variable
-    scoped = [u._replace(on=None) if u.kind == "send" and u.on in names.get(f, ()) else
-              u._replace(local=True) if u.kind == "call" and u.name in names.get(f, ()) else u for u, f in uses]
+    scoped = [u._replace(on=None) if u.kind == "send" and local(u.on, at) else
+              u._replace(local=True) if u.kind == "call" and local(u.name, at) else u for u, at in uses]
     return File(list(definitions.values()), scoped, _marked(root, source), package, imports, aliases)
 
 
