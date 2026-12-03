@@ -4,8 +4,8 @@
 
 Per project (`~/.claude/projects/<project>/*.jsonl`): the shell greps (grep, rg, Select-String), the Grep and Read
 calls, the graphe queries, the hook's hints and those the next tool call followed with a query. `--replay PROJECT`
-passes that project's shell greps through today's hook, against the graph of the current repository: how many it
-reaches.
+passes that project's shell greps through today's hook, against the graph of the current repository, run from its
+root: how many it reaches, and how many it would hold, each transcript a session, and prints those held (T-0124).
 """
 
 from __future__ import annotations
@@ -63,23 +63,32 @@ def measure(projects: Path, since: str) -> dict[str, Counter]:
     return counts
 
 
-def replay(projects: Path, project: str, since: str) -> Counter:
-    """The project's shell greps through today's hook: those it reaches (a name the graph knows), against all."""
+def replay(projects: Path, project: str, since: str) -> tuple[Counter, list[str]]:
+    """The project's shell greps through today's hook: those it reaches (a name the graph knows) and those it would
+    hold, against all; the commands held."""
+    import tempfile  # noqa: PLC0415
+
     from graphe import hook, root  # noqa: PLC0415 - the repository's graph, only when asked
 
     nodes = json.loads((root.root() / root.OUTPUT.name / "graphe.json").read_bytes())["nodes"]
     known = {key for n in nodes for key in hook._keys(n)}  # noqa: SLF001 - the hook's own designations
-    c = Counter()  # shortcut: `ls | grep x` counts among the greps the hook leaves; to drop pipes if the share misleads
-    for transcript in (projects / project).glob("*.jsonl"):
-        for kind, name, given in tool_uses(transcript, since):
-            if kind == "tool" and name in ("Bash", "PowerShell") and GREP.search(given.get("command", "")):
-                try:
-                    names = set(hook.names(name, given))
-                except ValueError:  # an unbalanced quote: the hook is silent
-                    names = set()
-                c["greps"] += 1
-                c["reached"] += bool(names & known)
-    return c
+    c, held = Counter(), []  # shortcut: `ls | grep x` counts among the greps; to drop pipes if the share misleads
+    with tempfile.TemporaryDirectory() as memory:  # its own memory, not the live hook's
+        for transcript in (projects / project).glob("*.jsonl"):
+            for kind, name, given in tool_uses(transcript, since):
+                if kind == "tool" and name in ("Bash", "PowerShell") and GREP.search(given.get("command", "")):
+                    try:
+                        found = hook.searches(name, given)
+                    except ValueError:  # an unbalanced quote: the hook is silent
+                        found = []
+                    names = set(hook.names(found))
+                    c["greps"] += 1
+                    c["reached"] += bool(names & known)
+                    if names and names <= known and hook._held(  # noqa: SLF001 - the hook's own decision
+                            found, nodes, transcript.stem, root.root(), Path(memory)):
+                        c["held"] += 1
+                        held.append(given["command"])
+    return c, held
 
 
 def main(argv: list[str]) -> int:
@@ -89,8 +98,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--replay", metavar="PROJECT", help="a folder of --projects, its greps through today's hook")
     args = parser.parse_args(argv)
     if args.replay:
-        c = replay(args.projects, args.replay, args.since)
-        print(f"{args.replay}: {c['reached']} of {c['greps']} shell greps reached by today's hook")
+        c, held = replay(args.projects, args.replay, args.since)
+        print(f"{args.replay}: {c['reached']} of {c['greps']} shell greps reached by today's hook, {c['held']} held:")
+        for command in held:
+            print("  " + command[:160].replace("\n", " "))
         return 0
     counts = measure(args.projects, args.since)
     total = Counter()
