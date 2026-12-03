@@ -31,7 +31,7 @@ def test_the_distribution_is_graphe_code_and_its_command_graphe():
 
 
 def test_installing_the_plugin_installs_the_hook():
-    """T-0077: hooks/hooks.json, the plugin's default hooks file (code.claude.com/docs/en/plugins-reference)."""
+    """T-0077, T-0123: hooks/hooks.json, the plugin's default hooks file (code.claude.com/docs/en/plugins-reference)."""
     hooks = json.loads((REPO / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
     [entry] = hooks["PreToolUse"]
     assert set(entry["matcher"].split("|")) == {"Grep", "Bash", "PowerShell"}
@@ -39,6 +39,8 @@ def test_installing_the_plugin_installs_the_hook():
     # Exit 2 would block the tool: graphe 0.1.1 answers an unknown command with it. `; exit 0` holds in Git Bash and
     # PowerShell, the shells a command hook runs in.
     assert command["type"] == "command" and command["command"] == "graphe hook; exit 0" and "args" not in command
+    [started] = hooks["SessionStart"]  # T-0123: every source (startup, resume, clear, compact), so no matcher
+    assert "matcher" not in started and started["hooks"] == entry["hooks"]
 
 
 def test_every_agent_manifest_names_graphe_and_the_skills_folder_is_the_default():

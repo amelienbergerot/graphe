@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -1162,6 +1163,7 @@ def test_the_hook_is_silent_unless_a_grep_names_a_node(tmp_path: Path):
                              ("Read", {"file_path": "aider"}),
                              ("Bash", {"command": "echo aider"}), ("Bash", {"command": "rg -t aider x"}),
                              ("Bash", {"command": "ls | grep aider"}), ("Bash", {"command": "git log | rg aider"}),  # T-0086
+                             ("Bash", {"command": "grep -v aider notes.txt"}), ("Bash", {"command": "rg -nv aider"}),  # T-0123
                              ("Bash", {"command": "grep 'aider"}), ("Bash", {})):
         r = _hook(host, tool, tool_input)
         assert (r.returncode, r.stdout) == (0, ""), (tool_input, r.stdout, r.stderr)
@@ -1194,6 +1196,46 @@ def test_the_hook_names_the_nodes_of_a_name_that_designates_several(tmp_path: Pa
     hint = _hint(_hook(host, "Grep", {"pattern": "f"}))
     assert "`f` designates 6 nodes" in hint and "m4.py::f" in hint and "m5.py::f" not in hint, hint
     assert hint.endswith("and 1 more."), hint
+
+
+def test_the_hook_reads_each_name_of_an_alternation_and_each_grep_of_a_command(tmp_path: Path):
+    """T-0123: `a\\|b`, `a|b` and `-e a -e b` give a line per name the graph knows; every grep of a compound command is
+    read, but one that filters a pipe."""
+    host = _host(tmp_path, {"outils.py": CALLEE, "travail.py": CALLER})
+    assert _run(host, "build").returncode == 0
+    both = _hint(_hook(host, "Grep", {"pattern": "aider|nothing|travailler"}))
+    assert both.splitlines() == [_hint(_hook(host, "Grep", {"pattern": "aider"})),
+                                 _hint(_hook(host, "Grep", {"pattern": "travailler"}))], both
+    for command in (r'grep -rn "def aider\|nothing\|travailler" .', "rg -n 'aider|travailler'",
+                    "grep -e aider -e travailler -r .", "grep -c x notes.txt; grep -rn aider . && rg travailler",
+                    "for f in *.py; do grep -n 'aider\\|travailler' $f; done", "git log | grep travailler; rg -e aider -e travailler",
+                    "grep -E '(aider|travailler)' .", "grep -rn aider rg; rg -tv travailler"):
+        assert _hint(_hook(host, "Bash", {"command": command})) == both, command
+    for command in (r"grep -n 'graphe \(aider\|travailler\)' .", "grep -rnv aider .", "rg -i -- -v aider"):
+        r = _hook(host, "Bash", {"command": command})  # a group within a branch, an inverted search, the pattern `-v`
+        assert (r.returncode, r.stdout) == (0, ""), (command, r.stdout)
+
+
+def _started(host: Path, cwd: Path | None = None) -> subprocess.CompletedProcess:
+    return _run(host, "hook", input=json.dumps({"hook_event_name": "SessionStart", "source": "startup",
+                                                "cwd": str(cwd or host)}))
+
+
+def test_a_session_starts_with_a_line_on_the_graph(tmp_path: Path):
+    """T-0123: Claude Code's SessionStart: its size, its age and the commands; silent without a graph, none built."""
+    host = _host(tmp_path, {"outils.py": CALLEE, "travail.py": CALLER})
+    r = _started(host)
+    assert (r.returncode, r.stdout) == (0, "") and not (host / "graphe").exists(), r.stderr
+    assert _run(host, "build").returncode == 0
+    os.utime(host / "graphe" / "graphe.json", (time.time() - 7200, time.time() - 7200))
+    r = _started(host)
+    assert r.returncode == 0, r.stderr
+    output = json.loads(r.stdout)["hookSpecificOutput"]
+    assert output["hookEventName"] == "SessionStart", output
+    line = output["additionalContext"]
+    nodes = len(json.loads((host / "graphe" / "graphe.json").read_bytes())["nodes"])
+    assert f"({nodes} nodes, built 2 h ago)" in line and "\n" not in line, line
+    assert all(f"`graphe {command}" in line for command in ("explain", "callers", "affected")), line
 
 
 def _imported(host: Path, stdin: dict) -> tuple[str, set[str]]:
