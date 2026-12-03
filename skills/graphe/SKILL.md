@@ -8,7 +8,7 @@ allowed-tools: Bash(graphe *) PowerShell(graphe *)
 
 `graphe` is the code graph of the current git repository (the host): what calls what, what cites what. One query costs 2 to 12 times fewer tokens than grep plus reading, and is more exact: grep on `.step(` finds every class's `step`; the graph finds the one caller.
 
-A line starting `graphe:` in your context comes from the plugin's hook: at a session's start, or beside a grep for a name the graph knows. It names the query that answers. Run it before the next grep or read on that name.
+A line starting `graphe:` in your context comes from the plugin's hook: at a session's start, or beside a grep for a name the graph knows. It names the query that answers. Run it before the next grep or read on that name. A grep held once with such a line as its reason is the same: run the query; the same grep again goes through if the graph falls short (`[hook] strict = false` in the host's `graphe.toml` stops the holding).
 
 ## Locate code
 

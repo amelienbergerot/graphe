@@ -74,7 +74,7 @@ def replay(projects: Path, project: str, since: str) -> Counter:
         for kind, name, given in tool_uses(transcript, since):
             if kind == "tool" and name in ("Bash", "PowerShell") and GREP.search(given.get("command", "")):
                 try:
-                    names = set(hook.names(name, given))
+                    names = set(hook.names(hook.searches(name, given)))
                 except ValueError:  # an unbalanced quote: the hook is silent
                     names = set()
                 c["greps"] += 1

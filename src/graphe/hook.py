@@ -3,8 +3,10 @@
 When Grep, or grep/rg through Bash or PowerShell, looks for a name a node bears, one line of added context names
 `graphe explain` on it, or the nodes it designates when several (T-0085); a line per such name of an alternation
 (`a\\|b`, `-e a -e b`), of every grep of a command (T-0123). At a session's start, one line says the graph is there,
-its size, its age and the commands (T-0123). Silent otherwise, and on any error; it never blocks the tool, never
-rebuilds the graph (a stale one is read as it is).
+its size, its age and the commands (T-0123). When every name a search looks for is a node and it aims at code, the
+search is held, once a session, its reason those lines: the agent asks the graph first (T-0124; `[hook] strict = false`
+in graphe.toml turns it off). Silent otherwise, and on any error it lets the tool through; it never rebuilds the graph
+(a stale one is read as it is).
 
 It runs before every Bash call of the agent: this module imports the standard library alone, `graphe.root` only once
 the pattern is a name or the session starts, never networkx nor a reader (T-0084).
@@ -15,12 +17,15 @@ from __future__ import annotations
 import itertools
 import json
 import os
+import posixpath
 import re
 import shlex
 import sys
 import time
 from collections import Counter
+from fnmatch import fnmatch
 from pathlib import Path
+from typing import NamedTuple
 
 # `def reset`, `func _ready`, `class Gabarit`: the name, without the language's keyword.
 HEAD_WORDS = re.compile(r"^(?:async\s+def|def|static\s+func|func|class|function|const|var)\s+")
@@ -30,19 +35,38 @@ GREP_VALUED = {"-A", "-B", "-C", "-m", "-f", "-g", "-t", "-T", "-j", "--glob", "
                "--after-context", "--before-context", "--replace", "--threads", "-M", "--max-columns"}
 # grep's and rg's flags that take no value, so `-rnv` is an inverted search and `-tv` (rg's type `v`) is not
 FLAGS = "abcEFHhIiLlnoqRrsUuvwxz"
+GLOBS = {"-g", "--glob", "--include"}  # what they give narrows the files searched, as a path does
+LISTING = {"--count", "--files-with-matches", "--files-without-match"}  # as `-c`, `-l`, `-L`: no line of a definition
 SHOWN = 5  # the designations named when a name designates several nodes
 HINTED = 5  # the names of one search hinted, a line each (T-0123)
+# What `explain` answers in full, its definition and its callers or readers: a field's or a module's name is a word
+# grep finds as well (`extension`, `generic`), its search not held (T-0124's replay)
+HELD_KINDS = {"function", "method", "class", "constant"}
+MEMORY = "hook-held.json"  # in the output folder: the searches held, by session, today's (T-0124)
+HELD = ("\ngraphe: this search is held once, so that the graph answers first: run the query above. The same search "
+        "again goes through. (`[hook] strict = false` in graphe.toml turns this off.)")
 
 
-def _grep_patterns(command: str) -> list[str]:
-    """The patterns of each grep or rg of a shell command that does not filter a pipe (T-0086, T-0123): `-e`'s
-    values, else its first operand."""
+class Search(NamedTuple):
+    """A grep's patterns, the paths and globs it is given, whether it counts or lists files, and the directory a `cd`
+    before it in its command moved to, None if none (T-0124)."""
+    patterns: list[str]
+    paths: list[str]
+    listing: bool
+    directory: str | None = None
+
+
+def _searches(command: str) -> list[Search]:
+    """Each grep or rg of a shell command that does not filter a pipe (T-0086, T-0123): its patterns, `-e`'s values
+    else its first operand; its paths, the other operands and its globs (T-0124)."""
     # shortcut: a value glued to its option (`-eaider`) is missed, PowerShell is split by POSIX rules; widen if agents'
     # real commands go unhinted.
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     words = list(lexer)  # an unbalanced quote raises: the hook stays silent
-    patterns, end = [], 0
+    # a heredoc's body is a file's text, no command: what follows its `<<` is left (T-0124)
+    words = list(itertools.takewhile(lambda w: not w.startswith("<<"), words))
+    searches, end = [], 0
     for head, word in enumerate(words):
         # `ls | grep x` searches no code; `grep -rn rg src` is one grep, its `rg` a pattern
         if head < end or Path(word).name.removesuffix(".exe") not in ("grep", "rg") or \
@@ -51,22 +75,31 @@ def _grep_patterns(command: str) -> list[str]:
         span = list(itertools.takewhile(lambda w: w.strip("();<>|&"), words[head + 1:]))  # up to `|`, `&&`, `;`
         end = head + 1 + len(span)
         rest = iter(span)
-        given, operand, inverted = [], None, False
+        given, operands, globs, inverted, listing = [], [], [], False, False
         for w in rest:
-            if w == "--":  # its operands follow, the first the pattern unless `-e` gave it
-                operand = operand or next(rest, None)
+            if w == "--":  # its operands follow
+                operands += rest
                 break
-            if w == "--invert-match" or re.fullmatch(f"-[{FLAGS}]*v[{FLAGS}]*", w):  # `grep -v x` looks for no x
-                inverted = True
-            elif w in ("-e", "--regexp"):
+            flags = re.fullmatch(f"-([{FLAGS}]+)", w)
+            inverted = inverted or w == "--invert-match" or bool(flags and "v" in flags[1])  # `grep -v x`: no x
+            listing = listing or w in LISTING or bool(flags and set(flags[1]) & set("cLl"))
+            if w in ("-e", "--regexp"):
                 given.append(next(rest, ""))
+            elif w in GLOBS:
+                globs.append(next(rest, ""))
+            elif w.startswith(("--include=", "--glob=")):
+                globs.append(w.partition("=")[2])
             elif w in GREP_VALUED:
                 next(rest, None)
-            elif not w.startswith("-") and operand is None:
-                operand = w
+            elif not w.startswith("-"):
+                operands.append(w)
+        # shortcut: the last `cd` before it, whatever a subshell or a loop does; to follow them if a held grep misleads
+        moved = [words[i + 1] for i in range(head - 1) if words[i] in ("cd", "pushd", "Set-Location", "sl")]
         if not inverted:
-            patterns += given or ([operand] if operand else [])
-    return patterns
+            patterns = given or operands[:1]
+            searches.append(Search(patterns, (operands if given else operands[1:]) + globs, listing,
+                                   moved[-1] if moved else None))
+    return searches
 
 
 def _branches(pattern: str) -> list[str]:
@@ -96,16 +129,77 @@ def _names(pattern: str) -> list[str]:
     return [name for name in names if re.fullmatch(r"[\w.]+", name)]
 
 
-def names(tool: str, tool_input: dict) -> list[str]:
-    """The names a search of the agent's looks for, once each: the Grep tool's, or grep and rg's in a shell command;
-    an unbalanced quote raises (T-0123)."""
+def searches(tool: str, tool_input: dict) -> list[Search]:
+    """The agent's searches: the Grep tool's, or grep and rg's in a shell command; an unbalanced quote raises."""
     if tool == "Grep":
-        patterns = [tool_input["pattern"]]
-    elif tool in ("Bash", "PowerShell"):
-        patterns = _grep_patterns(tool_input["command"])
-    else:
-        return []
-    return list(dict.fromkeys(name for pattern in patterns for name in _names(pattern)))
+        given = [p for p in (tool_input.get("path"), tool_input.get("glob")) if p]
+        return [Search([tool_input["pattern"]], given, tool_input.get("output_mode", "files_with_matches") != "content")]
+    return _searches(tool_input["command"]) if tool in ("Bash", "PowerShell") else []
+
+
+def names(found: list[Search]) -> list[str]:
+    """The names searches look for, once each (T-0123)."""
+    return list(dict.fromkeys(name for search in found for pattern in search.patterns for name in _names(pattern)))
+
+
+def _within(path: str, root: Path, base: str) -> str | None:
+    """A path from the directory `base` of the repository `root`, as the repository's (`src/a.py`, `.`); None outside
+    it (T-0124)."""
+    if os.name == "nt" and (drive := re.fullmatch(r"/([a-zA-Z])(/.*)?", path)):  # Git Bash's `/e/dev`
+        path = f"{drive[1]}:{drive[2] or '/'}"
+    if Path(path).is_absolute():
+        try:
+            return Path(path).resolve().relative_to(root.resolve()).as_posix()
+        except ValueError:
+            return None
+    path = posixpath.normpath(posixpath.join(base, path.replace("\\", "/")))
+    return None if path.startswith("../") or path == ".." else path
+
+
+def _aims_at_code(search: Search, code: set[str], root: Path, base: str) -> bool:
+    """Neither a count nor a list, in the repository, each path or glob it is given reaching a file the graph reads
+    code in; none: the whole directory (T-0124)."""
+    if search.listing or search.directory is not None and (base := _within(search.directory, root, base)) is None:
+        return False
+    for path in search.paths or ["."]:
+        path = _within(path, root, base)
+        if path is None or not (path == "." or any(f == path or f.startswith(path + "/") or fnmatch(f, path)
+                                                   for f in code)):
+            return False
+    return True
+
+
+def _held(found: list[Search], nodes: list[dict], data: dict, root: Path, output: Path) -> bool:
+    """Whether to hold this search (T-0124): a session's first for these names, each a function's, a method's, a
+    class's or a constant's, each search aiming at code (none counts or lists, each path reaches code), unless
+    graphe.toml's `[hook] strict` is false. Remembered in the output
+    folder, by session, today's only."""
+    from graphe import root as graphe_root  # noqa: PLC0415 - imported already, by hook()
+
+    session = data.get("session_id")
+    if not session or graphe_root.configuration(root).get("hook", {}).get("strict", True) is False:
+        return False
+    looked = names(found)
+    if not all(any(n["kind"] in HELD_KINDS for n in nodes if name in _keys(n)) for name in looked):
+        return False
+    code = {n["source_file"] for n in nodes if n["kind"] == "file"}
+    base = Path.cwd().resolve().relative_to(root.resolve()).as_posix()
+    if not all(_aims_at_code(search, code, root, base) for search in found):
+        return False
+    memory_file, today = output / MEMORY, time.strftime("%Y-%m-%d")
+    try:
+        memory = json.loads(memory_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # none yet, or unreadable: started afresh
+        memory = {}
+    if not isinstance(memory, dict) or memory.get("day") != today:
+        memory = {"day": today, "sessions": {}}
+    held = memory["sessions"].setdefault(session, [])
+    key = " ".join(sorted(looked))
+    if key in held:
+        return False
+    held.append(key)
+    memory_file.write_text(json.dumps(memory), encoding="utf-8")  # an error lets the search through (hook())
+    return True
 
 
 def _keys(node: dict) -> set[str]:
@@ -147,21 +241,28 @@ def hook() -> int:
     try:
         data = json.loads(sys.stdin.buffer.read())
         event = data.get("hook_event_name", "PreToolUse")
-        looked = [] if event == "SessionStart" else names(data["tool_name"], data["tool_input"])
+        found = [] if event == "SessionStart" else searches(data["tool_name"], data["tool_input"])
+        looked = names(found)
         if event != "SessionStart" and not looked:  # before any git call: the hook runs on every Bash command
             return 0
         if "cwd" in data:
             os.chdir(data["cwd"])  # the session's directory, not the one the hook was started in
         from graphe import root as graphe_root  # noqa: PLC0415 - its import runs git: a name only
         # root() again: ROOT, fixed at import (graphe.cli's, before the chdir), may be the starting directory's.
-        graph = graphe_root.root() / graphe_root.OUTPUT.name / "graphe.json"
+        root = graphe_root.root()
+        graph = root / graphe_root.OUTPUT.name / "graphe.json"
         if not graph.is_file():
             return 0
         nodes = json.loads(graph.read_bytes())["nodes"]
         if event == "SessionStart":  # shortcut: the whole graph read for its size (0.5 s on protobuf's 83 MB); to
             line = _started(graph, nodes)  # keep the count beside it if a session's start drags
         else:  # shortcut: the first known names; to rank them if a long alternation's hints drown
-            line = "\n".join([line for name in looked if (line := hint(name, nodes))][:HINTED])
+            lines = [line for name in looked if (line := hint(name, nodes))]
+            line = "\n".join(lines[:HINTED])
+            if len(lines) == len(looked) and _held(found, nodes, data, root, graph.parent):
+                print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "permissionDecision": "deny",
+                                                         "permissionDecisionReason": line + HELD}}))
+                return 0
         if line:
             print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": line}}))
     except Exception:  # noqa: BLE001 - fail-open: a hook's error must never stop the agent's tool

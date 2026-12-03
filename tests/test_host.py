@@ -1238,6 +1238,64 @@ def test_a_session_starts_with_a_line_on_the_graph(tmp_path: Path):
     assert all(f"`graphe {command}" in line for command in ("explain", "callers", "affected")), line
 
 
+def _search(host: Path, command: str, session: str | None = "s1") -> subprocess.CompletedProcess:
+    """T-0124: a Bash grep of a Claude Code session."""
+    return _run(host, "hook", input=json.dumps({"hook_event_name": "PreToolUse", "cwd": str(host), "session_id": session,
+                                                "tool_name": "Bash", "tool_input": {"command": command}}))
+
+
+def _held(r: subprocess.CompletedProcess) -> str:
+    assert r.returncode == 0, r.stderr
+    output = json.loads(r.stdout)["hookSpecificOutput"]
+    assert (output["hookEventName"], output["permissionDecision"]) == ("PreToolUse", "deny"), output
+    return output["permissionDecisionReason"]
+
+
+def test_a_grep_for_nodes_in_code_is_held_once_a_session(tmp_path: Path):
+    """T-0124: denied with the queries to run; the same names again pass with the hint, in that session only."""
+    host = _host(tmp_path, {"outils.py": CALLEE, "travail.py": CALLER, "README.md": "# Outils\n\n`aider`\n"})
+    assert _run(host, "build").returncode == 0
+    reason = _held(_search(host, "grep -rn 'def aider' ."))
+    assert "graphe explain aider" in reason and "strict = false" in reason, reason
+    assert "graphe explain aider" in _hint(_search(host, "grep -rn aider ."))  # again: through
+    _held(_search(host, "rg aider", session="s2"))
+    _held(_search(host, "cd . && grep -n 'aider\\|travailler' outils.py travail.py", session="s3"))
+    _held(_search(host, "grep -rn --include='*.py' travailler .", session="s4"))
+    _held(_search(host, f"cd {host.as_posix()} && grep -rn aider .", session="s5"))  # the repository itself
+
+
+def test_a_grep_is_not_held_unless_it_looks_for_nodes_in_code(tmp_path: Path):
+    """T-0124: a document or a file outside the code, a count or a list, a name no node bears, no session, a path the
+    graph does not read: the hint alone."""
+    host = _host(tmp_path, {"outils.py": CALLEE + "\n\nclass Outil:\n    nom: str = 'x'\n", "travail.py": CALLER,
+                            "README.md": "# Outils\n\n`aider`\n"})
+    assert _run(host, "build").returncode == 0
+    assert "graphe explain nom" in _hint(_search(host, "grep -rn nom ."))  # a field: a word grep finds as well
+    r = _search(host, "cat > t.py <<'EOF'\ngrep -rn aider .\nEOF")  # a heredoc's text
+    assert (r.returncode, r.stdout) == (0, ""), r.stdout
+    for i, command in enumerate(("grep -n aider README.md", "grep -rn --include='*.md' aider .", "grep -c aider outils.py",
+                                 "rg -l aider", "grep -rn 'aider\\|nothing' .", "grep -rn aider /elsewhere",
+                                 "grep -rn aider $f", "cd /elsewhere && grep -rn aider .",
+                                 "cd docs; rg aider")):
+        assert "graphe explain aider" in _hint(_search(host, command, session=f"s{i}")), command
+    assert "graphe explain aider" in _hint(_search(host, "grep -rn aider .", session=None))
+
+
+def test_holding_a_grep_is_turned_off_by_graphe_toml_and_fails_open(tmp_path: Path):
+    """T-0124: `[hook] strict = false`; a memory it cannot write lets the grep through, silent."""
+    host = _host(tmp_path, {"outils.py": CALLEE, "travail.py": CALLER})
+    assert _run(host, "build").returncode == 0
+    (host / "graphe" / "hook-held.json").write_text("not json", encoding="utf-8")
+    _held(_search(host, "grep -rn aider ."))  # a memory it cannot read: started afresh
+    (host / "graphe.toml").write_text("[hook]\nstrict = false\n", encoding="utf-8")
+    assert "graphe explain aider" in _hint(_search(host, "grep -rn aider .", session="s2"))
+    (host / "graphe.toml").unlink()
+    (host / "graphe" / "hook-held.json").unlink()
+    (host / "graphe" / "hook-held.json").mkdir()
+    r = _search(host, "grep -rn aider .", session="s3")
+    assert (r.returncode, r.stdout) == (0, ""), r.stdout
+
+
 def _imported(host: Path, stdin: dict) -> tuple[str, set[str]]:
     """What `graphe hook` prints and imports, through the command's entry point (pyproject.toml)."""
     r = subprocess.run([sys.executable, "-c", "import json, sys, graphe; rc = graphe.main(['hook']); "
