@@ -823,25 +823,30 @@ def test_a_cpp_call_to_a_c_function_is_linked_and_its_header_prototype_is_no_def
 
 def test_a_gtest_test_is_a_function_named_by_its_suite_and_name(tmp_path: Path):
     """protobuf (T-0105): `TEST_F(S, A) {..}` reads as a function `TEST_F`, so a file's tests were one. Each is now
-    `S.A`, owning its calls; no call reaches it by `A`, so a function `A` stays linked. A macro outside gtest's five
-    stays a function of its name."""
+    `S.A`, owning its calls; no call reaches it by `A`, so a function `A` stays linked. A host's wrapper named like
+    gtest's (protobuf's `PB_TEST`, `PB_TEST_F`, T-0117) is a test too; another macro, and a constructor of two unnamed
+    parameters, stay what their name says."""
     project = Project(tmp_path, {
         "src/s_test.cc": """\
             TEST_F(S, A) { A(); }
             TEST_F(S, B) { helper(); }
             TEST(T, A) {}
             namespace n { TYPED_TEST(U, C) {} TEST_P(P, D) {} TYPED_TEST_P(W, F) {} }
-            MY_TEST(V, E) { helper(); }
+            PB_TEST(X, G) {} PB_TEST_F(Y, H) { helper(); } GTEST_TEST(Z, J) {}
+            TEST_2D(V, E) { helper(); } CONTEST(Q, R) {}
+            class K { K(A, B) {} }; class LATEST { LATEST(A, B) {} };
             """,
         "src/a.cc": "void A() {}\nvoid helper() {}\n",
     })
     c = generic.contribute(C, project)
     assert {(n["kind"], n["name"]) for n in c["nodes"] if n["kind"] != "file"} == {
         ("function", "S.A"), ("function", "S.B"), ("function", "T.A"), ("function", "U.C"), ("function", "P.D"), ("function", "W.F"),
-        ("function", "MY_TEST"), ("function", "A"), ("function", "helper")}
+        ("function", "X.G"), ("function", "Y.H"), ("function", "Z.J"), ("function", "TEST_2D"), ("function", "CONTEST"), ("class", "K"), ("method", "K.K"),
+        ("class", "LATEST"), ("method", "LATEST.LATEST"),
+        ("function", "A"), ("function", "helper")}
     assert sorted((e["source"], e["target"]) for e in c["links"] if e["relation"] == "calls") == [
-        ("src_s_test_cc_my_test", "src_a_cc_helper"), ("src_s_test_cc_s_a", "src_a_cc_a"),
-        ("src_s_test_cc_s_b", "src_a_cc_helper")]
+        ("src_s_test_cc_s_a", "src_a_cc_a"), ("src_s_test_cc_s_b", "src_a_cc_helper"),
+        ("src_s_test_cc_test_2d", "src_a_cc_helper"), ("src_s_test_cc_y_h", "src_a_cc_helper")]
 
 
 def test_a_kotlin_call_to_a_java_method_is_linked_and_the_reverse(tmp_path: Path):

@@ -240,6 +240,28 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   with `read()`'s definitions, file by file. What cuts each file's parse is
   not looked for: a macro the grammar does not know, likely; to erase it
   (`erased`) once named, if a host's `explain` of such a test is needed.
+  T-0117 adds 3 of its 74 `PB_TEST*` (2026-12-02): 2 written in a
+  `#define`'s body (`PB_TEST_DEFINE_TWO_ON_SAME_LINE`), which no reader
+  expands, and 1 the grammar reads as the argument of the `#undef` before it
+  (`testing/protobuf_test_test.cc:602`), its calls its file's.
+  PR #136's review adds a cause (2026-12-02): 9 `TEST`s whose suite or name
+  is named like a macro (`TEST(GENERATED_MESSAGE_TEST_NAME, X)`, 7 in
+  `compiler/cpp/unittest.cc`, 2 in `lite_unittest.cc`) lose it to `erased`,
+  which blanks an upper-case word with an underscore and no `(`: one
+  parameter left, no definition at all. Found by grep for such arguments.
+  Not erasing inside a `*TEST*(..)`'s arguments would avoid it.
+- **A gtest wrapper is known by its name alone.** (protobuf, sample host,
+  2026-12-02, T-0117) The C++ query takes an upper-case macro named `TEST`,
+  `TEST_F` or `TEST_P`, alone or after an underscore, for a test
+  `Suite.Name`. Two risks, neither seen on a sample host: a wrapper named
+  otherwise (`MY_CASE(S, N) { .. }`, a lower-case or CamelCase one, a
+  suffixed `PB_TEST_WITH_PARAM`) stays one function per file, as
+  `PB_TEST` was before T-0117; and a host's macro so named that defines no
+  test (`MY_TEST(A, B) { .. }` building something else) is taken for one, its
+  `A.B` a function no call reaches, as is the constructor of a class so
+  named (`struct FOO_TEST { FOO_TEST(A, B) {} };`). Found by reviewing T-0117's pattern, not
+  by a host. A list of the host's test macros in `graphe.toml`, beside or in
+  place of the pattern, would avoid both.
 - **The core takes a gtest test's `Name` for its name.** (protobuf, sample
   host, 2026-11-29, T-0105) The generic reader reaches a function by its
   whole name, so no call reaches a test `Suite.Name`; but the core and the
@@ -253,13 +275,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   the `names` links before and after T-0105. The core giving a function its
   whole name, as the generic reader does, would avoid it (no other
   reader's function has a dot in its name; a method `C.m` keeps `m`).
-- **A host's own gtest wrapper is one function per file.** (protobuf, sample
-  host, 2026-11-29, T-0105) protobuf's `PB_TEST(Suite, Name)` and
-  `PB_TEST_F` (51 and 23, `src/google/protobuf/testing/protobuf_test.h`)
-  wrap gtest's: the generic reader names gtest's five macros only, so each
-  file's `PB_TEST` tests are one function `PB_TEST`, as gtest's were before
-  T-0105. Found by counting every `*TEST*(` grep finds at a line's start.
-  A host setting naming its test macros (`graphe.toml`) would avoid it.
 - **Only its author can install the tool.** (All hosts, 2026-11-18, the
   user's request) The install depends on a local clone, an editable
   `uv tool install` and PowerShell (README); ADR 0001 says "for a single
@@ -337,6 +352,21 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 ## Settled
 
 Settled by tickets (2026-12-02):
+
+- **A host's own gtest wrapper is one function per file.** [T-0117]
+  (protobuf, sample host, 2026-11-29, T-0105) protobuf's
+  `PB_TEST(Suite, Name)` and `PB_TEST_F` (51 and 23,
+  `src/google/protobuf/testing/protobuf_test.h`) wrap gtest's: the generic
+  reader names gtest's five macros only, so each file's `PB_TEST` tests are
+  one function `PB_TEST`, as gtest's were before T-0105. Found by counting
+  every `*TEST*(` grep finds at a line's start. A host setting naming its
+  test macros (`graphe.toml`) would avoid it.
+  T-0117: no setting; the C++ query takes any upper-case macro ending in an
+  underscore and `TEST`, `TEST_F` or `TEST_P`. 71 of the 74 are `Suite.Name` (10 functions
+  `PB_TEST*` gone, their 123 call sites owned by the tests, no target lost);
+  2 are in a `#define`'s body, 1 the grammar reads as an `#undef`'s
+  argument; nothing else changed, 0 dangling; libsignal's and Grid Zero's
+  graphs identical.
 
 - **Kotlin's `ByteArray(32)` is a reference to a Java class of its name.**
   [T-0108] (libsignal, sample host, 2026-11-19, T-0042) Since Java and
