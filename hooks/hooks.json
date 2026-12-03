@@ -1,9 +1,14 @@
 {
-  "description": "A grep for a name the code graph knows is pointed to graphe explain (T-0077).",
+  "description": "A grep for a name the code graph knows is pointed to graphe explain (T-0077); a session starts with a line on the graph (T-0123).",
   "hooks": {
     "PreToolUse": [
       {
         "matcher": "Grep|Bash|PowerShell",
+        "hooks": [{ "type": "command", "command": "graphe hook; exit 0", "timeout": 10 }]
+      }
+    ],
+    "SessionStart": [
+      {
         "hooks": [{ "type": "command", "command": "graphe hook; exit 0", "timeout": 10 }]
       }
     ]

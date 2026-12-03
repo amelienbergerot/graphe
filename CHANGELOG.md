@@ -6,6 +6,10 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
+## 0.8.0
+
+The hook reads more of the agent's greps: each name of an alternation (`"a\|b"`, `-e a -e b`) and every grep of a compound command (`cd x && grep ..; rg ..`), a line per name the graph knows, five at most; a `grep -v` is no search for its name. A session starts with one line on the graph (Claude Code's `SessionStart`): its size, its age, and `graphe explain`, `callers`, `affected`. `scripts/agent_usage.py` measures, from Claude Code's transcripts, how agents consult the graph: since the hook (2026-11-28), 1306 shell greps, 211 Reads and 25 Grep calls against 30 graphe queries; 36 hints, 3 followed. Replayed through the new hook, this repository's 637 greps since then: 84 reached, 29 before (T-0123).
+
 A Go method declared in another file than its type is contained by that type too, its package's, for sure: `explain` on a type lists all its methods (gitea's `git.Repository`: 75, 1 before). On gitea, 285 `contains` links more, no other link changed, its nodes identical, 309 of its 358 communities the same; protobuf's, Django's, libsignal's and Grid Zero's graphs unchanged (T-0121).
 
 The generic reader sees the calls in a Rust macro's arguments: `assert_eq!(f(x), y)`, `vec![g()]`, `format!("{}", h())`, which tree-sitter-rust leaves as tokens, are parsed again as an expression, and their calls are the enclosing function's, on their line; a macro of its own syntax (`assert_matches!(x, P if ..)`) stays tokens, and `quote!`, `parse_quote!`, `quote_spanned!` generate code, no call. On libsignal, 90% of its 7405 macro invocations parse so: its Rust sites `ours?` 9616 -> 10903, `ambiguous` 8293 -> 9377, `common` 12458 -> 14093, `external` 20897 -> 24267, `calls` pairs 14666 -> 15400, none lost, `Timestamp.from_epoch_millis`'s callers 57 -> 65 (its 16 sites in a macro, all linked, are in 9 functions, one of them a caller before), its nodes identical, the build unchanged; on protobuf, its Rust's `calls` pairs 449 -> 489. gitea's, Django's and Grid Zero's graphs unchanged (T-0112).
