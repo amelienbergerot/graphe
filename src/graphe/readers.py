@@ -9,7 +9,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from graphe import generic, godot, js, python
+from graphe import generic, go, godot, js, python
 from graphe import root as graphe_root
 from graphe.root import ROOT
 
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 # Each reader under the name of its graphe.toml section: the key of its configuration and of its coverage.
 READERS = {"python": python.contribute, "godot": godot.contribute, "js": js.contribute,
-           "go": functools.partial(generic.contribute, generic.GO),
+           "go": go.contribute,
            "rust": functools.partial(generic.contribute, generic.RUST),
            "java": functools.partial(generic.contribute, generic.JVM),
            "c": functools.partial(generic.contribute, generic.C),
@@ -27,7 +27,7 @@ READERS = {"python": python.contribute, "godot": godot.contribute, "js": js.cont
            "swift": functools.partial(generic.contribute, generic.SWIFT),
            "php": functools.partial(generic.contribute, generic.PHP)}
 # The suffixes each reader takes: which readers have files in a build.
-SUFFIXES = {"python": (".py",), "godot": (".gd",), "js": tuple(js.PARSERS),
+SUFFIXES = {"python": (".py",), "godot": (".gd",), "js": tuple(js.PARSERS), "go": (".go",),
             **{name: tuple(r.args[0].grammars) for name, r in READERS.items() if isinstance(r, functools.partial)}}
 
 

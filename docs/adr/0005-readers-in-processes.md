@@ -23,6 +23,8 @@ The threshold is counted in bytes, as a file's parse weighs more than its count:
 
 A reader that raises in a worker stops the build once the readers still running have finished: the build waits for them, where a serial build stopped at the first error. The order of their lines on stderr is no longer guaranteed.
 
+Amended by T-0118 (2026-12-03): the Go reader, dedicated since, splits the same way: from `SPLIT_BYTES`, its files parsed over a pool of its own, 8 workers, each returning a file's definitions, uses, package, imports and aliases by value; the parent resolves them once all are known, as the generic reader links (gitea's 3199 files).
+
 ## Options set aside
 
 - Threads: the GIL, measured above.

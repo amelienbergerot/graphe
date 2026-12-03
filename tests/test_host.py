@@ -237,12 +237,11 @@ def test_the_readers_in_processes_give_the_same_graph(tmp_path: Path):
 def test_one_languages_files_read_in_several_processes_give_the_same_graph(tmp_path: Path):
     """T-0092: a generic language's files read in batches over processes, from the build's process or from a reader's
     own: the same graph, and a file that does not parse named once."""
-    host = _host(tmp_path, {"outils.py": CALLEE, "a.go": "package a\n\nfunc F() {}\n",
-                            "b.go": "package a\n\nfunc G() { F() }\n", "c.go": "package a\n\nfunc H() { G() }\n",
-                            "ok.php": "<?php\nfunction f() { g(); }\n", "broken.php": "<?php\nfunction (\n"})
+    host = _host(tmp_path, {"outils.py": CALLEE, "a.rs": "fn f() {}\n", "b.rs": "fn g() { f(); }\n",
+                            "c.rs": "fn h() { g(); }\n", "ok.php": "<?php\nfunction f() { g(); }\n", "broken.php": "<?php\nfunction (\n"})
     script = tmp_path.parent / "split.py"
     graphs = []
-    # where a.go is read: the build's process; a worker of the build's; a worker of the Go reader's worker
+    # where a.rs is read: the build's process; a worker of the build's; a worker of the Rust reader's worker
     for split, parallel, where in (("graphe.generic.SPLIT_BYTES", "graphe.cli.PARALLEL_FILES", "build"),
                                    ("0", "graphe.cli.PARALLEL_FILES", "split"), ("0", "0", "nested")):
         # A file, not `-c`: a spawned process runs its top level again, so the wrapped `read` and pool are there too.
@@ -263,7 +262,7 @@ def test_one_languages_files_read_in_several_processes_give_the_same_graph(tmp_p
         assert r.returncode == 0, r.stderr
         assert r.stderr.count("broken.php does not parse") == 1, r.stderr
         build = r.stdout.strip()
-        [reader] = [line.split()[-1] for line in r.stderr.splitlines() if line.startswith("read a.go")]
+        [reader] = [line.split()[-1] for line in r.stderr.splitlines() if line.startswith("read a.rs")]
         pools = {line.split()[-1] for line in r.stderr.splitlines() if line.startswith("pool in")}
         assert {"build": not pools and reader == build,
                 "split": pools == {build} and reader != build,
@@ -271,7 +270,7 @@ def test_one_languages_files_read_in_several_processes_give_the_same_graph(tmp_p
         data = json.loads((host / "graphe" / "graphe.json").read_bytes())
         graphs.append({k: v for k, v in data.items() if k not in ("built", "built_s")})
     assert graphs[0] == graphs[1] == graphs[2]
-    assert {n["source_file"] for n in graphs[0]["nodes"]} >= {"a.go", "b.go", "c.go", "ok.php"}
+    assert {n["source_file"] for n in graphs[0]["nodes"]} >= {"a.rs", "b.rs", "c.rs", "ok.php"}
 
 
 def _hooks(host: Path) -> dict[str, bytes]:
