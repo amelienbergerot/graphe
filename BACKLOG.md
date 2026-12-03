@@ -10,6 +10,35 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 ## Open
 
+- **What a change probably breaks is not told: only who calls what.** (graphe,
+  the user's request, 2026-12-03) A direction: an impact graph that gives a
+  change's likely consequences, the functions it affects, the tests that
+  cover them and the API it may break. `graphe affected [REV]` (T-0075)
+  maps a diff to the nodes it touches, the definitions it removes and their
+  callers to `--depth`, but tells neither the tests among them (a test is a
+  node like another) nor what is public (a host's API, an exported name).
+  To weigh: the tests a change reaches, by the callers' files or by a
+  language's test conventions, and a signature or a removal that callers
+  outside the host would see.
+- **The graph does not tell a host's architecture.** (graphe, the user's
+  request, 2026-12-03) A direction: detect a host's modules, bounded
+  contexts and layers, its circular dependencies and its boundary
+  violations, unasked. The communities group nodes for the layout and
+  `explain`'s `community:` line only; no command names a cycle between
+  modules or a call across a layer. To weigh: cycles from the graph's
+  module-level dependencies (cheap), layers and contexts from the folders
+  and the communities, and the rules a boundary violation breaks, the
+  host's or guessed.
+- **The agent consults the graph only when it thinks of it.** (graphe, the
+  user's request, 2026-12-03) A direction: the agent uses the graph during
+  its work, without the developer naming a command. The PreToolUse hook
+  (T-0077, `graphe hook`) goes that way: before a Grep, or a `grep` or `rg`
+  through Bash or PowerShell, it names `graphe explain` when the pattern is
+  a name the graph knows. It covers Claude Code only (BACKLOG.md, "The
+  skill reaches Claude Code alone"), and only searches: not a Read of a
+  file the graph could have pointed into, nor the moment an agent plans a
+  change (`affected` before an edit). To weigh: the other tools a hook can
+  precede, and a short context the graph gives at a session's start.
 - **A call to an attribute holding an instance of our class is guessed by its name, not sent to its `__call__`.**
   (Django, sample host, 2026-11-28, T-0099) Checking the 48 `calls` T-0099
   gained: `tests/auth_tests/test_middleware.py`'s `self.middleware(self.request)`,
