@@ -10,6 +10,25 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 ## Open
 
+- **Too few hosts measure the readers: four public ones, all large.** (All
+  hosts, the user's request, 2026-12-03) A direction: test graphe on more
+  projects, of every size and every language. The public sample hosts
+  (`docs/sample-hosts.md`) are four large repositories: Django (7104
+  files), gitea (6431), protobuf (3795) and libsignal (1852). Graphe itself
+  (Python), Grid Zero (GDScript) and 4cast (PHP) are the user's own. So:
+  - no small or medium host, where a build's fixed costs and a reader's
+    misses weigh differently;
+  - several languages are measured only as a minority, mostly generated
+    code: protobuf's C# (224 files), Ruby (54) and PHP (158), libsignal's
+    Kotlin (125) and Swift (218). Several open entries come from that
+    generated code (C#'s messages, Ruby's built classes, Java's repeated
+    classes), not from code written by hand;
+  - JavaScript and TypeScript are measured on two front ends (gitea's,
+    libsignal's), Svelte and Vue on none of the sample hosts.
+  To weigh: a host written by hand per language, at three sizes (about 50,
+  500 and 5000 files), each pinned to a commit in `docs/sample-hosts.md`;
+  a script that clones and builds them all, and diffs each graph against
+  the last one, so that a reader's change is measured on every host.
 - **What a change probably breaks is not told: only who calls what.** (graphe,
   the user's request, 2026-12-03) A direction: an impact graph that gives a
   change's likely consequences, the functions it affects, the tests that
