@@ -271,7 +271,7 @@ def _generated(contributions: list[tuple[str, dict]]) -> list[tuple[str, int]]:
                 continue
             entry = held.setdefault(n["source_file"], (i, []))
             if n.get("kind") in CALLABLE:
-                entry[1].append(n["name"].rsplit(".", 1)[-1])
+                entry[1].append(core.called_name(n))
     r = subprocess.run(["git", "check-attr", "-z", "--stdin", "linguist-generated"], cwd=ROOT, input="\0".join(held),
                        capture_output=True, text=True, encoding="utf-8", timeout=60)
     found = r.stdout.split("\0")  # path, attribute, value, ..., then the empty string after the last NUL
@@ -451,7 +451,7 @@ CAUSES = {"ambiguous": "several", "common": "common", "unknown": "receiver", "me
 def _unattributed(graph: nx.DiGraph, sites: dict[str, list[dict]]) -> dict[str, dict[str, int]]:
     """The calls not attributed, by the name of a function or a method of ours (`filter`), then by cause: what grep
     would find and the graph does not."""
-    ours = {graph.nodes[n]["name"].rsplit(".", 1)[-1] for n in graph if graph.nodes[n]["kind"] in CALLABLE}
+    ours = {core.called_name(graph.nodes[n]) for n in graph if graph.nodes[n]["kind"] in CALLABLE}
     counted = Counter((s["name"], CAUSES[s["verdict"]]) for site_list in sites.values() for s in site_list
                       if s.get("verdict") in CAUSES and s.get("name") in ours)
     by_name: dict[str, dict[str, int]] = defaultdict(dict)
@@ -463,7 +463,7 @@ def _unattributed(graph: nx.DiGraph, sites: dict[str, list[dict]]) -> dict[str, 
 def _missed(graph: nx.DiGraph, n: str) -> None:
     """T-0025, T-0074: the lines that tell the agent when to grep, by cause."""
     d = graph.nodes[n]
-    name = d["name"].rsplit(".", 1)[-1]
+    name = core.called_name(d)
     causes = graph.graph["unattributed"].get(name, {}) if d["kind"] in CALLABLE else {}
     if not causes:
         return
@@ -472,7 +472,7 @@ def _missed(graph: nx.DiGraph, n: str) -> None:
         # shortcut: the candidates by bare name, across languages and kinds where a reader sees its own language and
         # may keep to methods (JS's `x.f()`, `apart`); to take the reader's own candidates if one misleads an agent.
         candidates = sorted((c for c in graph if graph.nodes[c]["kind"] in CALLABLE
-                             and graph.nodes[c]["name"].rsplit(".", 1)[-1] == name),
+                             and core.called_name(graph.nodes[c]) == name),
                             key=lambda c: (graph.nodes[c]["source_file"], _line(graph, c)))
         listed = f": {', '.join(_designation(graph, c) for c in candidates)}" if len(candidates) <= 5 else ""
         print(f"    {causes['several']} between {len(candidates)} definitions{listed}")
@@ -969,7 +969,7 @@ def _called(graph: nx.DiGraph, n: str) -> bool:
     """Something calls n, or calls of its name went unattributed: what `_callers` would print."""
     d = graph.nodes[n]
     return any(CALLS & set(graph[s][t]["relations"]) for t in _reached(graph, n) for s in graph.predecessors(t)) or \
-        (d["kind"] in CALLABLE and d["name"].rsplit(".", 1)[-1] in graph.graph["unattributed"])
+        (d["kind"] in CALLABLE and core.called_name(d) in graph.graph["unattributed"])
 
 
 def _innermost(bodies: list[tuple[int, int, str]], whole: str | None, line: int) -> str | None:

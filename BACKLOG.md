@@ -258,19 +258,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   named (`struct FOO_TEST { FOO_TEST(A, B) {} };`). Found by reviewing T-0117's pattern, not
   by a host. A list of the host's test macros in `graphe.toml`, beside or in
   place of the pattern, would avoid both.
-- **The core takes a gtest test's `Name` for its name.** (protobuf, sample
-  host, 2026-11-29, T-0105) The generic reader reaches a function by its
-  whole name, so no call reaches a test `Suite.Name`; but the core and the
-  CLI take a node's last name (cli.py's `_unattributed`, `_missed`,
-  `_called`, the generated files' report; core.py's `bearers`). On protobuf,
-  `explain` of a test `S.TestAny` counts the 36 Python calls to the
-  generated `TestAny` as "calls named `TestAny` the graph could not
-  attribute" (5 names, 50 sites, `outside`), `_called` says such a test is
-  called, and `testing/protobuf_test.md`'s `NoArena` (a parameter's value)
-  `names` `FieldWithArenaTest.NoArena`. Found by diffing `unattributed` and
-  the `names` links before and after T-0105. The core giving a function its
-  whole name, as the generic reader does, would avoid it (no other
-  reader's function has a dot in its name; a method `C.m` keeps `m`).
 - **Only its author can install the tool.** (All hosts, 2026-11-18, the
   user's request) The install depends on a local clone, an editable
   `uv tool install` and PowerShell (README); ADR 0001 says "for a single
@@ -348,6 +335,27 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 ## Settled
 
 Settled by tickets (2026-12-03):
+
+- **The core takes a gtest test's `Name` for its name.** [T-0116] (protobuf,
+  sample host, 2026-11-29, T-0105) The generic reader reaches a function by
+  its whole name, so no call reaches a test `Suite.Name`; but the core and
+  the CLI take a node's last name (cli.py's `_unattributed`, `_missed`,
+  `_called`, the generated files' report; core.py's `bearers`). On protobuf,
+  `explain` of a test `S.TestAny` counts the 36 Python calls to the
+  generated `TestAny` as "calls named `TestAny` the graph could not
+  attribute" (5 names, 50 sites, `outside`), `_called` says such a test is
+  called, and `testing/protobuf_test.md`'s `NoArena` (a parameter's value)
+  `names` `FieldWithArenaTest.NoArena`. Found by diffing `unattributed` and
+  the `names` links before and after T-0105. The core giving a function its
+  whole name, as the generic reader does, would avoid it (no other
+  reader's function has a dot in its name; a method `C.m` keeps `m`).
+  T-0116: the premise was wrong, the Python reader names a nested function
+  `A.g.f` (230 on protobuf, 26 on Grid Zero), reached by `f`. The core takes
+  a function's label, the name a call writes (`Suite.Name()` for a test,
+  `f()` for the nested one), a method's or a class's last name, as before
+  (`core.called_name`). On protobuf, the 5 names (50 sites) leave
+  `unattributed` and the `names` link is gone, nothing else changed;
+  Django's, gitea's, libsignal's and Grid Zero's graphs identical.
 
 - **141 of protobuf's gtest tests are no function of their name.** [T-0115]
   (protobuf, sample host, 2026-11-29, T-0105) Looking for each

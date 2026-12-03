@@ -92,6 +92,15 @@ VALUE_FILES_MAX = 8
 VALUE_BODIES_MAX = 10
 
 
+def called_name(node: dict) -> str:
+    """The name a call reaches a node by (T-0116): a method's or a class's last name, a function's label, which is
+    the generic reader's whole name (a gtest test `Suite.Name`, that no call reaches, T-0105) and the Python reader's
+    own name for a nested function (`aide` in `g.aide`)."""
+    if node["kind"] == "function":
+        return node["label"].removesuffix("()")
+    return node["name"].rsplit(".", 1)[-1]
+
+
 def _indent(line: str) -> int:
     if "\t" in line:
         line = line.expandtabs(4)
@@ -559,7 +568,7 @@ def _link_documents(graph: nx.DiGraph, root: Path, bodies: dict, others: list[tu
     for n in bodies:
         d = graph.nodes[n]
         if d["kind"] in ("function", "method", "class"):
-            bearers[d["name"].rsplit(".", 1)[-1]].append(n)
+            bearers[called_name(d)].append(n)
     for did, rel, text in documents:
         url = "://" in rel  # an issue's text: no line
         for i, line in enumerate(text.splitlines(), start=1):

@@ -899,6 +899,20 @@ def test_explain_says_why_it_could_not_attribute_the_calls_of_its_name(tmp_path:
     assert r.returncode == 0 and lines in r.stdout, r.stdout + r.stderr
 
 
+def test_a_gtest_test_is_reached_by_its_whole_name_a_nested_function_by_its_own(tmp_path: Path):
+    """protobuf (T-0116): no call reaches a test `S.Envoyer` (T-0105), so the Python calls `x.Envoyer()` are not its
+    unattributed calls, nor is a document's `Envoyer` its name; a Python function nested in `g` is called `aide`."""
+    host = _host(tmp_path, {"s_test.cc": "TEST(S, Envoyer) { aide(); }\n",
+                            "outils.py": "def g(x):\n    def aide():\n        return 1\n    x.Envoyer()\n    x.aide()\n"
+                                         "    return aide()\n",
+                            "LISEZMOI.md": "`Envoyer` sends.\n"}, tracked=".")
+    r = _run(host, "explain", "S.Envoyer")
+    assert r.returncode == 0 and "could not attribute" not in r.stdout and "names" not in r.stdout, r.stdout + r.stderr
+    r = _run(host, "explain", "g.aide")
+    assert r.returncode == 0 and "  + 1 calls named `aide` the graph could not attribute:\n" in r.stdout, \
+        r.stdout + r.stderr
+
+
 def test_above_five_definitions_of_the_name_only_their_count(tmp_path: Path):
     """T-0074: protobuf's 407 `pushLimit` calls; a list of candidates longer than five tells no more than a grep."""
     classes = "".join(f"class C{i}:\n    def m(self):\n        return {i}\n\n\n" for i in range(6))
