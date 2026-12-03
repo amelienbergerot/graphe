@@ -7,7 +7,7 @@ A reader turns a host's files of one language into nodes, links and coverage sit
 | `python` | dedicated, `graphe/python.py` | Python | `.py` |
 | `godot` | dedicated, `graphe/godot.py` | GDScript | `.gd` |
 | `js` | dedicated, `graphe/js.py` | JavaScript, TypeScript, JSX, TSX, Svelte, Vue | `.js`, `.mjs`, `.jsx`, `.ts`, `.tsx`, `.svelte`, `.vue` |
-| `go` | generic, `graphe/generic.py` | Go | `.go` |
+| `go` | dedicated, `graphe/go.py` | Go | `.go` |
 | `rust` | generic, `graphe/generic.py` | Rust | `.rs` |
 | `java` | generic, `graphe/generic.py` | Java, Kotlin | `.java`, `.kt` |
 | `c` | generic, `graphe/generic.py` | C, C++ | `.c`, `.h`, `.cpp`, `.cc`, `.cxx`, `.hpp` |
@@ -20,7 +20,7 @@ A **dedicated reader** knows its language's imports and types, and links a call 
 
 ## The generic reader
 
-`src/graphe/generic.py`. A language is data only, a `Language`: its tree-sitter grammars by file suffix, a query of ours per grammar, its **common names**, the method names never linked from a call on a receiver, two switches for C/C++'s macros, C#'s `#if`, Kotlin's trailing comma, Swift's and Go's newer syntax and Rust's `dyn 'a + Trait`: `tolerant` (a file with error nodes is read, not skipped) and `erased` (a pattern blanked before parsing; ADR 0003's amendment), and `apart` (a bare call is linked to a function only, a send to a method only: PHP's, T-0044). The reading, the owner of a call, the `Class.method` naming and the linking are written once.
+`src/graphe/generic.py`. A language is data only, a `Language`: its tree-sitter grammars by file suffix, a query of ours per grammar, its **common names**, the method names never linked from a call on a receiver, two switches for C/C++'s macros, C#'s `#if`, Kotlin's trailing comma, Swift's newer syntax and Rust's `dyn 'a + Trait`: `tolerant` (a file with error nodes is read, not skipped) and `erased` (a pattern blanked before parsing; ADR 0003's amendment), and `apart` (a bare call is linked to a function only, a send to a method only: PHP's, T-0044). The reading, the owner of a call, the `Class.method` naming and the linking are written once.
 
 ### The capture convention
 
@@ -29,13 +29,13 @@ Every language's query captures the same names; a query is written from the `tag
 | Capture | What it marks |
 |---|---|
 | `@function`, `@method`, `@class` | A definition (the whole node), with its `@name`. `@class` is a class, an interface, a struct, an enum, a trait, a Rust `impl`, a Ruby `module`, a Swift `actor` or `protocol`, a Kotlin `object`. |
-| `@receiver` | Inside a `@method`: its type, when the method is declared outside it (Go's `func (r *T) M()`, Swift's `extension T`, Kotlin's extension function `fun T.m()`). |
+| `@receiver` | Inside a `@method`: its type, when the method is declared outside it (Swift's `extension T`, Kotlin's extension function `fun T.m()`; Go's `func (r *T) M()` until T-0118). |
 | `@call` | A bare call `f()`, with `@name` the name called. |
-| `@send` | A call on a receiver `x.m()`, a package `pkg.F()` or a path `T::f()`, with `@name` the method's name. |
+| `@send` | A call on a receiver `x.m()` or a path `T::f()`, with `@name` the method's name. |
 | `@extension` | On a `@class` that only extends a type (Rust's `impl`): the class is the host's only if another capture declares it, in any file (`struct`, `enum`, `trait`). Declared in one file, the extension's class is no node: it joins that declaration, which contains its methods (`INFERRED`, by name; their file contains them too), and a reference reaches that one class (T-0102); declared in several files, or in none, it stays its file's class. |
 | `@outside` | On an `@extension` of no type of the host (Rust's `impl<T> Tr for T`, `impl Tr for std::time::Duration`, `impl<T> Tr for Vec<T>`): it is never joined, and no reference reaches its class (T-0102). On a `@class` that extends nothing, a class named by a type it is not (Java's anonymous class, T-0103): no reference reaches it, nor a `C.m()` qualified by its name. In a file that also extends the name otherwise (`impl T` beside `impl Tr for std::T`), the class is not `@outside`. |
 | `@qualifier` | Inside a `@send`, optional: what it is sent on (`T` of `a::T::f()`, `C` of `C.f()`; Rust, Java, Kotlin). Its last name is kept when it is a path of names, generic arguments dropped (`Vec::<u8>`); `f().g()` and `new C().g()` have none. |
-| `@reference` | A use of a class that is not a call (`new C()`, `extends C`, Go's `T{}`), with `@name` the class. |
+| `@reference` | A use of a class that is not a call (`new C()`, `extends C`), with `@name` the class. |
 | `@abstract` | A method without a body, with its `@name` (T-0081): Java's abstract or an interface's method, a Swift protocol's `func` requirement. Named `Class.method` as a method. |
 | `@base` | On a `@reference`, a base list's (`extends B`, `implements I`, Swift's `: P`, Kotlin's supertypes): its heir is the `@receiver` when there is one (Swift's `extension B: P`), or else the class that holds it. |
 | `@action` | An entry point's action (PHP's `case 'x':`, T-0045), with `@name` the action: a definition named as it is, in no class. |
@@ -52,7 +52,7 @@ Every language's query captures the same names; a query is written from the `tag
 
 A node per file (`file`), function (`function`), method (`method`, `Class.method`), declaration (`abstract`, `Class.method`, its id `<file>_abstract_<name>`, so that a method's id never moves, T-0081), class (`class`) and action (`action`, its id `<file>_action_<name>`, its label its bare name). Modules, packages and namespaces are not nodes. The ids carry the file's extension (`models/repo/repo.go` is `models_repo_repo_go`), so that `Foo.java` and `Foo.kt` never share an id; an id already taken gets `_2`, `_3`.
 
-A file `contains` its definitions; a class `contains` its methods when they are in its file. Elsewhere (a Go method of a type of another file), the method's file contains it; a method of an `@extension` joined to a class of another file is contained by its file and by that class, `INFERRED` (T-0102). That class's node carries `also`, the `file:Lline` of each block it joined: the core gives it their lines, the texts they display and the tickets they and their comment cite, and `affected` their changes.
+A file `contains` its definitions; a class `contains` its methods when they are in its file. Elsewhere (a Kotlin extension function of a class of another file), the method's file contains it; a method of an `@extension` joined to a class of another file is contained by its file and by that class, `INFERRED` (T-0102). That class's node carries `also`, the `file:Lline` of each block it joined: the core gives it their lines, the texts they display and the tickets they and their comment cite, and `affected` their changes.
 
 ### Links and their confidence
 
@@ -65,7 +65,7 @@ Every link a call, a send or a reference makes is by the name alone (`INFERRED`:
 - a method (not a `@local`) `overrides` the declaration (`abstract`) of its name in its class or in a class its base list names directly, by the bare names (`INFERRED`), the base lists of a class gathered from all its files (Swift's extensions); a declaration settles a tie only (T-0081): a call whose concrete candidates are several and all override one declaration of their name, or that has no concrete candidate and one declaration, is linked to that declaration, by name; a single concrete candidate is linked as before, a declaration beside it or not;
 - `callers` of a method lists the callers of the declarations it `overrides` too, marked `?` (a call to `Shape.area` may run `Circle.area`); a class's bases are found by its whole name (two nested `ListenerBridge`s keep their own), a base by its bare name;
 - `shortcut:` by the name, not the signature: a concrete `f()` beside an `abstract f(int)` of its class overrides it; to compare the parameters if a host's overloads are linked to their abstract sibling;
-- `shortcut:` the direct bases only (`C extends A implements I`, where `A` leaves `I.m` abstract, does not override `I.m`), and declarations in Java and Swift only (C#'s, Kotlin's, Rust's trait signatures, Go's interface specs and PHP's are none); to walk the bases, or capture a language's, when a host's calls through one stay ambiguous;
+- `shortcut:` the direct bases only (`C extends A implements I`, where `A` leaves `I.m` abstract, does not override `I.m`), and declarations in Java and Swift only (C#'s, Kotlin's, Rust's trait signatures and PHP's are none); to walk the bases, or capture a language's, when a host's calls through one stay ambiguous;
 - a call to its own definition (recursion) draws no link;
 - no call reaches an action; an action without a body `dispatches` to the case right after it, if that is an action (not past a `default:` or another case, nor into another switch) (`EXTRACTED`: the syntax says it, no name is guessed; no coverage site);
 - no call is linked to another language: each language is its own registry entry, and sees only its own definitions; a family is one entry (C and C++, `c`; Java and Kotlin, `java`), each file read by its own grammar.
@@ -83,7 +83,7 @@ Every call or send is a coverage site, with its verdict:
 
 A file is a generated file (T-0079) when its leading comments, before the first code (PHP's `<?php` skipped), carry a known marker: protobuf's compiler ("Generated by the protocol buffer compiler.  DO NOT EDIT!", every language it writes), Go's convention (a whole line `// Code generated ... DO NOT EDIT.`) or upb's amalgamator (a whole line `/* Amalgamated source file */`, T-0107: protobuf's `php-upb.{c,h}` and `ruby-upb.{c,h}`), `GENERATED` in `generic.py`, one pattern for every language. The contribution lists it (`generated`); its links are unchanged. The leading comments are those of the tree `read` parses, the file parsed once (T-0087). The same text below the first code (protoc's own generators, which write it) marks nothing.
 
-A file that does not parse (any error node in its tree) is skipped and named on stderr; the build goes on. A `tolerant` language (C/C++, whose macros leave error nodes in valid code; C#, whose `#if` branches, both read, can; Swift and Go, whose newer syntax the grammar lacks; Rust, whose grammar rejects `dyn 'a + Trait`) reads it all the same. A host without the language's files gets no contribution at all, not even an empty coverage.
+A file that does not parse (any error node in its tree) is skipped and named on stderr; the build goes on. A `tolerant` language (C/C++, whose macros leave error nodes in valid code; C#, whose `#if` branches, both read, can; Swift, whose newer syntax the grammar lacks; Rust, whose grammar rejects `dyn 'a + Trait`) reads it all the same. A host without the language's files gets no contribution at all, not even an empty coverage.
 
 ### Adding a language
 
@@ -95,23 +95,6 @@ A file that does not parse (any error node in its tree) is skipped and named on 
 6. Its small host in `tests/fixtures/` and its links' snapshot (docs/contribution.md, T-0073). Its sample host (docs/sample-hosts.md): build, no dangling link, `graphe check`; tune the common names from the most frequent sends linked by name; three queries compared with grep; its README row and its section here; what it misses in BACKLOG.md, naming the host.
 
 A quirk the query cannot express is a `shortcut:` in its section here. A language that needs code of its own is the proof that it needs a dedicated reader (ADR 0003).
-
-## Go
-
-- **Section**: `go`. **Suffixes**: `.go`.
-- **Grammar**: `tree-sitter-go` 0.25.0 (py-tree-sitter 0.26.1).
-- **Nodes**: a `function` per `func f()`; a `method` `T.M` per `func (r T) M()`, `func (r *T) M()` and their generic forms (`*T[K]`), its class the receiver's type; a `class` per type declaration (`type T struct`, `interface`, and any other `type T ...`). An interface's method specs are not nodes: each would make its implementations' name ambiguous. Go nests no type in another: a type declared in a function keeps its own name, nothing changed by T-0043 (gitea's graph identical).
-- **Links**: `f()` and `f[T](x)` are `@call`; `x.M()` and `pkg.F()` are `@send`, so a package's functions follow the common names. `T{}`, `&pkg.T{}` and an embedded field (`struct { Base }`) are `references` to `T`. All `INFERRED`.
-- **Common names**: the standard library's names that one function of gitea would collect from every `filepath.Join`, `strings.NewReader`, `strings.HasPrefix`, `log.Fatal`, xorm's `cond.And` and `sess.Exec` (measured from `graphe check` on gitea, T-0031), and the methods of Go's common interfaces (`String`, `Error`, `Close`, `Read`, `Write`, `Len`...). The list is `GO.common`.
-- **Quirks**:
-  - A type conversion `T(x)` is a call to `T`, so `external` (no function `T`). The methods of a type declared in several packages under one name are one name too (`Repository.Load...`): ambiguous unless unique.
-  - `tolerant`: grammar 0.25.0 knows neither Go 1.26's `new(expr)` nor generic methods; 47 of gitea's 3199 files have an error node, read all the same: no garbage name among their definitions (T-0039).
-- **Limits**:
-  - `shortcut:` a generic method (`func (f *Flash) Error[T ...]`, 7 on gitea) is lost in its error node: no node, its calls its file's, its callers not linked to it; to upgrade the grammar when one knows them (BACKLOG.md).
-  - `shortcut:` a Go file that does not parse is not named on stderr (`tolerant`); to name it if a host's garbage shows.
-  - `shortcut:` a call through a value (`handlers[name](ctx)`, a field holding a func) and a function passed as a value are not uses; to read if a host needs it.
-  - `shortcut:` no imports: `pkg.F()` links to any `F` of the host, `strings.Join` included when the host defines one `Join` and `Join` is not common.
-- **Sample host**: gitea (docs/sample-hosts.md).
 
 ## Rust
 
@@ -282,3 +265,10 @@ Each is specified in its module's docstring.
   - `shortcut:` a name two modules bear resolves to neither, by its import name or by its path (none in Django); a leading namespace package is no module, so `import top.pkg.mod` links `top.pkg.mod` but `top.pkg.mod.f()` reaches nothing (`from top.pkg.mod import f` does); to resolve a shared name by the importer's nearest, and to give a namespace package its submodules, when a host's `callers` suffer.
 - **GDScript**, `graphe/godot.py`: by patterns, a `preload` constant designates its script, a variable typed by it or made by `X.new()` sends its calls there; `check` recounts the calls.
 - **JavaScript, TypeScript, Svelte, Vue**, `graphe/js.py`: tree-sitter, ES imports and re-exports followed, `new C()` and `f()` assigned typed, by the name otherwise; a Svelte component's script and markup (T-0014, T-0015, T-0022); `.jsx` by the JavaScript grammar, `.tsx` by the TSX one, a JSX `<Component/>` no call (T-0076); a Vue component's `<script>` in the grammar its `lang` names, its template's `{{ }}` and directives (`@click`, `:prop`, `v-if`, `v-for`) read for their calls, the component's, an expression the grammar cannot parse left out (T-0082).
+- **Go**, `graphe/go.py` (T-0118, in place of the generic reader's Go since T-0031): tree-sitter-go, its nodes the generic reader's (a `function` `f`, a `method` `T.M` by its receiver's type, a `class` per type declaration; an interface's method specs and a type alias are none), its links resolved by Go's scopes. An import's folder is its path less the host's module (`go.mod`, a sub-module's own); a package is a folder and a `package` clause (`foo_test` apart), named in a file by its import's alias, else its clause, else (outside the host) its path's last element. `pkg.F()`, `pkg.T{}`, a bare `F()` and `T{}` link sure to the package's one `F` or `T`, through a type alias to its type; a package outside the host is `external`, never linked by name, the common names not consulted; a name the function declares (its receiver, parameters, `:=`, `var`, `range`) is a variable, a call to it `local`. Any other send (`ctx.Tr()`, `t.Run()`) is linked by the name alone over the host's functions and methods, as before, the common names (`COMMON`) out (T-0119 to type its receiver). The files are parsed over 8 processes from 4 MB (T-0092). On gitea, the Go sites 58121 `ours?`, 52143 `external`, 29123 `ambiguous`, 24888 `common` became 51425 `ours` (sure), 18657 `ours?`, 59511 `external`, 17092 `ambiguous`, 14086 `common`, 3504 `local`.
+  - `shortcut:` one scope per top-level function, so a name declared in a block hides a package in the whole function; to scope by block if a host's `pkg.F()` are taken for variables.
+  - `shortcut:` an outside package's name is its path's last element less a version (`/v5`, `yaml.v3`) and a `go-`, so one that declares another `package` name is sent by name; to read the module cache if a host's calls to one suffer.
+  - `shortcut:` a dot import's names are not looked for (none on gitea); to add if a host has some.
+  - `shortcut:` a package's two definitions of one name (`file_unix.go`, `file_windows.go`) leave its calls ambiguous; to choose by the build constraints or the OS if a host's calls suffer.
+  - `shortcut:` a function alias (`var F = pkg.F`), a call through a value (`handlers[name](ctx)`, a field holding a func) and a function passed as a value are not followed; to read if a host needs it.
+  - `shortcut:` grammar 0.25.0 knows neither Go 1.26's `new(expr)` nor generic methods: 47 of gitea's 3199 files read all the same (T-0039), a generic method lost in its error node (7 on gitea), its calls its file's; a file that does not parse is not named on stderr; to upgrade the grammar when one knows them.

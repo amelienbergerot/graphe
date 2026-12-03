@@ -10,7 +10,7 @@ import networkx as nx
 import pytest
 
 from graphe import cli, generic
-from graphe.generic import C, CSHARP, GO, JAVA, JVM, KOTLIN, PHP, RUBY, RUST, SWIFT
+from graphe.generic import C, CSHARP, JAVA, JVM, KOTLIN, PHP, RUBY, RUST, SWIFT
 
 
 def _read(language, file: str, source: str):
@@ -18,63 +18,6 @@ def _read(language, file: str, source: str):
     definitions, uses, _ = generic.read(language, file, textwrap.dedent(source).encode())
     return ({(d.kind, d.name, d.line) for d in definitions},
             {(u.kind, u.name, u.line, u.owner.name if u.owner else None) for u in uses})
-
-
-def test_a_go_method_declared_outside_its_type_is_type_dot_method():
-    definitions, uses = _read(GO, "a/t.go", """\
-        package a
-
-        type T struct {
-        \tBase
-        }
-
-        func (r *T) M() {
-        \tf()
-        \tr.N()
-        \t_ = &T{}
-        }
-
-        func (r T[K]) N() {}
-
-        func (r *U[K]) O() {}
-
-        func f() {
-        \tfmt.Println(1)
-        \tg[int](1)
-        \th[int, string](1, 2)
-        }
-        """)
-    assert definitions == {("class", "T", 3), ("method", "T.M", 7), ("method", "T.N", 13), ("method", "U.O", 15),
-                           ("function", "f", 17)}
-    assert uses == {("reference", "Base", 4, "T"), ("call", "f", 8, "T.M"), ("send", "N", 9, "T.M"),
-                    ("reference", "T", 10, "T.M"), ("send", "Println", 18, "f"),
-                    ("call", "g", 19, "f"), ("call", "h", 20, "f")}
-
-
-def test_a_go_file_in_go_1_26s_syntax_is_read_for_its_valid_part():
-    """gitea (T-0039): the grammar knows neither a generic method nor `new(expr)`; the file is read all the same. The
-    generic method is lost in the error: its call belongs to the file."""
-    definitions, uses = _read(GO, "a/flash.go", """\
-        package a
-
-        type Flash struct{}
-
-        func (f *Flash) Error[T any](msg T) {
-        \tf.set(msg)
-        }
-
-        func before() {
-        \tp := new(int64(1))
-        \tg()
-        }
-
-        func after() {
-        \th()
-        }
-        """)
-    assert definitions == {("class", "Flash", 3), ("function", "before", 9), ("function", "after", 14)}
-    assert uses == {("send", "set", 6, None), ("call", "new", 10, "before"), ("call", "g", 11, "before"),
-                    ("call", "h", 15, "after")}
 
 
 def test_a_rust_file_with_a_lifetime_first_in_a_trait_object_is_read_for_its_valid_part():
@@ -778,58 +721,14 @@ class Project:
         return sorted(p for p in self.root.rglob(f"*{suffix}") if p.name.endswith(suffix))
 
 
-def test_a_call_is_linked_by_its_name_only_when_the_language_defines_it_once(tmp_path: Path, capsys):
+def test_a_language_contributes_only_with_its_files_and_links_only_its_own_definitions(tmp_path: Path):
     project = Project(tmp_path, {
-        "a/a.go": """\
-            package a
-
-            func Unique() {}
-
-            func (s *Store) Save() {}
-
-            func (s *Store) Get() {}
-
-            func caller(x *Store) {
-            \tUnique()
-            \tx.Save()
-            \tx.Get()
-            \tb.Twice()
-            \tShared()
-            \tfmt.Println()
-            }
-            """,
-        "b/b.go": """\
-            package b
-
-            func Twice() {}
-
-            type Store struct{}
-            """,
-        "c/c.go": """\
-            package c
-
-            func Twice() {}
-            """,
+        "a/a.go": "package a\n\nfunc Unique() {}\n",
         "lib/shared.rs": "fn Shared() {}\nfn helper() { Unique(); }\n",
-        "broken/x.go": "package x\n\nfunc (( {\n",
     })
     # a host without Java: no contribution at all, no coverage (T-0031)
     assert generic.contribute(JAVA, project) == {}
-
-    # not tolerant, so that the broken file is skipped and named (Go is tolerant since T-0039)
-    go = generic.contribute(GO._replace(common=frozenset({"Get"}), tolerant=False), project)
-    nodes = {n["id"]: (n["kind"], n["name"], n["source_location"]) for n in go["nodes"]}
-    assert nodes["a_a_go"] == ("file", "a/a.go", "L1")
-    assert nodes["a_a_go_store_save"] == ("method", "Store.Save", "L5")
-    assert "broken_x_go" not in nodes
-    assert "broken/x.go" in capsys.readouterr().err
-    calls = {(e["source"], e["target"], e["confidence"]) for e in go["links"] if e["relation"] == "calls"}
-    assert calls == {("a_a_go_caller", "a_a_go_unique", "INFERRED"), ("a_a_go_caller", "a_a_go_store_save", "INFERRED")}
-    contains = {(e["source"], e["target"]) for e in go["links"] if e["relation"] == "contains"}
-    assert ("b_b_go", "b_b_go_store") in contains and ("a_a_go", "a_a_go_store_save") in contains
-    verdicts = {s["text"]: s["verdict"] for s in go["sites"]}
-    assert verdicts == {"Unique": "ours?", "x.Save": "ours?", "x.Get": "common", "b.Twice": "ambiguous",
-                        "Shared": "external", "fmt.Println": "external"}
+    # Go's `Unique` is no Rust call's
     rust = generic.contribute(RUST, project)
     assert not [e for e in rust["links"] if e["relation"] == "calls"]
     assert {s["text"]: s["verdict"] for s in rust["sites"]} == {"Unique": "external"}
@@ -1361,14 +1260,11 @@ def test_a_file_is_generated_when_its_leading_comments_carry_a_known_marker():
     assert generated(C, "a.pb.h", protoc.encode() + b"#include <x>\n")
     # T-0087: on the tree `read` parses, a line `erased` blanks is no code: the marker below it leads the file
     assert generated(CSHARP, "A.cs", ("#if X\n" + protoc + "#endif\nclass A {}\n").encode())
-    assert generated(GO, "a.pb.go", b"// Code generated by protoc-gen-go. DO NOT EDIT.\n\npackage a\n")
     amalgamated = b"/* Amalgamated source file */\r\n"  # protobuf's php-upb.{c,h}, ruby-upb.{c,h}: CRLF
     assert generated(C, "a-upb.c", amalgamated + b'#include "a-upb.h"\r\nint f(void) { return 0; }\r\n')
     assert generated(C, "a-upb.h", amalgamated + b"\r\n/*\r\n * upb's own comment\r\n */\r\nint f(void);\r\n")
     assert not generated(C, "a.c", b'#include "a.h"\n' + amalgamated + b"int f(void) { return 0; }\n")
     assert not generated(C, "a.c", b"/* Amalgamated source file */ int f(void) { return 0; }\n")  # no whole line
-    # the same text below the first code, or Go's line not whole, is no marker
+    # the same text below the first code is no marker
     assert not generated(JVM, "A.java", ("package a;\n" + protoc + "class A {}\n").encode())
-    assert not generated(GO, "a.go", b"package a\n\n// Code generated by hand. DO NOT EDIT.\n")
-    assert not generated(GO, "a.go", b"// Code generated by x. DO NOT EDIT. Or do.\npackage a\n")
     assert not generated(RUST, "a.rs", b"// written by a person\nfn f() {}\n")

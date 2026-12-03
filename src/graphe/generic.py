@@ -5,7 +5,7 @@ blanked first. The reading, the owner of a call, the `Class.method` naming and t
 
 The queries follow one capture convention (docs/readers.md): `@function`, `@method`, `@class`, each with its
 `@name`; `@call` for `f()`, `@send` for `x.m()`; `@reference` for `new C()`, `extends C`; `@receiver` for a method's
-type when it is declared outside it (Go); `@action` for an entry point's action outside any function (PHP's
+type when it is declared outside it (Kotlin's `fun T.f()`); `@action` for an entry point's action outside any function (PHP's
 `case 'x':`), its body's uses its own, one without a body leading to the next (`dispatches`, sure). A use belongs to
 the innermost definition that contains it; a function in
 a `@class` is its method; a method's class is its `@receiver`, or else the innermost `@class` that contains it; a
@@ -37,7 +37,7 @@ other capture of its node's; no call reaches it, a function being reached by its
 - a language's files are read over processes from `SPLIT_BYTES` (T-0092, ADR 0005), the linking on their results
   in their order;
 - a file that does not parse is skipped and named on stderr, unless the language is `tolerant` (C's macros, C#'s
-  `#if`, Swift's and Go's newer syntax, Rust's `dyn 'a + Trait`).
+  `#if`, Swift's newer syntax, Rust's `dyn 'a + Trait`).
 """
 
 from __future__ import annotations
@@ -55,7 +55,6 @@ import tree_sitter
 import tree_sitter_c
 import tree_sitter_c_sharp
 import tree_sitter_cpp
-import tree_sitter_go
 import tree_sitter_java
 import tree_sitter_kotlin
 import tree_sitter_php
@@ -68,7 +67,7 @@ class Language(NamedTuple):
     name: str
     grammars: dict[str, tuple[tree_sitter.Language, str]]  # suffix -> (grammar, query)
     common: frozenset[str]  # method names never linked from a send
-    tolerant: bool = False  # a file that does not parse is read, not skipped (C's macros, C#, Swift, Go, Rust)
+    tolerant: bool = False  # a file that does not parse is read, not skipped (C's macros, C#, Swift, Rust)
     erased: re.Pattern[bytes] | None = None  # what it matches is blanked before parsing (one line, columns kept)
     apart: bool = False  # a call is linked to a function only, a send to a method only (PHP)
 
@@ -106,48 +105,6 @@ USES = ("call", "send", "reference")
 # libsignal's Rust: no gain); to split the largest only if a host loses more.
 SPLIT_BYTES = 4_000_000
 SPLIT_WORKERS = 8
-
-GO_QUERY = """
-(function_declaration name: (identifier) @name) @function
-(method_declaration
-  receiver: (parameter_list (parameter_declaration type: [
-    (type_identifier) @receiver
-    (generic_type type: (type_identifier) @receiver)
-    (pointer_type (type_identifier) @receiver)
-    (pointer_type (generic_type type: (type_identifier) @receiver))]))
-  name: (field_identifier) @name) @method
-(type_spec name: (type_identifier) @name) @class
-(call_expression function: (identifier) @name) @call
-(call_expression function: (selector_expression field: (field_identifier) @name)) @send
-(type_conversion_expression type: (generic_type type: (type_identifier) @name)) @call
-(composite_literal type: [
-  (type_identifier) @name
-  (generic_type type: (type_identifier) @name)
-  (qualified_type name: (type_identifier) @name)]) @reference
-(field_declaration !name type: [
-  (type_identifier) @name
-  (qualified_type name: (type_identifier) @name)
-  (pointer_type (type_identifier) @name)
-  (pointer_type (qualified_type name: (type_identifier) @name))]) @reference
-"""
-
-# The common names: the standard library's (and xorm's `And`, `Exec`) that one function of gitea would collect from
-# every `filepath.Join`, `strings.NewReader`, `cond.And` (T-0031, `check`'s most frequent sends linked by name), and
-# the methods of Go's common interfaces. shortcut: a hand-kept list; to extend when `check` shows a standard name
-# among the most frequent sends linked by name (`ours?`) on a host.
-GO = Language("go", {".go": (tree_sitter.Language(tree_sitter_go.language()), GO_QUERY)}, frozenset({
-    "String", "Error", "Close", "Len", "Less", "Swap", "Read", "Write", "Get", "Set", "Add", "Delete", "Load",
-    "Store", "Lock", "Unlock", "Wait", "Done", "Run", "Do", "Next", "Reset", "Flush", "Sort", "Join", "Split",
-    "NewReader", "HasPrefix", "HasSuffix", "TrimPrefix", "TrimSuffix", "Cut", "Contains", "Replace", "ToUpper",
-    "ToLower", "Count", "Bytes", "Strings", "Fatal", "Printf", "Errorf", "MustCompile", "Compile", "QuoteMeta",
-    "Getenv", "ReadFile", "WriteFile", "MkdirAll", "Open", "OpenFile", "Create", "Remove", "Stat", "Symlink", "Base",
-    "Clean", "Parse", "ParseBool", "Format", "Marshal", "Unmarshal", "MarshalIndent", "WithTimeout", "WithCancel",
-    "WithContext", "Must", "Equal", "Skip", "Stack", "Exec", "And", "Or", "Where", "Find", "Insert", "Update"}),
-    # Grammar 0.25.0 knows neither Go 1.26's `new(expr)` nor generic methods: 47 of gitea's 3199 files, read all the
-    # same (T-0039). shortcut: a generic method is lost in its error node, its calls its file's; to upgrade the
-    # grammar when one knows them. shortcut: a Go file that does not parse is not named on stderr; to name it if a
-    # host's garbage shows.
-    tolerant=True)
 
 # The functions of a trait without a body (`fn sides(&self);`) are not captured: they would make each name ambiguous.
 # An `impl` is `@extension`; one of a type parameter (`impl<T> Tr for T`), of a path into the standard library
@@ -396,7 +353,7 @@ PHP = Language("php", {".php": (tree_sitter.Language(tree_sitter_php.language_ph
 
 # Swift (T-0037): the upstream `tags.scm` captures no call. A class, a struct, an enum and an actor are one
 # `class_declaration`, a class; a protocol is one too. An `extension C` is no class: its methods are `C`'s by
-# `@receiver` (as Go's), so that a type extended in several files stays one class and its references are linked. A
+# `@receiver` (as Go's did, T-0118's reader since), so that a type extended in several files stays one class and its references are linked. A
 # method is captured as a direct child of its body, the only way to tell a type's from an extension's; `init` is
 # `C.init`, a computed property `var p: T { .. }` the method `C.p` (577 on libsignal, whose 670 calls would be their
 # class's; reading `x.p` is no call, so it has no caller). A type is named by its last name, generic or not.
@@ -482,7 +439,7 @@ SWIFT = Language("swift", {".swift": (tree_sitter.Language(tree_sitter_swift.lan
 # `@abstract` (T-0081): a Kotlin implementation of a Java interface overrides it (its supertypes are `@base`), a Kotlin
 # interface's function has no declaration; to capture it if a host's Kotlin calls through an interface stay ambiguous.
 # An extension function
-# `fun Foo.Bar.f()` is the method `Bar.f` by `@receiver` (as Go's): libsignal's 73, its `toFfiArgType` of each type
+# `fun Foo.Bar.f()` is the method `Bar.f` by `@receiver` (as Go's did): libsignal's 73, its `toFfiArgType` of each type
 # apart. A secondary constructor is the method `C.constructor`. A type is named by its last name, generic or not.
 # shortcut: a property's getter or setter (32 on libsignal) and an `init { }` block are no definitions, their calls
 # their class's; to capture them as Swift's computed properties if a host's `explain` needs them. shortcut: the grammar
@@ -892,7 +849,7 @@ def contribute(language: Language, project) -> dict:
             # an anonymous `Retriever`'s `get` is no `Retriever.get()` (T-0103), a nested `check` no `C.check()` (T-0104)
             if cls and cls not in anonymous and not d.local:
                 methods[tuple(d.name.rsplit(".", 2)[-2:])].append(held[d])
-            # a method's class holds it when it is defined in the same file (Go's type is often in another one); the
+            # a method's class holds it when it is defined in the same file (a receiver's type, Kotlin's, may be in another one); the
             # class its file's extension joined holds it too, by name (T-0102)
             link(in_file.get(cls, fid), held[d], "contains", rel, d.line)
             if cls in joined:

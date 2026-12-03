@@ -66,15 +66,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   not linked to them (`f.Error` is `common`, `Info` `ambiguous`, `Success`
   linked to gitea's other `Success`, the others `external`). A newer grammar
   would avoid it.
-- **The generic reader cannot tell a Go package's function from another's.**
-  (gitea, sample host, 2026-11-19, T-0031, measures of T-0039) `pkg.F()` is
-  a send linked by the name alone: 29123 calls are `ambiguous` (`t.Context`
-  4178, `MakeRequest` 2261, `NewRequest` 1850, `ctx.Tr` 851) and 24888
-  `common` (`t.Run`, `fmt.Errorf`, `log.Error`, `filepath.Join`), against
-  58121 linked by name.
-  Go's imports name the package of `pkg.F()` for sure: a dedicated Go reader
-  (ADR 0003) would link most of them, and would leave `strings.Join` out of
-  the host's `Join` without a common name.
 - **A Rust call inside a macro is not seen.** (libsignal, sample host,
   2026-11-19, T-0032) tree-sitter-rust leaves a macro's arguments as tokens:
   `assert_eq!(f(x), y)`, `vec![g()]`, `format!("{}", h())` hold no call.
@@ -336,6 +327,16 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 Settled by tickets (2026-12-03):
 
+- **The generic reader cannot tell a Go package's function from another's.**
+  [T-0118] (gitea, sample host, 2026-11-19, T-0031, measures of T-0039)
+  `pkg.F()` was a send linked by the name alone: 29123 calls `ambiguous`
+  (`t.Context` 4178, `MakeRequest` 2261, `NewRequest` 1850, `ctx.Tr` 851)
+  and 24888 `common` (`t.Run`, `fmt.Errorf`, `log.Error`, `filepath.Join`),
+  against 58121 linked by name. The Go reader, dedicated, reads the imports
+  and the package: 51425 calls link sure, 59511 are `external` (`strings.Join`
+  out of the host's `Join`), 3504 `local`. The sends on a receiver of unknown
+  type (`ctx.Tr`, `t.Run`) stay by name, 18657 linked, 17092 `ambiguous`,
+  14086 `common`: T-0119.
 - **The core takes a gtest test's `Name` for its name.** [T-0116] (protobuf,
   sample host, 2026-11-29, T-0105) The generic reader reaches a function by
   its whole name, so no call reaches a test `Suite.Name`; but the core and
