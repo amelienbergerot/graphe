@@ -118,8 +118,9 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   57624 -> 20009 of the Java sites (the sites 118387 -> 62041). Kept, they
   stay ambiguous: what is left
   is the host's choice.
-- **A C++ class whose declaration an `#ifdef` cuts is lost.** (protobuf,
-  sample host, 2026-11-19, T-0034) `class PROTOBUF_EXPORT` / `#ifdef
+- **A C++ class declared with a macro that takes arguments is lost.**
+  (protobuf, sample host, 2026-11-19, T-0034; an `#ifdef` cut it too until
+  T-0115) `class PROTOBUF_EXPORT` / `#ifdef
   __clang__` / `ABSL_ATTRIBUTE_WARN_UNUSED` / `#endif` / `Arena final {`:
   the grammar reads neither the class nor its methods' owner, so
   `Arena::Create` (310 calls) is linked to a function `Create`, and
@@ -358,9 +359,16 @@ Settled by tickets (2026-12-03):
   7, `memory_align_test.cc` 13). T-0117 added 3 of its 74 `PB_TEST*` (2 in a
   `#define`'s body, 1 read as an `#undef`'s argument), PR #136's review 9
   `TEST(GENERATED_MESSAGE_TEST_NAME, X)` whose suite `erased` blanked.
-  T-0115: the first error node in each file was mostly `erased` itself,
-  blanking a constant (`#if PROTOBUF_RTTI`, `enum { CLEAN, MAP_DIRTY }`,
-  `unittest::FOREIGN_BAZ`, a test's suite). A name made like a macro is
+  T-0115: the first error node of the 26 files holding such a test was
+  mostly `erased` itself, blanking a constant: in a directive in 11
+  (`#if PROTOBUF_RTTI`, `#if GTEST_HAS_DEATH_TEST` 4, `#if UPB_FASTTABLE`,
+  `#define PY_SSIZE_T_CLEAN`), after `::` or in an expression in 7
+  (`unittest::FOREIGN_LITE_BAZ`, `UnknownField::TYPE_VARINT`), an enum's in
+  1 (`map_field_test.cc`), a test's suite in 1 (`compiler/cpp/unittest.cc`);
+  the 6 others opened at no macro (`memory_align_test.cc` and
+  `repeated_field_unittest.cc` at their first lines, a `;` missing before a
+  `TEST` in 3 and at `text_format_unittest.cc`'s `MATCHER_P2`). A name made
+  like a macro is
   kept where only a constant stands (after `::`, `(`, `,`, `=`, `case`,
   `return`, `#define`, `#undef`; before `,`, `=`, `)`), and a conditional
   directive is blanked whole, as C#'s. On protobuf, the files with an error
