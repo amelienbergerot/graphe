@@ -98,14 +98,14 @@ It is a dictionary. Each key is optional.
 {"nodes": [...], "links": [...], "sites": [...], "takeovers": [...], "generated": [...]}
 ```
 
-`generated` lists the paths (relative to the root, with `/`) of the generated files the contributor read (GLOSSARY.md), as their header says; git's `linguist-generated` is read by `graphe` itself, for every file. `graphe check` and REPORT.md list them, each with the count of the contributor's `ambiguous` sites whose `name` is the bare name of a function or method the file defines, and the `exclude` line that drops those so counted (T-0079). It changes no link.
+`generated` lists the paths (relative to the root, with `/`) of the generated files the contributor read (GLOSSARY.md), as their header says; git's `linguist-generated` is read by `graphe` itself, for every file. `graphe check` and REPORT.md list them, each with the count of the contributor's `ambiguous` sites whose `name` is the name a call reaches a function or method the file defines by (a function's label, a method's last name, T-0116), and the `exclude` line that drops those so counted (T-0079). It changes no link.
 
 ### A node
 
 | Field | Required | What it is |
 |---|---|---|
 | `id` | always | A unique identifier in the graph (`outils_aider`). |
-| `label` | new node | What `explain` displays at the head of its answer (`aider()`). |
+| `label` | new node | What `explain` displays at the head of its answer (`aider()`). A function's, without its `()`, is also the name a call writes to reach it (T-0116): the core counts the unattributed calls and a document's names by it. |
 | `kind` | new node | `file`, `function`, `method`, `abstract` (a method without a body, T-0081), `class`, `field`, `command`, `action`, `signal`, … or a kind specific to the extension. |
 | `source_file` | new node | The path relative to the root, with `/`. |
 | `source_location` | new node | The line, in the form `"L12"`. |

@@ -882,8 +882,7 @@ def contribute(language: Language, project) -> dict:
                 continue
             # by the bare name a use carries: `Inner` for `Outer.Inner`, `m` for `T.m`; no call reaches an action, no
             # reference an `@outside` (`impl<T> Tr for T` is no host's `struct T`); a function's name is whole, so a
-            # gtest test (`S.A`) is no call's. shortcut: the core still takes its last name (`explain`'s unattributed
-            # calls, a document's `names`: protobuf's 50 Python `TestAny()`...); to give it the whole name if one misleads.
+            # gtest test (`S.A`) is no call's, nor the core's, which reaches a function by its label (T-0116).
             if d.kind != "action" and not (d.kind == "class" and d.outside):
                 bare = d.name if d.kind == "function" else d.name.rsplit(".", 1)[-1]
                 (classes if d.kind == "class" else callables)[bare].append(held[d])
