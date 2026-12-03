@@ -379,6 +379,7 @@ def contribute(project) -> dict:
     callables: dict[str, list[str]] = defaultdict(list)
     packages: dict[str, set[str]] = defaultdict(set)  # a folder -> its package clauses
     files = []
+    elsewhere = []  # the methods whose type is in another file: (folder, clause, type, id, file, line)
     for rel, f in zip(rels, results, strict=True):
         fid = node(_id(rel), rel.rsplit("/", 1)[-1], "file", rel, 1, rel)
         held = {d: node(f"{fid}_{_id(d.name)}", d.name if d.kind == "class" else f"{d.name}()", d.kind, rel, d.line,
@@ -388,13 +389,19 @@ def contribute(project) -> dict:
         packages[folder].add(f.package)
         for d, i in held.items():
             cls = d.name.rsplit(".", 1)[0] if d.kind == "method" else None
-            # a method's class holds it when it is defined in the same file (Go's type is often in another one)
+            # a method's class holds it when it is defined in the same file; else its file, and its package's type
+            # once all are known (T-0121: Go's type is often in another file, always in its method's package)
             link(in_file.get(cls, fid), i, "contains", rel, d.line, True)
+            if cls and cls not in in_file:
+                elsewhere.append((folder, f.package, cls, i, rel, d.line))
             if d.kind != "class":
                 callables[d.name.rsplit(".", 1)[-1]].append(i)
             if d.kind != "method":
                 (classes if d.kind == "class" else functions)[folder, f.package, d.name].append(i)
         files.append((rel, fid, f, held))
+    for folder, clause, cls, i, rel, line in elsewhere:
+        if len(types := classes[folder, clause, cls]) == 1:
+            link(types[0], i, "contains", rel, line, True)
     marked = [rel for rel, _, f, _ in files if f.generated]
 
     def imported(path: str) -> tuple[str, str] | None:
