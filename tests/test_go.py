@@ -170,15 +170,107 @@ def test_a_go_call_is_resolved_by_the_files_imports_and_package(tmp_path: Path, 
                      ("a_a_go_caller", "references", "a_a_go_local", "EXTRACTED"),
                      # a type alias is no node: its type is referenced
                      ("a_a_go_aliased", "references", "b_b_go_store", "EXTRACTED"),
-                     ("a_a_go_caller", "calls", "b_b_go_store_save", "INFERRED")}
+                     ("a_a_go_caller", "calls", "b_b_go_store_save", "EXTRACTED")}
     sites = {(s["file"], s["text"], s["verdict"]) for s in graph["sites"]}
     assert sites == {("a/a.go", "helper", "ours"), ("a/a.go", "b.Twice", "ours"), ("a/a.go", "u.Get", "ours"),
                      ("a/a.go", "lib.Do", "ours"), ("a/a.go", "x.X", "ours"), ("a/a.go", "strings.Join", "external"),
-                     ("a/a.go", "len", "external"), ("a/a.go", "s.Save", "ours?"), ("a/a.go", "s.Get", "common"),
+                     ("a/a.go", "len", "external"), ("a/a.go", "s.Save", "ours"), ("a/a.go", "s.Get", "common"),
                      ("a/a.go", "fn", "local"), ("a/a.go", "OS", "ambiguous"),
-                     # `b` is Shadow's parameter: `Twice` by name, two packages define it
+                     # `b` is Shadow's parameter, a `*b.Store` without `Twice`: by name, two packages define it
                      ("a/a.go", "b.Twice", "ambiguous"),
+                     # `b` is Handler's `int`, a built-in type (T-0119)
+                     ("a/a.go", "b.Twice", "external"),
                      ("a/a_test.go", "helper", "external")}
     # T-0092: read over processes, the same contribution
     monkeypatch.setattr(go, "SPLIT_BYTES", 0)
     assert go.contribute(project) == graph
+
+
+def test_a_go_send_is_resolved_by_its_receivers_type(tmp_path: Path):
+    """T-0119: a send goes to its receiver's type's method, sure: the type declared, a call's result, a field, a
+    package variable, through an embedded field; a type outside the host is `external`; a call through a field of
+    function type is `local`; on an interface, or on a type without the method, by the name as before."""
+    project = Project(tmp_path, {
+        "go.mod": "module example.com/m\n",
+        "b/b.go": """\
+            package b
+
+            type Store struct{}
+
+            func (s *Store) Save() {}
+
+            func New() (*Store, error) { return nil, nil }
+
+            func Make() *Store { return nil }
+
+            var Shared = &Store{}
+
+            type Saver interface{ Save() }
+
+            type Other struct{}
+
+            func (o Other) Save() {}
+            """,
+        "a/a.go": """\
+            package a
+
+            import (
+            \t"strings"
+            \t"testing"
+
+            \t"example.com/m/b"
+            )
+
+            type Holder struct {
+            \tstore *b.Store
+            \trun   func()
+            }
+
+            type Wrap struct {
+            \t*b.Store
+            }
+
+            type Builder struct {
+            \t*strings.Builder
+            }
+
+            var Default = Holder{}
+
+            func Declared(s *b.Store, t *testing.T, err error) {
+            \ts.Save()
+            \tt.Run()
+            \terr.Error()
+            }
+
+            func Results(h Holder, w Wrap, sb Builder, i b.Saver) {
+            \tx, _ := b.New()
+            \tx.Save()
+            \tb.Make().Save()
+            \th.store.Save()
+            \th.run()
+            \tw.Save()
+            \tsb.WriteString()
+            \tb.Shared.Save()
+            \tDefault.store.Save()
+            \ti.Save()
+            \tif x := (b.Other{}); true {
+            \t\tx.Save()
+            \t}
+            }
+            """,
+    })
+    graph = go.contribute(project)
+    calls = {(e["source"], e["target"], e["confidence"]) for e in graph["links"] if e["relation"] == "calls"}
+    save, other = "b_b_go_store_save", "b_b_go_other_save"
+    assert calls == {("a_a_go_declared", save, "EXTRACTED"), ("a_a_go_results", save, "EXTRACTED"),
+                     ("a_a_go_results", "b_b_go_new", "EXTRACTED"), ("a_a_go_results", "b_b_go_make", "EXTRACTED"),
+                     ("a_a_go_results", other, "EXTRACTED")}
+    sites = {(s["line"], s["text"], s["verdict"]) for s in graph["sites"]}
+    assert sites == {(26, "s.Save", "ours"), (27, "t.Run", "external"), (28, "err.Error", "external"),
+                     (32, "b.New", "ours"), (33, "x.Save", "ours"), (34, "b.Make", "ours"), (34, "b.Make().Save", "ours"),
+                     (35, "h.store.Save", "ours"), (36, "h.run", "local"), (37, "w.Save", "ours"),
+                     (38, "sb.WriteString", "external"), (39, "b.Shared.Save", "ours"), (40, "Default.store.Save", "ours"),
+                     # an interface: by name, `Store.Save` and `Other.Save`
+                     (41, "i.Save", "ambiguous"),
+                     # the `if`'s own `x`, an `Other`
+                     (43, "x.Save", "ours")}

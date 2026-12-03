@@ -9,8 +9,12 @@ per `type` declaration, one node per kind and name in a file. Its links are reso
   `go.mod`), `EXTRACTED`; a package outside the host is `external`, never linked by name;
 - a local name (a parameter, its receiver, `:=`, `var`, `range`), where its block sees it (T-0119), is a variable, no
   package;
-- any other send (`ctx.Tr()` on a receiver of unknown type) by the name alone over the host's functions and methods
-  (`INFERRED`), as the generic reader did, until a receiver's type is read (T-0119).
+- a send `x.m()` by its receiver's type (T-0119): declared (a parameter, a receiver, `var x T`, `T{}`), a call's
+  result, a field, a package variable, and their chains; `m` on that type or promoted from an embedded field,
+  `EXTRACTED`; a type outside the host (`t.Run()` on a `testing.T`, `err.Error()`) is `external`; a field of function
+  type called (`s.handler()`) is `local`;
+- any other send (an interface's, a receiver of unknown type) by the name alone over the host's functions and methods
+  (`INFERRED`), as the generic reader did.
 
 Grammar 0.25.0 knows neither Go 1.26's `new(expr)` nor generic methods: 47 of gitea's 3199 files, read all the same
 (T-0039). shortcut: a generic method is lost in its error node, its calls its file's; to upgrade the grammar when one
@@ -51,6 +55,11 @@ DECLARING = {"parameter_declaration": "name", "variadic_parameter_declaration": 
              "var_spec": "name", "const_spec": "name", "range_clause": "left", "type_switch_statement": "alias",
              "receive_statement": "left"}
 PARAMETERS = {"parameter_declaration", "variadic_parameter_declaration"}
+# T-0119: the types the resolver tells apart from a host's (`contribute`'s `typed`)
+OUTSIDE, FUNC = ("outside",), ("func",)
+BUILTIN_TYPES = frozenset({
+    "error", "any", "comparable", "bool", "byte", "rune", "string", "int", "int8", "int16", "int32", "int64", "uint",
+    "uint8", "uint16", "uint32", "uint64", "uintptr", "float32", "float64", "complex64", "complex128"})
 # The nodes a local name's scope ends with (T-0119): a block, a statement whose header declares (`if x := ..`), a case,
 # a function; a function type's parameters (`cb func(user U)`) declare nothing the body sees.
 SCOPES = {"source_file", "function_declaration", "method_declaration", "func_literal", "function_type", "block",
@@ -75,8 +84,14 @@ class Use(NamedTuple):
     text: str  # what is used, up to its name (`pkg.F`)
     on: str | None = None  # the name it is sent on (`x` of `x.F()`, `pkg` of `pkg.T{}`), unless a local variable's
     local: bool = False  # a bare call to a local variable (`fn()`)
+    receiver: tuple | None = None  # a send's receiver as an expression (`_expression`), None if unknown
 
 
+# T-0119: a type as a file writes it: (`pkg` or None, `T`) for `T`, `*pkg.T`, `T[K]`; ("func",) for a function type.
+# An expression, from a worker to the parent (no tree node pickles, ADR 0005): ("type", type) for `T{}`, a declared
+# variable or a conversion; ("name", x) for a name its function does not declare (a package, a package variable, a
+# function); ("field", expression, f) for `e.f`; ("call", callee, i) for the i-th result of a call to `F` (a name) or to
+# `e.m` (a field).
 class File(NamedTuple):
     definitions: list[Definition]
     uses: list[Use]
@@ -84,6 +99,11 @@ class File(NamedTuple):
     package: str  # its `package` clause
     imports: dict[str, str | None]  # an import's path -> its alias (`_` and `.` included), None without one
     aliases: dict[str, tuple[str | None, str]]  # a type alias `A = pkg.B` -> (`pkg`, or None in its package, `B`)
+    kinds: dict[str, str]  # a declared type -> what it is: struct, interface, func, other
+    fields: dict[str, dict[str, tuple | None]]  # a struct -> its fields' types, an embedded one's by its type's name
+    embedded: dict[str, list[tuple]]  # a struct -> its embedded fields' types
+    results: dict[str, list[tuple | None]]  # a function `F` or a method `T.m` -> its results' types
+    variables: dict[str, tuple | None]  # a package variable -> its expression (its type, or its value's)
 
 
 def _text(node: tree_sitter.Node) -> str:
@@ -117,6 +137,31 @@ def _type_name(t: tree_sitter.Node | None) -> tuple[str | None, tree_sitter.Node
     return None, t if t is not None and t.type == "type_identifier" else None
 
 
+def _type(t: tree_sitter.Node | None) -> tuple | None:
+    """A type as a file writes it (above); None for another (a slice, a map, an interface literal)."""
+    while t is not None and t.type in ("pointer_type", "parenthesized_type"):
+        t = t.named_children[0] if t.named_children else None
+    if t is not None and t.type == "function_type":
+        return ("func",)
+    if t is not None and t.type == "generic_type":
+        t = t.child_by_field_name("type")
+    if t is not None and t.type == "qualified_type":
+        package, name = t.child_by_field_name("package"), t.child_by_field_name("name")
+        return (_text(package), _text(name)) if package is not None and name is not None else None
+    return (None, _text(t)) if t is not None and t.type == "type_identifier" else None
+
+
+def _results(function: tree_sitter.Node) -> list[tuple | None]:
+    """A function's results' types, one per result (`(a, b T, err error)` is three)."""
+    result = function.child_by_field_name("result")
+    if result is None:
+        return []
+    if result.type != "parameter_list":
+        return [_type(result)]
+    return [_type(p.child_by_field_name("type")) for p in result.named_children if "parameter" in p.type
+            for _ in (p.children_by_field_name("name") or [None])]
+
+
 def read(file: str, source: bytes) -> File:
     """A file's definitions and uses, each use with its owner, as the generic reader found them for Go."""
     root = tree_sitter.Parser(GRAMMAR).parse(source).root_node
@@ -125,7 +170,11 @@ def read(file: str, source: bytes) -> File:
     uses: list[tuple[Use, int]] = []  # each with the position of its name, or of the name it is sent on
     # The local names (a receiver, parameters, `:=`, `var`, `range`), each where it is seen (T-0119): from its
     # declaration, or its function's start for a parameter, to its scope's end. Its uses are checked once all are known.
-    names: dict[str, list[tuple[int, int]]] = defaultdict(list)
+    # Each with what it declares: ("type", type node), ("value", value node, the result's index), or None (`range`).
+    names: dict[str, list[tuple[int, int, tuple | None]]] = defaultdict(list)
+    kinds, fields, embedded, results = {}, defaultdict(dict), defaultdict(list), {}
+    sends: list[tuple[int, tree_sitter.Node]] = []  # a send's index in `uses`, its receiver's node
+    package_variables: list[tuple[str, tuple | None]] = []
     # The nodes the reader reads, selected by the query (in C: a walk of every node in Python took twice the generic
     # reader's time), by position, an outer node before the inner one it starts with (`f(g())`). The open definitions:
     # (their end, them).
@@ -156,17 +205,42 @@ def read(file: str, source: bytes) -> File:
             whole = f"{receiver}.{_text(name)}" if defined == "method" else _text(name)
             owner = definitions.setdefault((defined, whole), Definition(defined, whole, name.start_point[0] + 1))
             stack.append((node.end_byte, owner))
+            if defined != "class":
+                results[whole] = _results(node)
+            else:  # T-0119: what the type is, and a struct's fields
+                t = node.child_by_field_name("type")
+                kinds[whole] = {"struct_type": "struct", "interface_type": "interface", "function_type": "func"}.get(
+                    t.type if t is not None else "", "other")
+                for f in (c for part in (t.named_children if kinds[whole] == "struct" else ())
+                          for c in part.named_children if c.type == "field_declaration"):
+                    typed, named = _type(f.child_by_field_name("type")), f.children_by_field_name("name")
+                    for n in named:
+                        fields[whole][_text(n)] = typed
+                    if not named and typed is not None and len(typed) == 2:  # embedded: its methods promoted
+                        embedded[whole].append(typed)
+                        fields[whole][typed[1]] = typed
         field = DECLARING.get(kind)
         scope = node if kind == "type_switch_statement" else node.parent if field else None
         while scope is not None and scope.type not in SCOPES:
             scope = scope.parent
-        if scope is not None and scope.type != "source_file":  # a package's own names are no local ones
-            for named in node.children_by_field_name(field):
+        if scope is not None:
+            declared = [n for named in node.children_by_field_name(field)
+                        for n in ([named] if named.type == "identifier" else named.named_children) if n.type == "identifier"]
+            values = node.child_by_field_name("right" if kind == "short_var_declaration" else "value") \
+                if kind in ("short_var_declaration", "var_spec") else None
+            values = values.named_children if values is not None else []
+            typed = node.child_by_field_name("type") if kind in ("parameter_declaration", "var_spec") else None
+            for i, n in enumerate(declared):
+                # a variable takes its declared type, else its value: its own, or the i-th result of the one call
+                what = ("type", typed) if typed is not None else ("value", values[i], 0) if len(values) == len(declared) \
+                    else ("value", values[0], i) if len(values) == 1 else None
+                if scope.type == "source_file":  # a package's own names are no local ones, its variables are typed
+                    if kind == "var_spec":
+                        package_variables.append((_text(n), what))
+                    continue
                 seen = scope.start_byte if kind in PARAMETERS else \
-                    named.end_byte if kind == "type_switch_statement" else node.end_byte
-                for n in [named] if named.type == "identifier" else named.named_children:
-                    if n.type == "identifier":
-                        names[_text(n)].append((seen, scope.end_byte))
+                    n.end_byte if kind == "type_switch_statement" else node.end_byte
+                names[_text(n)].append((seen, scope.end_byte, what))
         used = None  # (kind, name node, the name it is on)
         if kind == "call_expression" and (called := node.child_by_field_name("function")) is not None:
             if called.type == "identifier":
@@ -175,6 +249,7 @@ def read(file: str, source: bytes) -> File:
                     (selected := called.child_by_field_name("field")) is not None and selected.type == "field_identifier":
                 operand = called.child_by_field_name("operand")
                 used = ("send", selected, _text(operand) if operand is not None and operand.type == "identifier" else None)
+                sends.append((len(uses), operand))
         elif kind == "type_conversion_expression":  # `g[int](1)`: a generic function's call
             t = node.child_by_field_name("type")
             if t is not None and t.type == "generic_type" and (g := t.child_by_field_name("type")) is not None \
@@ -194,13 +269,55 @@ def read(file: str, source: bytes) -> File:
             text = re.sub(r"\s+", "", source[node.start_byte:name_node.end_byte].decode("utf-8", "replace"))[:60]
             uses.append((Use(role, _text(name_node), name_node.start_point[0] + 1, owner, text, on), node.start_byte))
 
+    def visible(name: str | None, at: int) -> tuple[int, tuple | None] | None:
+        """The local declaration of `name` seen at `at`, the innermost: (where it is seen from, what it declares)."""
+        seen = [(s, what) for s, end, what in names.get(name, ()) if s <= at < end]
+        return max(seen, key=lambda sw: sw[0]) if seen else None
+
+    def declared(what: tuple | None, depth: int) -> tuple | None:
+        if what is None:
+            return None
+        if what[0] == "type":
+            return ("type", t) if (t := _type(what[1])) is not None else None
+        e = expression(what[1], depth + 1)
+        return e if not what[2] else ("call", e[1], what[2]) if e is not None and e[0] == "call" else None
+
+    def expression(node: tree_sitter.Node | None, depth: int = 0) -> tuple | None:
+        """T-0119: an expression's form (above), whose type the parent tells; None for another (an index, `<-ch`)."""
+        if node is None or depth > 12:  # shortcut: a chain of more than 12 steps is unknown; to raise if one is
+            return None
+        kind = node.type
+        if kind == "identifier":
+            own = visible(_text(node), node.start_byte)
+            return ("name", _text(node)) if own is None else declared(own[1], depth)
+        if kind == "selector_expression":
+            base = expression(node.child_by_field_name("operand"), depth + 1)
+            selected = node.child_by_field_name("field")
+            return ("field", base, _text(selected)) if base is not None and selected is not None else None
+        if kind == "call_expression":
+            # a local variable's call is its value's (`fn := pkg.F; fn()`), when that is a name or a field
+            called = expression(node.child_by_field_name("function"), depth + 1)
+            return ("call", called, 0) if called is not None and called[0] in ("name", "field") else None
+        if kind in ("composite_literal", "type_conversion_expression"):
+            return ("type", t) if (t := _type(node.child_by_field_name("type"))) is not None else None
+        if kind == "unary_expression" and _text(node.child_by_field_name("operator")) in ("&", "*"):
+            return expression(node.child_by_field_name("operand"), depth + 1)
+        if kind == "parenthesized_expression" and node.named_children:
+            return expression(node.named_children[0], depth + 1)
+        return None
+
+    for i, operand in sends:
+        uses[i] = (uses[i][0]._replace(receiver=expression(operand)), uses[i][1])
+    variables = {name: declared(what, 0) for name, what in package_variables}
+
     def local(name: str | None, at: int) -> bool:
-        return any(seen <= at < end for seen, end in names.get(name, ()))
+        return visible(name, at) is not None
 
     # a send on a local name is on a variable, no package; a bare call to one calls a variable
     scoped = [u._replace(on=None) if u.kind == "send" and local(u.on, at) else
               u._replace(local=True) if u.kind == "call" and local(u.name, at) else u for u, at in uses]
-    return File(list(definitions.values()), scoped, _marked(root, source), package, imports, aliases)
+    return File(list(definitions.values()), scoped, _marked(root, source), package, imports, aliases, kinds,
+                dict(fields), dict(embedded), results, variables)
 
 
 def _read_file(root: Path, rel: str) -> File:
@@ -315,7 +432,122 @@ def contribute(project) -> dict:
             key = aliased[key]
         return []
 
-    for (rel, fid, f, held), scope in zip(files, scopes, strict=True):
+    # T-0119: a receiver's type. A type is ("host", folder, clause, name), OUTSIDE (a package outside the host, a
+    # built-in type: `error`), FUNC, or None (unknown: a type parameter, a slice); a name may be ("package", folder and
+    # clause, or None outside). Each file's own types are read against its imports, by its index in `files`.
+    contexts = [(_folder(rel), f.package, scope) for (rel, _, f, _), scope in zip(files, scopes, strict=True)]
+    kinds: dict[tuple[str, str, str], str] = {}
+    fields: dict[tuple[str, str, str], tuple[int, dict]] = {}
+    embedded: dict[tuple[str, str, str], tuple[int, list]] = {}
+    results: dict[tuple[str, str, str], tuple[int, list]] = {}  # (folder, clause, `F` or `T.m`) -> its results
+    variables: dict[tuple[str, str, str], tuple[int, tuple | None]] = {}
+    methods: dict[tuple[str, str, str], list[str]] = defaultdict(list)  # (folder, clause, `T.m`) -> ids
+    for fi, ((_, _, f, held), (folder, clause, _)) in enumerate(zip(files, contexts, strict=True)):
+        for name, kind in f.kinds.items():
+            kinds[folder, clause, name] = kind
+            fields[folder, clause, name] = (fi, f.fields.get(name, {}))
+            embedded[folder, clause, name] = (fi, f.embedded.get(name, []))
+        results.update({(folder, clause, name): (fi, types) for name, types in f.results.items()})
+        variables.update({(folder, clause, name): (fi, e) for name, e in f.variables.items()})
+        for d, i in held.items():
+            if d.kind == "method":
+                methods[folder, clause, d.name].append(i)
+
+    def alias_end(key: tuple[str, str, str]) -> tuple[str, str, str]:
+        for _ in range(8):
+            if key not in aliased or key in kinds:
+                return key
+            key = aliased[key]
+        return key
+
+    def typed(t: tuple | None, fi: int) -> tuple | None:
+        """A type as file `fi` writes it, as the host knows it."""
+        if t is None or t == FUNC:
+            return t
+        folder, clause, scope = contexts[fi]
+        on, name = t
+        if on is None:
+            key = alias_end((folder, clause, name))
+            return ("host", *key) if key in kinds else OUTSIDE if name in BUILTIN_TYPES else None
+        if on not in scope:
+            return None
+        key = alias_end((*scope[on], name)) if scope[on] else None
+        return OUTSIDE if key is None else ("host", *key) if key in kinds else None
+
+    def member(t: tuple, name: str, depth: int = 0) -> tuple | None:
+        """What `name` is on the host type `t`: ("method", ids, results) or ("field", type), on it or promoted from an
+        embedded field; OUTSIDE when promoted from a type outside the host; or None (an interface's: no node).
+        shortcut: 4 levels of embedding; to raise if a host's methods are promoted from deeper."""
+        key = t[1:]
+        if ids := methods.get((key[0], key[1], f"{key[2]}.{name}")):
+            return ("method", ids, results.get((key[0], key[1], f"{key[2]}.{name}")))
+        fi, own = fields.get(key, (0, {}))
+        if name in own:
+            return ("field", typed(own[name], fi))
+        found = None
+        fi, bases = embedded.get(key, (0, []))
+        for base in bases if depth < 4 else ():
+            base = typed(base, fi)
+            promoted = OUTSIDE if base == OUTSIDE else member(base, name, depth + 1) if base and base[0] == "host" \
+                else None
+            if promoted and promoted != OUTSIDE:
+                return promoted
+            found = found or promoted
+        return found
+
+    memo: dict[tuple[int, tuple], tuple | None] = {}
+
+    def type_of(e: tuple | None, fi: int, depth: int = 0) -> tuple | None:
+        """The type of expression `e` of file `fi` (`File`'s forms), or ("package", ..) for a package's name."""
+        if e is None or depth > 16:
+            return None
+        if (fi, e) in memo:
+            return memo[fi, e]
+        memo[fi, e] = None  # a package variable's value naming itself stops
+        folder, clause, scope = contexts[fi]
+        t, returned = None, None  # its type; or a call's callee's results: (their file, their types)
+        if e[0] == "type":
+            t = typed(e[1], fi)
+        elif e[0] == "name":
+            if e[1] in scope:
+                t = ("package", scope[e[1]])
+            elif (folder, clause, e[1]) in variables:
+                t = type_of(variables[folder, clause, e[1]][1], variables[folder, clause, e[1]][0], depth + 1)
+        elif e[0] == "field":
+            base = type_of(e[1], fi, depth + 1)
+            if base and base[0] == "package":
+                key = (*base[1], e[2]) if base[1] else None
+                t = OUTSIDE if key is None else type_of(variables[key][1], variables[key][0], depth + 1) \
+                    if key in variables else None
+            elif base == OUTSIDE:
+                t = OUTSIDE
+            elif base and base[0] == "host":
+                found = member(base, e[2])
+                t = found[1] if found and found[0] == "field" else OUTSIDE if found == OUTSIDE else None
+        elif e[0] == "call":
+            callee, i = e[1], e[2]
+            if callee[0] == "name":
+                returned = results.get((folder, clause, callee[1]))
+                t = None if returned else typed((None, callee[1]), fi)  # a conversion `T(x)`
+            else:
+                base = type_of(callee[1], fi, depth + 1)
+                if base and base[0] == "package":
+                    key = (*base[1], callee[2]) if base[1] else None
+                    returned = results.get(key) if key else None
+                    t = OUTSIDE if key is None else None if returned else \
+                        ("host", *alias_end(key)) if alias_end(key) in kinds else None  # `pkg.T(x)`
+                elif base == OUTSIDE:
+                    t = OUTSIDE
+                elif base and base[0] == "host":
+                    found = member(base, callee[2])
+                    returned = found[2] if found and found[0] == "method" else None
+                    t = OUTSIDE if found == OUTSIDE else None
+            if returned:
+                t = typed(returned[1][i], returned[0]) if i < len(returned[1]) else None
+        memo[fi, e] = t
+        return t
+
+    for fi, ((rel, fid, f, held), scope) in enumerate(zip(files, scopes, strict=True)):
         folder = _folder(rel)
         for u in f.uses:
             owner = held[u.owner] if u.owner else fid
@@ -336,9 +568,21 @@ def contribute(project) -> dict:
             elif u.on in scope:  # `pkg.F()`
                 targets = functions.get((*scope[u.on], u.name), []) if scope[u.on] else []
                 verdict = "external" if not targets else None
-            else:  # a send on a variable or a value: by the name alone, as the generic reader's
-                targets, sure = callables.get(u.name, []), False
-                verdict = "external" if not targets else "common" if u.name in COMMON else None
+            else:  # a send on a variable or a value: by its receiver's type (T-0119), else by the name alone
+                t = type_of(u.receiver, fi)
+                found = member(t, u.name) if t and t[0] == "host" else None
+                if t == OUTSIDE or found == OUTSIDE:  # `t.Run()` on a `testing.T`, a method promoted from one
+                    targets, verdict = [], "external"
+                elif found and found[0] == "method":
+                    targets, verdict = found[1], None
+                elif found and found[0] == "field" and (found[1] == FUNC or found[1] and found[1][0] == "host" and
+                                                        kinds.get(found[1][1:]) == "func"):
+                    targets, verdict = [], "local"  # a call through a field of function type: `s.handler()`
+                else:
+                    # shortcut: an interface's methods are no nodes, so a send on one stays by name; to make them
+                    # `abstract` nodes (Java's, T-0081) if a host's calls on interfaces suffer.
+                    targets, sure = callables.get(u.name, []), False
+                    verdict = "external" if not targets else "common" if u.name in COMMON else None
             # shortcut: a package's two definitions of one name (`file_unix.go`, `file_windows.go`) leave its calls
             # ambiguous; to choose by the build constraints or the OS if a host's calls suffer.
             verdict = verdict or ("ambiguous" if len(targets) > 1 else "ours" if sure else "ours?")
