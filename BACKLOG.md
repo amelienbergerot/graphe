@@ -129,6 +129,10 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   constant so named is erased in an expression too (765 files with an error
   node, 557 without erasing), a macro with arguments is not. Erasing a
   preprocessor branch, or the preprocessor's own pass, would read them.
+  T-0115 (2026-12-03): the `#ifdef` lines are blanked now and a constant is
+  kept (334 files with an error node), but `Arena` is still a function: the
+  declaration's `PROTOBUF_ALIGNAS(8)`, a macro with arguments, is not
+  erased. Erasing it, a known attribute with its arguments, would read it.
 - **A document's name loses its link when another language defines it too.**
   (protobuf, sample host, 2026-11-19, T-0034) The C/C++ definitions made 21
   `names` links of its documents (`cmake/README.md`, `docs/design/editions/*.md`) ambiguous (`has_presence`,
@@ -228,28 +232,19 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `tolerant` would turn a test class's methods into functions (the error
   node holds the whole class); a newer grammar, when one is published. Its
   other blind spot, the trailing comma, is settled (T-0109, below).
-- **141 of protobuf's gtest tests are no function of their name.** (protobuf,
-  sample host, 2026-11-29, T-0105) Looking for each `TEST*(Suite, Name)` grep
-  finds as a node `Suite.Name`: 4735 of 4876 are functions; 7 are methods
-  `MapFieldStateTest.MapFieldStateTest.Clear`... (`map_field_test.cc`: the
-  grammar's recovery puts them in that class's body, so a call `Clear()`
-  reaches them as it reaches a method), 134 are no definition
-  (in an error node, among them `arena_unittest.cc` 29, `text_format_unittest.cc` 28,
-  `map_field_test.cc` 7, `memory_align_test.cc` 13), their calls their
-  file's or the enclosing definition's. Found by comparing grep's matches
-  with `read()`'s definitions, file by file. What cuts each file's parse is
-  not looked for: a macro the grammar does not know, likely; to erase it
-  (`erased`) once named, if a host's `explain` of such a test is needed.
-  T-0117 adds 3 of its 74 `PB_TEST*` (2026-12-02): 2 written in a
-  `#define`'s body (`PB_TEST_DEFINE_TWO_ON_SAME_LINE`), which no reader
-  expands, and 1 the grammar reads as the argument of the `#undef` before it
-  (`testing/protobuf_test_test.cc:602`), its calls its file's.
-  PR #136's review adds a cause (2026-12-02): 9 `TEST`s whose suite or name
-  is named like a macro (`TEST(GENERATED_MESSAGE_TEST_NAME, X)`, 7 in
-  `compiler/cpp/unittest.cc`, 2 in `lite_unittest.cc`) lose it to `erased`,
-  which blanks an upper-case word with an underscore and no `(`: one
-  parameter left, no definition at all. Found by grep for such arguments.
-  Not erasing inside a `*TEST*(..)`'s arguments would avoid it.
+- **34 of protobuf's gtest tests are behind a macro only a preprocessor
+  reads.** (protobuf, sample host, 2026-12-03, T-0115) Of its 4950 tests
+  (4876 gtest, 74 wrapped), 4916 are functions `Suite.Name`. 32 are in an
+  error node that opens at a macro whose argument is a type or a statement:
+  `text_format_unittest.cc`'s `EXPECT_BOOL_FIELD(bool, true, "true");` (28),
+  `conformance/test_environment_test.cc`'s `EXPECT_DEATH(.. env({}), ..)`
+  (3), `extension_set_unittest.cc`'s
+  `TEST_REPEATED_EXTENSIONS_SPACE_USED(int32, ..)` (1); 2 are written in a
+  `#define`'s body (`testing/protobuf_test_test.cc`). Their calls are their
+  file's or the enclosing definition's. Found by finding the ERROR node that
+  holds each unread test. Expanding the host's own macros, a preprocessor's
+  pass, would read them; erasing a statement-like macro call would read the
+  32.
 - **A gtest wrapper is known by its name alone.** (protobuf, sample host,
   2026-12-02, T-0117) The C++ query takes an upper-case macro named `TEST`,
   `TEST_F` or `TEST_P`, alone or after an underscore, for a test
@@ -350,6 +345,29 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   if a host has an index; set aside on 2026-11-27 (T-0071).
 
 ## Settled
+
+Settled by tickets (2026-12-03):
+
+- **141 of protobuf's gtest tests are no function of their name.** [T-0115]
+  (protobuf, sample host, 2026-11-29, T-0105) Looking for each
+  `TEST*(Suite, Name)` grep finds as a node `Suite.Name`: 4735 of 4876 are
+  functions; 7 are methods `MapFieldStateTest.MapFieldStateTest.Clear`...
+  (`map_field_test.cc`: the grammar's recovery puts them in that class's
+  body), 134 are no definition (in an error node, among them
+  `arena_unittest.cc` 29, `text_format_unittest.cc` 28, `map_field_test.cc`
+  7, `memory_align_test.cc` 13). T-0117 added 3 of its 74 `PB_TEST*` (2 in a
+  `#define`'s body, 1 read as an `#undef`'s argument), PR #136's review 9
+  `TEST(GENERATED_MESSAGE_TEST_NAME, X)` whose suite `erased` blanked.
+  T-0115: the first error node in each file was mostly `erased` itself,
+  blanking a constant (`#if PROTOBUF_RTTI`, `enum { CLEAN, MAP_DIRTY }`,
+  `unittest::FOREIGN_BAZ`, a test's suite). A name made like a macro is
+  kept where only a constant stands (after `::`, `(`, `,`, `=`, `case`,
+  `return`, `#define`, `#undef`; before `,`, `=`, `)`), and a conditional
+  directive is blanked whole, as C#'s. On protobuf, the files with an error
+  node 765 -> 334, functions and methods 30761 -> 31133; 4844 of the 4876
+  gtest tests are functions (the 7 methods among them), 72 of the 74
+  wrapped; the 34 left are an open entry. 0 dangling; libsignal's and Grid
+  Zero's graphs identical.
 
 Settled by tickets (2026-12-02):
 

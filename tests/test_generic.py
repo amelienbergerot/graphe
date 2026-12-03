@@ -321,6 +321,39 @@ def test_a_cpp_method_defined_outside_its_class_is_named_by_its_innermost_scope(
                     ("call", "v", 18, "Holder.Get")}
 
 
+def test_a_cpp_constant_named_like_a_macro_is_kept_and_a_directive_is_blanked():
+    """protobuf (T-0115): `erased` blanked any upper-case name with an underscore, the constants too, so
+    `enum { CLEAN, MAP_DIRTY }`, `ns::FOO_BAR`, `#if PROTOBUF_RTTI` and a test's suite `TEST(MY_SUITE, N)` left error
+    nodes that swallowed what followed. A name after `::`, `(`, `,`, `=`, `case`, `return`, `#define` or `#undef`,
+    or before `,`, `=` or `)`, is a constant and kept; an attribute before `;` or across a line is still erased. A
+    conditional directive is blanked whole, both branches read, as C#'s."""
+    definitions, uses = _read(C, "src/a_test.cc", """\
+        class Mixin final {
+          ~Mixin() PROTOBUF_FINAL;
+          int size() { return 0; }
+        };
+        T* PROTOBUF_NONNULL
+        Make() { return n(); }
+        enum State { CLEAN, MAP_DIRTY, REPEATED_DIRTY };
+        int g() { return ns::FOO_BAR + h(FOO_BAZ); }
+        void Rtti() {
+        #if PROTOBUF_RTTI
+          a();
+        #else
+          b();
+        #endif
+        }
+        TEST(MY_SUITE, N) { k(); }
+        #undef MY_MACRO
+        TEST(S, After) {}
+        """)
+    assert definitions == {("class", "Mixin", 1), ("method", "Mixin.size", 3), ("function", "Make", 6),
+                           ("class", "State", 7), ("function", "g", 8), ("function", "Rtti", 9),
+                           ("function", "MY_SUITE.N", 16), ("function", "S.After", 18)}
+    assert uses == {("call", "n", 6, "Make"), ("call", "h", 8, "g"), ("call", "a", 11, "Rtti"),
+                    ("call", "b", 13, "Rtti"), ("call", "k", 16, "MY_SUITE.N")}
+
+
 def test_a_c_function_its_structs_and_a_forward_declaration_that_is_none():
     """upb (T-0034): `UPB_INLINE` erased, a `typedef struct {..} T` is a class `T`, `struct upb_Arena;` no class."""
     definitions, uses = _read(C, "upb/a.c", """        typedef struct { int a; } Anon;

@@ -617,6 +617,12 @@ CPP_QUERY = _C_DEFINITIONS.format(
 
 _C = tree_sitter.Language(tree_sitter_c.language())
 _CPP = tree_sitter.Language(tree_sitter_cpp.language())
+# Where a name made like a macro (T-0034, below) can only be a constant, kept (T-0115): after these, and before `,`,
+# `=` (not `==`) or `)`; each measured on protobuf, the files with an error node and the definitions it gives back.
+_C_CONSTANT_AFTER = (b"::", b"#define ", b"#undef ", b"(", b",", b", ", b"=", b"= ", b"case ", b"return ")
+_C_ERASED = re.compile(rb"(?m)^[ \t]*#[ \t]*(?:if|ifdef|ifndef|elif|else|endif)\b.*$|\b"
+                       + b"".join(b"(?<!" + re.escape(a) + b")" for a in _C_CONSTANT_AFTER)
+                       + rb"[A-Z][A-Z0-9]*_[A-Z0-9_]*[A-Z0-9]\b(?!\s*\()(?![ \t]*(?:,|=(?!=)|\)))")
 # C and C++ are one family (T-0034): a C++ call to a C function is linked. A `.h` is read as C++, which reads C.
 C = Language("c", {".c": (_C, C_QUERY), **dict.fromkeys((".h", ".cpp", ".cc", ".cxx", ".hpp"), (_CPP, CPP_QUERY))},
               # The common names: the standard library's (and absl's `Status::message`) that one function of
@@ -636,9 +642,15 @@ C = Language("c", {".c": (_C, C_QUERY), **dict.fromkeys((".h", ".cpp", ".cc", ".
               # `class PROTOBUF_EXPORT Foo` reads as a function `Foo`, `f() const ABSL_ATTRIBUTE_LIFETIME_BOUND {` (834
               # on protobuf) as no function, `UPB_INLINE void f()` and `T* PROTOBUF_NONNULL C::f()` as garbage. Erased
               # on protobuf: 2542 classes and 26202 functions and methods against 2208 and 23811, no name made of a
-              # macro left. shortcut: a constant (`INT_MAX`) or a class (`struct MY_POINT {`) so named is erased too,
-              # and a macro with arguments (`PROTOBUF_ALIGNAS(8)`) is not; to tell them apart if a host loses code.
-              tolerant=True, erased=re.compile(rb"\b[A-Z][A-Z0-9]*_[A-Z0-9_]*[A-Z0-9]\b(?!\s*\()"))
+              # macro left. A constant so named is kept (`_C_CONSTANT_AFTER`), and a conditional directive is blanked
+              # whole, both branches read, as C#'s (T-0115): `#if PROTOBUF_RTTI` erased to `#if` and a class's braces
+              # split between `#if` and `#else` made error nodes that swallowed what followed. On protobuf, the files
+              # with an error node 765 -> 334, functions and methods 30761 -> 31133, its gtest tests read 4813 ->
+              # 4916 of 4950. shortcut: a constant elsewhere (`x * FOO_BAR;`, `{ A_B }`), a class so named
+              # (`struct MY_POINT {`), an attribute before `)` or `,` are taken for the other, a macro with arguments
+              # (`PROTOBUF_ALIGNAS(8)`) is not erased, and a directive continued by `\` keeps its next lines; to
+              # tell them apart if a host loses code.
+              tolerant=True, erased=_C_ERASED)
 
 
 @functools.cache
