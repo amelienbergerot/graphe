@@ -99,8 +99,8 @@ def _receiver(method: tree_sitter.Node) -> str | None:
 
 
 def _type_name(t: tree_sitter.Node | None) -> tuple[str | None, tree_sitter.Node | None]:
-    """A used type's package (`pkg` of `pkg.T`, else None) and its name node: `T`, `T[K]`, `pkg.T`; not `pkg.T[K]`,
-    which the generic reader did not capture either."""
+    """A used type's package (`pkg` of `pkg.T`, else None) and its name node: `T`, `T[K]`, `pkg.T`. shortcut: not
+    `pkg.T[K]`, which the generic reader did not capture either; to read it if a host's generic types lose references."""
     if t is not None and t.type == "generic_type":
         t = t.child_by_field_name("type")
         return None, t if t is not None and t.type == "type_identifier" else None
@@ -152,6 +152,8 @@ def read(file: str, source: bytes) -> File:
             if defined != "class":
                 function = owner
             stack.append((node.end_byte, owner, function))
+        # shortcut: a function literal at package level (`var h = func(user *U) {..}`) has no scope, so its parameter
+        # `user` does not hide the package `user`; to give it one if a host's `pkg.F()` are so mistaken.
         field = DECLARING.get(kind) if function else None
         for named in node.children_by_field_name(field) if field else ():
             names[function].update(_text(n) for n in ([named] if named.type == "identifier" else named.named_children)
@@ -266,6 +268,8 @@ def contribute(project) -> dict:
         for folder, module in modules:
             if path == module or path.startswith(module + "/"):
                 target = "/".join(p for p in (folder, path[len(module) + 1:]) if p)
+                # shortcut: a folder's first clause but `_test`, by name, so a `package main` generator beside
+                # `package x` may win; to skip `//go:build ignore` files if a host has some.
                 clauses = sorted(packages.get(target, ()), key=lambda c: (c.endswith("_test"), c))
                 return (target, clauses[0]) if clauses else None
         return None
@@ -291,7 +295,8 @@ def contribute(project) -> dict:
                 aliased[_folder(rel), f.package, name] = (*package, target)
 
     def declared(key: tuple[str, str, str]) -> list[str]:
-        for _ in range(8):  # an alias of an alias; a cycle stops
+        # an alias of an alias; a cycle stops. shortcut: a chain longer than 8 is not followed; to raise if a host has one
+        for _ in range(8):
             if key in classes or key not in aliased:
                 return classes.get(key, [])
             key = aliased[key]

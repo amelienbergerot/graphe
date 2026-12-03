@@ -96,6 +96,7 @@ def test_a_go_call_is_resolved_by_the_files_imports_and_package(tmp_path: Path, 
             \t_ "example.com/m/c"
             \t"example.com/m/lib/core"
             \tu "example.com/m/models/user"
+            \t"example.com/tools/x"
             )
 
             func helper() {}
@@ -116,6 +117,7 @@ def test_a_go_call_is_resolved_by_the_files_imports_and_package(tmp_path: Path, 
             \tfn := helper
             \tfn()
             \tOS()
+            \tx.X()
             }
 
             func Shadow(b *b.Store) {
@@ -128,6 +130,8 @@ def test_a_go_call_is_resolved_by_the_files_imports_and_package(tmp_path: Path, 
             \t_ = Kept{}
             }
             """,
+        "tools/go.mod": "module example.com/tools\n",
+        "tools/x/x.go": "package x\n\nfunc X() {}\n",
         "a/a_test.go": "package a_test\n\nfunc TestCaller() { helper() }\n",
         "a/os_linux.go": "package a\n\nfunc OS() {}\n",
         "a/os_windows.go": "package a\n\nfunc OS() {}\n",
@@ -147,6 +151,8 @@ def test_a_go_call_is_resolved_by_the_files_imports_and_package(tmp_path: Path, 
                      ("a_a_go_caller", "calls", "b_b_go_twice", "EXTRACTED"),
                      ("a_a_go_caller", "calls", "models_user_user_go_get", "EXTRACTED"),
                      ("a_a_go_caller", "calls", "lib_core_core_go_do", "EXTRACTED"),
+                     # a sub-module by its own `go.mod`
+                     ("a_a_go_caller", "calls", "tools_x_x_go_x", "EXTRACTED"),
                      ("a_a_go_caller", "references", "b_b_go_store", "EXTRACTED"),
                      ("a_a_go_caller", "references", "a_a_go_local", "EXTRACTED"),
                      # a type alias is no node: its type is referenced
@@ -154,7 +160,7 @@ def test_a_go_call_is_resolved_by_the_files_imports_and_package(tmp_path: Path, 
                      ("a_a_go_caller", "calls", "b_b_go_store_save", "INFERRED")}
     sites = {(s["file"], s["text"], s["verdict"]) for s in graph["sites"]}
     assert sites == {("a/a.go", "helper", "ours"), ("a/a.go", "b.Twice", "ours"), ("a/a.go", "u.Get", "ours"),
-                     ("a/a.go", "lib.Do", "ours"), ("a/a.go", "strings.Join", "external"),
+                     ("a/a.go", "lib.Do", "ours"), ("a/a.go", "x.X", "ours"), ("a/a.go", "strings.Join", "external"),
                      ("a/a.go", "len", "external"), ("a/a.go", "s.Save", "ours?"), ("a/a.go", "s.Get", "common"),
                      ("a/a.go", "fn", "local"), ("a/a.go", "OS", "ambiguous"),
                      # `b` is Shadow's parameter: `Twice` by name, two packages define it
