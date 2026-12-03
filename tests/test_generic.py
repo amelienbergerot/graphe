@@ -48,6 +48,25 @@ def test_a_rust_file_with_a_lifetime_first_in_a_trait_object_is_read_for_its_val
                     ("call", "helper", 15, "after")}
 
 
+def test_a_rust_calls_in_a_macros_arguments_are_its_functions():
+    """libsignal (T-0112): a macro's arguments, tokens to the grammar, are parsed again as an expression, nested ones
+    too; their calls are the enclosing function's, on their own line. A code-generating macro (`quote!`) and one of
+    its own syntax (a guard in `assert_matches!`) are left."""
+    definitions, uses = _read(RUST, "a/t.rs", """\
+        fn check() {
+            assert_eq!(compute(1), Timestamp::from_epoch_millis(2));
+            let v = vec![make(),
+                         other.build()];
+            assert_eq!(vec![deep()], x);
+            quote! { generated() };
+            assert_matches!(r, Ok(x) if x > 0);
+        }
+        """)
+    assert definitions == {("function", "check", 1)}
+    assert uses == {("call", "compute", 2, "check"), ("send", "from_epoch_millis", 2, "check"),
+                    ("call", "make", 3, "check"), ("send", "build", 4, "check"), ("call", "deep", 5, "check")}
+
+
 def test_a_rust_function_of_an_impl_is_a_method_of_its_type():
     definitions, uses = _read(RUST, "src/t.rs", """\
         struct T;
