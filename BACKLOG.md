@@ -81,13 +81,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `ambiguous`, 643 `ours?`, 316 `common`), measured by the form of each
   send's receiver. A slice's, a map's and a channel's element type, and an
   assertion's `T`, would type them, with the types T-0119 already reads.
-- **A Rust call inside a macro is not seen.** (libsignal, sample host,
-  2026-11-19, T-0032) tree-sitter-rust leaves a macro's arguments as tokens:
-  `assert_eq!(f(x), y)`, `vec![g()]`, `format!("{}", h())` hold no call.
-  libsignal has 8604 macro invocations (`assert_eq!` 1624, `vec!` 1155,
-  `assert!` 716); `Timestamp::from_epoch_millis(` has 81 grep lines, 64 calls
-  the graph sees, most of the 17 others inside a macro. Parsing a token tree
-  as expressions when it parses would recover them.
 - **A method declared in another file than its class is contained by its
   file.** (libsignal and protobuf, sample hosts, 2026-11-28, T-0102) Measuring T-0102: a
   method by `@receiver` (Swift's `extension T`, Kotlin's `fun T.f()`, C++'s
@@ -348,6 +341,16 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 Settled by tickets (2026-12-03):
 
+- **A Rust call inside a macro is not seen.** [T-0112] (libsignal, sample host,
+  2026-11-19, T-0032) tree-sitter-rust leaves a macro's arguments as tokens:
+  `assert_eq!(f(x), y)`, `vec![g()]`, `format!("{}", h())` hold no call.
+  libsignal has 8604 macro invocations (`assert_eq!` 1624, `vec!` 1155,
+  `assert!` 716); `Timestamp::from_epoch_millis(` has 81 grep lines, 64 calls
+  the graph sees, most of the 17 others inside a macro. Parsing a token tree
+  as expressions when it parses would recover them.
+  Since T-0112, a token tree is parsed again as an expression: 90% of
+  libsignal's 7405 invocations (outside `target/`), 734 `calls` pairs
+  gained, `from_epoch_millis`'s callers 57 -> 65.
 - **The generic reader cannot tell a Go package's function from another's.**
   [T-0118] (gitea, sample host, 2026-11-19, T-0031, measures of T-0039)
   `pkg.F()` was a send linked by the name alone: 29123 calls `ambiguous`
