@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 import textwrap
 from pathlib import Path
 
 import networkx as nx
+import pytest
 
 from graphe import cli, generic
 from graphe.generic import C, CSHARP, GO, JAVA, JVM, KOTLIN, PHP, RUBY, RUST, SWIFT
@@ -319,6 +321,63 @@ def test_a_cpp_method_defined_outside_its_class_is_named_by_its_innermost_scope(
                     ("send", "move", 9, "Foo.Bar"), ("send", "c", 9, "Foo.Bar"), ("reference", "Thing", 10, "Foo.Get"),
                     ("call", "init", 11, "Foo.Foo"), ("call", "f", 15, "exported"),
                     ("call", "v", 18, "Holder.Get")}
+
+
+def test_a_cpp_constant_named_like_a_macro_is_kept_and_a_directive_is_blanked():
+    """protobuf (T-0115): `erased` blanked any upper-case name with an underscore, the constants too, so
+    `enum { CLEAN, MAP_DIRTY }`, `ns::FOO_BAR`, `#if PROTOBUF_RTTI` and a test's suite `TEST(MY_SUITE, N)` left error
+    nodes that swallowed what followed. A name after `::`, `(`, `,`, `=`, `case`, `return`, `#define` or `#undef`,
+    or before `,`, `=` or `)`, is a constant and kept; an attribute before `;` or across a line is still erased. A
+    conditional directive is blanked whole, both branches read, as C#'s."""
+    definitions, uses = _read(C, "src/a_test.cc", """\
+        class Mixin final {
+          ~Mixin() PROTOBUF_FINAL;
+          int size() { return 0; }
+        };
+        T* PROTOBUF_NONNULL
+        Make() { return n(); }
+        enum State { CLEAN, MAP_DIRTY, REPEATED_DIRTY };
+        int g() { return ns::FOO_BAR + h(FOO_BAZ); }
+        void Rtti() {
+        #if PROTOBUF_RTTI
+          a();
+        #else
+          b();
+        #endif
+        }
+        TEST(MY_SUITE, N) { k(); }
+        #undef MY_MACRO
+        TEST(S, After) {}
+        """)
+    assert definitions == {("class", "Mixin", 1), ("method", "Mixin.size", 3), ("function", "Make", 6),
+                           ("class", "State", 7), ("function", "g", 8), ("function", "Rtti", 9),
+                           ("function", "MY_SUITE.N", 16), ("function", "S.After", 18)}
+    assert uses == {("call", "n", 6, "Make"), ("call", "h", 8, "g"), ("call", "a", 11, "Rtti"),
+                    ("call", "b", 13, "Rtti"), ("call", "k", 16, "MY_SUITE.N")}
+
+
+@pytest.mark.parametrize(("line", "kept"), [
+    # A constant, kept: each line by one rule of `_C_KEPT_AFTER` or of the names before which a constant stands.
+    ("x = ns::A_B + 1;", {"A_B"}), ("#define A_B 1", {"A_B"}), ("#undef A_B", {"A_B"}), ("f(A_B + 1);", {"A_B"}),
+    ("f(x,A_B + 1);", {"A_B"}), ("f(x, A_B + 1);", {"A_B"}), ("y=A_B + 1;", {"A_B"}), ("y = A_B + 1;", {"A_B"}),
+    ("case A_B:", {"A_B"}), ("return A_B;", {"A_B"}), ("  A_B,", {"A_B"}), ("  A_B = 1,", {"A_B"}),
+    ("f(x + A_B);", {"A_B"}),
+    # An attribute, erased; and a constant no rule covers (`==`); a macro with arguments is never erased.
+    ("if (x && A_B == y)", set()), ("class PROTOBUF_EXPORT Foo {", set()), ("~C() PROTOBUF_FINAL;", set()),
+    ("T* PROTOBUF_NONNULL Make();", set()), ("f(A_B(1));", {"A_B"}),
+])
+def test_cpp_erased_keeps_a_constant_and_blanks_an_attribute_macro(line: str, kept: set[str]):
+    """protobuf (T-0115): a name made like a macro is a constant, kept, where only a constant stands."""
+    erased = C.erased.sub(lambda m: b" " * len(m[0]), line.encode())
+    assert len(erased) == len(line.encode())
+    assert set(re.findall(rb"\b[A-Z][A-Z0-9]*_[A-Z0-9_]*[A-Z0-9]\b", erased)) == {k.encode() for k in kept}
+
+
+@pytest.mark.parametrize("line", ["#if PROTOBUF_RTTI", "#  elif X_Y > 2", "#ifdef A_B", "#ifndef A_B_H_",
+                                  "#elifdef A_B", "#else", "#endif  // A_B"])
+def test_cpp_erased_blanks_a_conditional_directive_whole(line: str):
+    """protobuf (T-0115): both branches of an `#if` are read, as C#'s (T-0035)."""
+    assert C.erased.sub(lambda m: b" " * len(m[0]), line.encode()) == b" " * len(line)
 
 
 def test_a_c_function_its_structs_and_a_forward_declaration_that_is_none():
