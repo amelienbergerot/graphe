@@ -832,8 +832,8 @@ def test_a_gtest_test_is_a_function_named_by_its_suite_and_name(tmp_path: Path):
             TEST_F(S, B) { helper(); }
             TEST(T, A) {}
             namespace n { TYPED_TEST(U, C) {} TEST_P(P, D) {} TYPED_TEST_P(W, F) {} }
-            PB_TEST(X, G) {} PB_TEST_F(Y, H) { helper(); }
-            TEST_2D(V, E) { helper(); }
+            PB_TEST(X, G) {} PB_TEST_F(Y, H) { helper(); } GTEST_TEST(Z, J) {}
+            TEST_2D(V, E) { helper(); } CONTEST(Q, R) {}
             class K { K(A, B) {} }; class LATEST { LATEST(A, B) {} };
             """,
         "src/a.cc": "void A() {}\nvoid helper() {}\n",
@@ -841,7 +841,7 @@ def test_a_gtest_test_is_a_function_named_by_its_suite_and_name(tmp_path: Path):
     c = generic.contribute(C, project)
     assert {(n["kind"], n["name"]) for n in c["nodes"] if n["kind"] != "file"} == {
         ("function", "S.A"), ("function", "S.B"), ("function", "T.A"), ("function", "U.C"), ("function", "P.D"), ("function", "W.F"),
-        ("function", "X.G"), ("function", "Y.H"), ("function", "TEST_2D"), ("class", "K"), ("method", "K.K"),
+        ("function", "X.G"), ("function", "Y.H"), ("function", "Z.J"), ("function", "TEST_2D"), ("function", "CONTEST"), ("class", "K"), ("method", "K.K"),
         ("class", "LATEST"), ("method", "LATEST.LATEST"),
         ("function", "A"), ("function", "helper")}
     assert sorted((e["source"], e["target"]) for e in c["links"] if e["relation"] == "calls") == [

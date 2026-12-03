@@ -244,6 +244,12 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `#define`'s body (`PB_TEST_DEFINE_TWO_ON_SAME_LINE`), which no reader
   expands, and 1 the grammar reads as the argument of the `#undef` before it
   (`testing/protobuf_test_test.cc:602`), its calls its file's.
+  PR #136's review adds a cause (2026-12-02): 9 `TEST`s whose suite or name
+  is named like a macro (`TEST(GENERATED_MESSAGE_TEST_NAME, X)`, 7 in
+  `compiler/cpp/unittest.cc`, 2 in `lite_unittest.cc`) lose it to `erased`,
+  which blanks an upper-case word with an underscore and no `(`: one
+  parameter left, no definition at all. Found by grep for such arguments.
+  Not erasing inside a `*TEST*(..)`'s arguments would avoid it.
 - **A gtest wrapper is known by its name alone.** (protobuf, sample host,
   2026-12-02, T-0117) The C++ query takes an upper-case macro named `TEST`,
   `TEST_F` or `TEST_P`, alone or after an underscore, for a test
@@ -252,7 +258,8 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   suffixed `PB_TEST_WITH_PARAM`) stays one function per file, as
   `PB_TEST` was before T-0117; and a host's macro so named that defines no
   test (`MY_TEST(A, B) { .. }` building something else) is taken for one, its
-  `A.B` a function no call reaches. Found by reviewing T-0117's pattern, not
+  `A.B` a function no call reaches, as is the constructor of a class so
+  named (`struct FOO_TEST { FOO_TEST(A, B) {} };`). Found by reviewing T-0117's pattern, not
   by a host. A list of the host's test macros in `graphe.toml`, beside or in
   place of the pattern, would avoid both.
 - **The core takes a gtest test's `Name` for its name.** (protobuf, sample
