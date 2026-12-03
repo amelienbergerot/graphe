@@ -258,13 +258,49 @@ def test_a_go_send_is_resolved_by_its_receivers_type(tmp_path: Path):
             \t}
             }
             """,
+        "a/c.go": """\
+            package a
+
+            import (
+            \t"sync"
+
+            \t"example.com/m/b"
+            )
+
+            type Deep struct{ *b.Store }
+
+            type Pair struct {
+            \tDeep
+            \tb.Other
+            }
+
+            type Locker interface{ Save() }
+
+            type Guarded struct {
+            \tLocker
+            \tsync.Mutex
+            }
+
+            var Hook = func() {}
+
+            func More(p Pair, g Guarded) {
+            \ttype I interface{ Get(b string) }
+            \tb.Make()
+            \tp.Save()
+            \tg.Save()
+            \tHook()
+            }
+            """,
     })
     graph = go.contribute(project)
     calls = {(e["source"], e["target"], e["confidence"]) for e in graph["links"] if e["relation"] == "calls"}
     save, other = "b_b_go_store_save", "b_b_go_other_save"
     assert calls == {("a_a_go_declared", save, "EXTRACTED"), ("a_a_go_results", save, "EXTRACTED"),
                      ("a_a_go_results", "b_b_go_new", "EXTRACTED"), ("a_a_go_results", "b_b_go_make", "EXTRACTED"),
-                     ("a_a_go_results", other, "EXTRACTED")}
+                     ("a_a_go_results", other, "EXTRACTED"),
+                     # c.go: `I`'s parameter `b` hides nothing outside `I`; `Other.Save` at depth 1 before `Store.Save`
+                     # at depth 2, as Go's
+                     ("a_c_go_more", "b_b_go_make", "EXTRACTED"), ("a_c_go_more", other, "EXTRACTED")}
     sites = {(s["line"], s["text"], s["verdict"]) for s in graph["sites"]}
     assert sites == {(26, "s.Save", "ours"), (27, "t.Run", "external"), (28, "err.Error", "external"),
                      (32, "b.New", "ours"), (33, "x.Save", "ours"), (34, "b.Make", "ours"), (34, "b.Make().Save", "ours"),
@@ -273,4 +309,7 @@ def test_a_go_send_is_resolved_by_its_receivers_type(tmp_path: Path):
                      # an interface: by name, `Store.Save` and `Other.Save`
                      (41, "i.Save", "ambiguous"),
                      # the `if`'s own `x`, an `Other`
-                     (43, "x.Save", "ours")}
+                     (43, "x.Save", "ours"),
+                     # c.go: `g.Save` is its interface's, beside a `sync.Mutex`: by name, not `external`; a package
+                     # variable called holds a function
+                     (27, "b.Make", "ours"), (28, "p.Save", "ours"), (29, "g.Save", "ambiguous"), (30, "Hook", "local")}

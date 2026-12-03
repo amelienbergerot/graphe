@@ -56,7 +56,7 @@ DECLARING = {"parameter_declaration": "name", "variadic_parameter_declaration": 
              "receive_statement": "left"}
 PARAMETERS = {"parameter_declaration", "variadic_parameter_declaration"}
 # T-0119: the types the resolver tells apart from a host's (`contribute`'s `typed`)
-OUTSIDE, FUNC = ("outside",), ("func",)
+OUTSIDE, FUNC, ABSTRACT = ("outside",), ("func",), ("abstract",)  # ABSTRACT: an interface's method
 BUILTIN_TYPES = frozenset({
     "error", "any", "comparable", "bool", "byte", "rune", "string", "int", "int8", "int16", "int32", "int64", "uint",
     "uint8", "uint16", "uint32", "uint64", "uintptr", "float32", "float64", "complex64", "complex128"})
@@ -64,7 +64,7 @@ BUILTIN_TYPES = frozenset({
 # a function; a function type's parameters (`cb func(user U)`) declare nothing the body sees.
 SCOPES = {"source_file", "function_declaration", "method_declaration", "func_literal", "function_type", "block",
           "if_statement", "for_statement", "expression_switch_statement", "type_switch_statement", "select_statement",
-          "expression_case", "type_case", "default_case", "communication_case"}
+          "expression_case", "type_case", "default_case", "communication_case", "method_elem"}
 READ = ("package_clause", "import_spec", "type_alias", "function_declaration", "method_declaration", "type_spec",
         "call_expression", "type_conversion_expression", "composite_literal", "field_declaration", *DECLARING)
 QUERY = tree_sitter.Query(GRAMMAR, "[" + " ".join(f"({t})" for t in READ) + "] @node")
@@ -142,7 +142,7 @@ def _type(t: tree_sitter.Node | None) -> tuple | None:
     while t is not None and t.type in ("pointer_type", "parenthesized_type"):
         t = t.named_children[0] if t.named_children else None
     if t is not None and t.type == "function_type":
-        return ("func",)
+        return FUNC
     if t is not None and t.type == "generic_type":
         t = t.child_by_field_name("type")
     if t is not None and t.type == "qualified_type":
@@ -219,6 +219,10 @@ def read(file: str, source: bytes) -> File:
                     if not named and typed is not None and len(typed) == 2:  # embedded: its methods promoted
                         embedded[whole].append(typed)
                         fields[whole][typed[1]] = typed
+                # an interface's methods: no node, but they hide what an embedded type outside the host may promote
+                for m in (t.named_children if kinds[whole] == "interface" else ()):
+                    if m.type == "method_elem" and (n := m.child_by_field_name("name")) is not None:
+                        fields[whole][_text(n)] = ABSTRACT
         field = DECLARING.get(kind)
         scope = node if kind == "type_switch_statement" else node.parent if field else None
         while scope is not None and scope.type not in SCOPES:
@@ -424,14 +428,6 @@ def contribute(project) -> dict:
             if package:
                 aliased[_folder(rel), f.package, name] = (*package, target)
 
-    def declared(key: tuple[str, str, str]) -> list[str]:
-        # an alias of an alias; a cycle stops. shortcut: a chain longer than 8 is not followed; to raise if a host has one
-        for _ in range(8):
-            if key in classes or key not in aliased:
-                return classes.get(key, [])
-            key = aliased[key]
-        return []
-
     # T-0119: a receiver's type. A type is ("host", folder, clause, name), OUTSIDE (a package outside the host, a
     # built-in type: `error`), FUNC, or None (unknown: a type parameter, a slice); a name may be ("package", folder and
     # clause, or None outside). Each file's own types are read against its imports, by its index in `files`.
@@ -454,18 +450,26 @@ def contribute(project) -> dict:
                 methods[folder, clause, d.name].append(i)
 
     def alias_end(key: tuple[str, str, str]) -> tuple[str, str, str]:
+        """The type an alias names: an alias of an alias followed; a cycle stops.
+        shortcut: a chain longer than 8 is not followed; to raise if a host has one."""
         for _ in range(8):
             if key not in aliased or key in kinds:
                 return key
             key = aliased[key]
         return key
 
+    def classes_of(key: tuple[str, str, str]) -> list[str]:
+        return classes.get(alias_end(key), [])
+
     def typed(t: tuple | None, fi: int) -> tuple | None:
         """A type as file `fi` writes it, as the host knows it."""
-        if t is None or t == FUNC:
+        if t is None or t in (FUNC, ABSTRACT):
             return t
         folder, clause, scope = contexts[fi]
         on, name = t
+        # shortcut: a type parameter named as one of its package's types (`T`) is taken for it, and a type outside
+        # the host is OUTSIDE whole, its generic arguments too (`atomic.Pointer[T].Load().m()` is `external`); to
+        # read the type parameters, and an outside type's arguments, if a host's sends suffer.
         if on is None:
             key = alias_end((folder, clause, name))
             return ("host", *key) if key in kinds else OUTSIDE if name in BUILTIN_TYPES else None
@@ -474,31 +478,43 @@ def contribute(project) -> dict:
         key = alias_end((*scope[on], name)) if scope[on] else None
         return OUTSIDE if key is None else ("host", *key) if key in kinds else None
 
-    def member(t: tuple, name: str, depth: int = 0) -> tuple | None:
-        """What `name` is on the host type `t`: ("method", ids, results) or ("field", type), on it or promoted from an
-        embedded field; OUTSIDE when promoted from a type outside the host; or None (an interface's: no node).
+    def member(t: tuple, name: str) -> tuple | None:
+        """What `name` is on the host type `t`: ("method", ids, results) or ("field", type, an interface's method
+        ABSTRACT), on it or promoted from an embedded field, the shallowest as Go's; OUTSIDE when only a type outside
+        the host may promote it; or None (several at one depth, or none).
         shortcut: 4 levels of embedding; to raise if a host's methods are promoted from deeper."""
-        key = t[1:]
-        if ids := methods.get((key[0], key[1], f"{key[2]}.{name}")):
-            return ("method", ids, results.get((key[0], key[1], f"{key[2]}.{name}")))
-        fi, own = fields.get(key, (0, {}))
-        if name in own:
-            return ("field", typed(own[name], fi))
-        found = None
-        fi, bases = embedded.get(key, (0, []))
-        for base in bases if depth < 4 else ():
-            base = typed(base, fi)
-            promoted = OUTSIDE if base == OUTSIDE else member(base, name, depth + 1) if base and base[0] == "host" \
-                else None
-            if promoted and promoted != OUTSIDE:
-                return promoted
-            found = found or promoted
-        return found
+        level, outside = [t], False
+        for _ in range(5):
+            found, deeper, outside_below = [], [], False
+            for t in level:
+                key = t[1:]
+                if ids := methods.get((key[0], key[1], f"{key[2]}.{name}")):
+                    found.append(("method", ids, results.get((key[0], key[1], f"{key[2]}.{name}"))))
+                    continue
+                fi, own = fields.get(key, (0, {}))
+                if name in own:
+                    found.append(("field", typed(own[name], fi)))
+                    continue
+                fi, bases = embedded.get(key, (0, []))
+                for base in (typed(b, fi) for b in bases):
+                    outside_below |= base == OUTSIDE
+                    if base and base[0] == "host":
+                        deeper.append(base)
+            if found:
+                return found[0] if len(found) == 1 else None
+            if outside:  # a type outside the host, one level up, may have it
+                return OUTSIDE
+            level, outside = deeper, outside_below
+            if not level and not outside:
+                return None
+        return None
 
     memo: dict[tuple[int, tuple], tuple | None] = {}
 
     def type_of(e: tuple | None, fi: int, depth: int = 0) -> tuple | None:
         """The type of expression `e` of file `fi` (`File`'s forms), or ("package", ..) for a package's name."""
+        # shortcut: 16 steps, and an expression cut there is unknown for the rest of the build (`memo`); to raise if
+        # a host's chains are longer.
         if e is None or depth > 16:
             return None
         if (fi, e) in memo:
@@ -553,9 +569,9 @@ def contribute(project) -> dict:
             owner = held[u.owner] if u.owner else fid
             if u.kind == "reference":
                 if u.on is None:
-                    targets = declared((folder, f.package, u.name))
+                    targets = classes_of((folder, f.package, u.name))
                 elif u.on in scope and scope[u.on]:
-                    targets = declared((*scope[u.on], u.name))
+                    targets = classes_of((*scope[u.on], u.name))
                 else:
                     targets = []
                 if len(targets) == 1 and targets[0] != owner:
@@ -564,10 +580,13 @@ def contribute(project) -> dict:
             sure = True
             if u.kind == "call":
                 targets = [] if u.local else functions.get((folder, f.package, u.name), [])
-                verdict = "local" if u.local else "external" if not targets else None
+                # a package variable called holds a function (`var Hook = func() {..}`): `local`, as a local one
+                verdict = "local" if u.local or not targets and (folder, f.package, u.name) in variables else \
+                    "external" if not targets else None
             elif u.on in scope:  # `pkg.F()`
                 targets = functions.get((*scope[u.on], u.name), []) if scope[u.on] else []
-                verdict = "external" if not targets else None
+                verdict = "local" if not targets and scope[u.on] and (*scope[u.on], u.name) in variables else \
+                    "external" if not targets else None
             else:  # a send on a variable or a value: by its receiver's type (T-0119), else by the name alone
                 t = type_of(u.receiver, fi)
                 found = member(t, u.name) if t and t[0] == "host" else None
