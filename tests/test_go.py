@@ -124,6 +124,16 @@ def test_a_go_call_is_resolved_by_the_files_imports_and_package(tmp_path: Path, 
             \tb.Twice()
             }
 
+            func Blocks() {
+            \tif b := 1; b > 0 {
+            \t}
+            \tb.Twice()
+            }
+
+            var Handler = func(b int) {
+            \tb.Twice()
+            }
+
             type Kept = b.Store
 
             func Aliased() {
@@ -151,21 +161,155 @@ def test_a_go_call_is_resolved_by_the_files_imports_and_package(tmp_path: Path, 
                      ("a_a_go_caller", "calls", "b_b_go_twice", "EXTRACTED"),
                      ("a_a_go_caller", "calls", "models_user_user_go_get", "EXTRACTED"),
                      ("a_a_go_caller", "calls", "lib_core_core_go_do", "EXTRACTED"),
+                     # T-0119: `b` of the `if` is seen in the `if` only; the package-level literal's `b` hides the
+                     # package in its body (no link from the file)
+                     ("a_a_go_blocks", "calls", "b_b_go_twice", "EXTRACTED"),
                      # a sub-module by its own `go.mod`
                      ("a_a_go_caller", "calls", "tools_x_x_go_x", "EXTRACTED"),
                      ("a_a_go_caller", "references", "b_b_go_store", "EXTRACTED"),
                      ("a_a_go_caller", "references", "a_a_go_local", "EXTRACTED"),
                      # a type alias is no node: its type is referenced
                      ("a_a_go_aliased", "references", "b_b_go_store", "EXTRACTED"),
-                     ("a_a_go_caller", "calls", "b_b_go_store_save", "INFERRED")}
+                     ("a_a_go_caller", "calls", "b_b_go_store_save", "EXTRACTED")}
     sites = {(s["file"], s["text"], s["verdict"]) for s in graph["sites"]}
     assert sites == {("a/a.go", "helper", "ours"), ("a/a.go", "b.Twice", "ours"), ("a/a.go", "u.Get", "ours"),
                      ("a/a.go", "lib.Do", "ours"), ("a/a.go", "x.X", "ours"), ("a/a.go", "strings.Join", "external"),
-                     ("a/a.go", "len", "external"), ("a/a.go", "s.Save", "ours?"), ("a/a.go", "s.Get", "common"),
+                     ("a/a.go", "len", "external"), ("a/a.go", "s.Save", "ours"), ("a/a.go", "s.Get", "common"),
                      ("a/a.go", "fn", "local"), ("a/a.go", "OS", "ambiguous"),
-                     # `b` is Shadow's parameter: `Twice` by name, two packages define it
+                     # `b` is Shadow's parameter, a `*b.Store` without `Twice`: by name, two packages define it
                      ("a/a.go", "b.Twice", "ambiguous"),
+                     # `b` is Handler's `int`, a built-in type (T-0119)
+                     ("a/a.go", "b.Twice", "external"),
                      ("a/a_test.go", "helper", "external")}
     # T-0092: read over processes, the same contribution
     monkeypatch.setattr(go, "SPLIT_BYTES", 0)
     assert go.contribute(project) == graph
+
+
+def test_a_go_send_is_resolved_by_its_receivers_type(tmp_path: Path):
+    """T-0119: a send goes to its receiver's type's method, sure: the type declared, a call's result, a field, a
+    package variable, through an embedded field; a type outside the host is `external`; a call through a field of
+    function type is `local`; on an interface, or on a type without the method, by the name as before."""
+    project = Project(tmp_path, {
+        "go.mod": "module example.com/m\n",
+        "b/b.go": """\
+            package b
+
+            type Store struct{}
+
+            func (s *Store) Save() {}
+
+            func New() (*Store, error) { return nil, nil }
+
+            func Make() *Store { return nil }
+
+            var Shared = &Store{}
+
+            type Saver interface{ Save() }
+
+            type Other struct{}
+
+            func (o Other) Save() {}
+            """,
+        "a/a.go": """\
+            package a
+
+            import (
+            \t"strings"
+            \t"testing"
+
+            \t"example.com/m/b"
+            )
+
+            type Holder struct {
+            \tstore *b.Store
+            \trun   func()
+            }
+
+            type Wrap struct {
+            \t*b.Store
+            }
+
+            type Builder struct {
+            \t*strings.Builder
+            }
+
+            var Default = Holder{}
+
+            func Declared(s *b.Store, t *testing.T, err error) {
+            \ts.Save()
+            \tt.Run()
+            \terr.Error()
+            }
+
+            func Results(h Holder, w Wrap, sb Builder, i b.Saver) {
+            \tx, _ := b.New()
+            \tx.Save()
+            \tb.Make().Save()
+            \th.store.Save()
+            \th.run()
+            \tw.Save()
+            \tsb.WriteString()
+            \tb.Shared.Save()
+            \tDefault.store.Save()
+            \ti.Save()
+            \tif x := (b.Other{}); true {
+            \t\tx.Save()
+            \t}
+            }
+            """,
+        "a/c.go": """\
+            package a
+
+            import (
+            \t"sync"
+
+            \t"example.com/m/b"
+            )
+
+            type Deep struct{ *b.Store }
+
+            type Pair struct {
+            \tDeep
+            \tb.Other
+            }
+
+            type Locker interface{ Save() }
+
+            type Guarded struct {
+            \tLocker
+            \tsync.Mutex
+            }
+
+            var Hook = func() {}
+
+            func More(p Pair, g Guarded) {
+            \ttype I interface{ Get(b string) }
+            \tb.Make()
+            \tp.Save()
+            \tg.Save()
+            \tHook()
+            }
+            """,
+    })
+    graph = go.contribute(project)
+    calls = {(e["source"], e["target"], e["confidence"]) for e in graph["links"] if e["relation"] == "calls"}
+    save, other = "b_b_go_store_save", "b_b_go_other_save"
+    assert calls == {("a_a_go_declared", save, "EXTRACTED"), ("a_a_go_results", save, "EXTRACTED"),
+                     ("a_a_go_results", "b_b_go_new", "EXTRACTED"), ("a_a_go_results", "b_b_go_make", "EXTRACTED"),
+                     ("a_a_go_results", other, "EXTRACTED"),
+                     # c.go: `I`'s parameter `b` hides nothing outside `I`; `Other.Save` at depth 1 before `Store.Save`
+                     # at depth 2, as Go's
+                     ("a_c_go_more", "b_b_go_make", "EXTRACTED"), ("a_c_go_more", other, "EXTRACTED")}
+    sites = {(s["line"], s["text"], s["verdict"]) for s in graph["sites"]}
+    assert sites == {(26, "s.Save", "ours"), (27, "t.Run", "external"), (28, "err.Error", "external"),
+                     (32, "b.New", "ours"), (33, "x.Save", "ours"), (34, "b.Make", "ours"), (34, "b.Make().Save", "ours"),
+                     (35, "h.store.Save", "ours"), (36, "h.run", "local"), (37, "w.Save", "ours"),
+                     (38, "sb.WriteString", "external"), (39, "b.Shared.Save", "ours"), (40, "Default.store.Save", "ours"),
+                     # an interface: by name, `Store.Save` and `Other.Save`
+                     (41, "i.Save", "ambiguous"),
+                     # the `if`'s own `x`, an `Other`
+                     (43, "x.Save", "ours"),
+                     # c.go: `g.Save` is its interface's, beside a `sync.Mutex`: by name, not `external`; a package
+                     # variable called holds a function
+                     (27, "b.Make", "ours"), (28, "p.Save", "ours"), (29, "g.Save", "ambiguous"), (30, "Hook", "local")}
