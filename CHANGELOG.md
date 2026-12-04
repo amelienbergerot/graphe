@@ -6,6 +6,8 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
+`graphe affected` lists the tests a change reaches: those that call a touched node through the graph's calls, 4 deep whatever `--depth`, by file, then the line to run them (`pytest` node ids, `go test ./dir -run`); and, when the change touches code outside the test files, how many of the host's tests reach none of it in the graph (a subprocess, a dynamic call), never listed. A test is a function at the top of its file or a method, known by its file (`tests/`, `test_*.py`, `*_test.go`, `*.test.ts`, `*.spec.ts`, `src/test/`) and name (`test*`, `Test*`), or gtest's `test` node; pytest's `conftest.py` holds none. `[tests]` of `graphe.toml` replaces either pattern (`files`, `names`). gitea's tests reach code in 98% (2414 of 2457), Django's 71%, graphe's 39% (its CLI tests run a subprocess). The sample hosts are shallow clones, without commits to replay: on 10 functions of Django and of gitea taken at random among those tests reach, 20 tests sampled from those listed reach them by a call path the graph reads, 1 to 4 calls, each read by hand and plausible; what the graph misses is not measured. A change to Django's `b62_decode`: its 2 signing tests listed, `affected` 2.6 s end to end (T-0125).
+
 ## 0.8.1
 
 `graphe hook`'s help says what it does since 0.8.0: a line on the graph at a session's start, a grep for a node's name pointed to `explain`, held once a session when it looks for a definition (`[hook] strict = false`).

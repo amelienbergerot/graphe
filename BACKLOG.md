@@ -38,7 +38,10 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   node like another) nor what is public (a host's API, an exported name).
   To weigh: the tests a change reaches, by the callers' files or by a
   language's test conventions, and a signature or a removal that callers
-  outside the host would see.
+  outside the host would see. The tests: T-0125, by the graph's calls and
+  the files' and names' conventions. Left: the API, which needs each
+  reader to know what is public (Python's `_`, Go's capital, Rust's `pub`,
+  JS's `export`, Java's `public`).
 - **The graph does not tell a host's architecture.** (graphe, the user's
   request, 2026-12-03) A direction: detect a host's modules, bounded
   contexts and layers, its circular dependencies and its boundary
