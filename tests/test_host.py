@@ -999,26 +999,41 @@ def test_affected_lists_a_changed_function_and_its_callers(tmp_path: Path):
 TRAVAIL_TESTS = ("from travail import travailler\n\n\ndef test_travailler():\n    assert travailler() == 1\n\n\n"
                  "class TestJournee:\n    def test_matin(self):\n        assert travailler()\n\n\n"
                  "def test_seul():\n    assert True\n")
+CHAIN = ("from outils import aider\n\n\ndef un():\n    return deux()\n\n\ndef deux():\n    return trois()\n\n\n"
+         "def trois():\n    return quatre()\n\n\ndef quatre():\n    return aider()\n\n\nclass Modele:\n    pass\n")
 
 
 def test_affected_lists_the_tests_that_reach_a_change_and_counts_those_it_cannot_see(tmp_path: Path):
-    """T-0125: by the graph's calls, 4 deep, whatever --depth; a line to run them; the tests that reach no code."""
+    """T-0125: by the graph's calls, 4 deep, whatever --depth; a line to run them; the tests that reach no code outside
+    the test files, a class as much as a function; a pytest fixture or a nested function is no test."""
     host = _host(tmp_path, {}, tracked=".")
     _write(host, "outils.py", CALLEE)
     _write(host, "travail.py", CALLER)
+    _write(host, "chaine.py", CHAIN)
     _write(host, "tests/test_travail.py", TRAVAIL_TESTS)
     _write(host, "tests/test_cli.py", "import subprocess\n\n\ndef test_cli():\n    subprocess.run(['graphe'])\n")
+    _write(host, "tests/test_chaine.py", "from chaine import Modele, deux, un\n\n\ndef test_quatre():\n    deux()\n\n\n"
+                                         "def test_cinq():\n    un()\n\n\ndef test_modele():\n    Modele()\n\n\n"
+                                         "def test_dehors():\n    def test_dedans():\n        deux()\n    return 0\n")
+    _write(host, "tests/conftest.py", "from outils import aider\n\n\ndef test_db():\n    return aider()\n")
     _commit(host)
     _write(host, "outils.py", "def aider():\n    return 2\n")
     r = _run(host, "affected")
     assert r.returncode == 0, r.stderr
-    assert "tests (2):\n  tests/test_travail.py: test_travailler:4, TestJournee.test_matin:9\n" in r.stdout, r.stdout
-    assert "pytest tests/test_travail.py::test_travailler tests/test_travail.py::TestJournee::test_matin\n" in r.stdout
-    assert "2 of the host's 4 tests reach no code in the graph" in r.stdout, r.stdout
-    _write(host, "graphe.toml", '[tests]\nnames = "^test_(cli|seul)$"\n')  # replaces the default names
+    assert "tests (3):\n  tests/test_chaine.py: test_quatre:4\n" \
+           "  tests/test_travail.py: test_travailler:4, TestJournee.test_matin:9\n" in r.stdout, r.stdout
+    assert "pytest tests/test_chaine.py::test_quatre tests/test_travail.py::test_travailler " \
+           "tests/test_travail.py::TestJournee::test_matin\n" in r.stdout, r.stdout
+    # test_seul, test_cli and test_dehors reach no code; test_cinq (5 calls) and test_modele reach some
+    assert "3 of the host's 8 tests reach no code outside the test files" in r.stdout, r.stdout
+    _write(host, "graphe.toml", '[tests]\nnames = "^test_(cli|seul)$"\n')  # replaces the default names alone
     r = _run(host, "affected")
-    assert "tests (" not in r.stdout, r.stdout
-    assert "2 of the host's 2 tests reach no code in the graph" in r.stdout, r.stdout
+    assert "tests (" not in r.stdout and "2 of the host's 2 tests" in r.stdout, r.stdout
+    _write(host, "graphe.toml", '[tests]\nfiles = "^tests/test_cli"\n')  # the default names, in that file only
+    assert "1 of the host's 1 tests" in _run(host, "affected").stdout
+    _write(host, "graphe.toml", '[tests]\nnames = "^(test"\n')
+    r = _run(host, "affected")
+    assert r.returncode != 0 and "[tests] names (graphe.toml)" in r.stderr and "Traceback" not in r.stderr, r.stderr
 
 
 def test_affected_gives_go_test_for_a_go_change(tmp_path: Path):

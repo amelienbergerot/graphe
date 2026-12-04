@@ -896,9 +896,10 @@ def _reached(graph: nx.DiGraph, n: str) -> list[str]:
     return [n] + [d for d in graph.successors(n) if "overrides" in graph[n][d]["relations"]]
 
 
-def _callers(graph: nx.DiGraph, n: str, depth: int) -> None:
-    seen, front = {n}, [n]
-    for level in range(1, depth + 1):
+def _levels(graph: nx.DiGraph, start, depth: int):
+    """What calls `start`, level by level, `depth` levels at most: each a list, each node on its first level only."""
+    seen, front = set(start), list(start)
+    for _ in range(depth):
         following = []
         for y in front:
             for t in _reached(graph, y):
@@ -907,7 +908,15 @@ def _callers(graph: nx.DiGraph, n: str, depth: int) -> None:
                         seen.add(s)
                         following.append(s)
         if not following:
-            break
+            return
+        yield following
+        front = following
+
+
+def _callers(graph: nx.DiGraph, n: str, depth: int) -> None:
+    seen, front = {n}, [n]
+    for level, following in enumerate(_levels(graph, [n], depth), 1):
+        seen.update(following)
         # T-0075: a caller linked by name alone, marked as explain marks it: once on the level if every one is
         fronts = set(front)
         guessed = {s: "?" for s in following
@@ -968,33 +977,42 @@ def _changes(rev: str) -> dict[str, list[tuple[int, list[str] | None, list[str]]
 
 
 # T-0125: a test, by default; `[tests]` of graphe.toml replaces either pattern (`files`, `names`). shortcut: by its path
-# and name, not by an attribute (Rust's `#[test]`, Java's `@Test` on `shouldX`); to read them if a host's tests go unseen.
+# and name, not by an attribute (Rust's `#[test]`, Java's `@Test` on `shouldX`), nor a pytest fixture's injection (a
+# test reaching the code through a fixture only is blind); to read them if a host's tests go unseen.
 TEST_FILES = r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*\.py$|_test\.(py|go)$|\.(test|spec)\.[jt]sx?$|(^|/)src/test/"
 TEST_NAMES = r"^(test|Test)"
 TEST_DEPTH = 4  # a test reaches the code through its helpers and fixtures
+NO_CODE = ("file", "document", "ticket", "value")  # what a test reaching it does not test
+
+
+def _test_patterns() -> tuple[re.Pattern, re.Pattern]:
+    table = graphe_root.configuration().get("tests", {})
+    table = table if isinstance(table, dict) else {"files": table}  # a bad table: named by `_pattern`'s error
+    return (core._pattern(table.get("files", TEST_FILES), "[tests] files", None),
+            core._pattern(table.get("names", TEST_NAMES), "[tests] names", None))
 
 
 def _is_test(d: dict, files: re.Pattern, names: re.Pattern) -> bool:
-    return d["kind"] == "test" or d["kind"] in CALLABLE and bool(files.search(d["source_file"])) and \
+    """gtest's `test` node; else a function at the top of its file, or a method, whose file and name say a test. A
+    fixture in pytest's `conftest.py` is none (`test_db`)."""
+    if d["kind"] == "test":
+        return True
+    named = d["kind"] == "method" or (d["kind"] == "function" and "." not in d["name"])
+    return named and bool(files.search(d["source_file"])) and not d["source_file"].endswith("conftest.py") and \
         bool(names.search(d["name"].rpartition(".")[2]))
 
 
 def _tests(graph: nx.DiGraph, touched: set[str]) -> None:
-    """T-0125: the tests that reach a touched node by the graph's calls, a line to run them, and how many of the host's
-    tests reach no code in the graph at all (a subprocess, a dynamic call): those are never listed."""
-    table = graphe_root.configuration().get("tests", {})
-    files, names = re.compile(table.get("files", TEST_FILES)), re.compile(table.get("names", TEST_NAMES))
+    """T-0125: the tests that reach a touched node by the graph's calls, a line to run them; and, when the change
+    touches code outside the test files, how many of the host's tests reach none of it in the graph (a subprocess, a
+    dynamic call): a change there never lists them."""
+    files, names = _test_patterns()
     tests = {n for n, d in graph.nodes(data=True) if _is_test(d, files, names)}
     if not tests:
         return
 
-    def back(start: set[str]) -> set[str]:  # what reaches `start` in TEST_DEPTH calls, as `_callers` walks
-        seen, front = set(start), set(start)
-        for _ in range(TEST_DEPTH):
-            front = {s for y in front for t in _reached(graph, y) for s in graph.predecessors(t)
-                     if s not in seen and CALLS & set(graph[s][t]["relations"])}
-            seen |= front
-        return seen
+    def back(start) -> set[str]:
+        return set(start).union(*_levels(graph, start, TEST_DEPTH))
 
     reaching = sorted(back(touched) & tests, key=lambda n: (graph.nodes[n]["source_file"], _line(graph, n)))
     if reaching:
@@ -1002,25 +1020,32 @@ def _tests(graph: nx.DiGraph, touched: set[str]) -> None:
         for line in _by_file(graph, reaching):
             print(f"  {line}")
         print(_run_tests(graph, reaching))
-    code = {n for n, d in graph.nodes(data=True) if d["kind"] in CALLABLE and n not in tests
-            and not files.search(d["source_file"])}
-    blind = len(tests - back(code))
-    if blind:
-        print(f"{blind} of the host's {len(tests)} tests reach no code in the graph (a subprocess, a dynamic call): "
-              "never listed here")
+
+    def code(n: str) -> bool:
+        return graph.nodes[n]["kind"] not in NO_CODE and not files.search(graph.nodes[n]["source_file"])
+
+    if any(code(n) for n in touched):
+        blind = len(tests - back([n for n in graph if code(n)]))
+        if blind:
+            print(f"{blind} of the host's {len(tests)} tests reach no code outside the test files in the graph (a "
+                  "subprocess, a dynamic call): a change there never lists them")
 
 
 def _run_tests(graph: nx.DiGraph, tests: list[str]) -> str:
     """The command that runs them: pytest's node ids, `go test` by package folder, else none (T-0125). shortcut:
-    Python and Go only; to add a language's runner when a host needs it."""
+    Python and Go only, pytest's own runner (a host's, Django's `runtests.py`, takes the ids itself), a Go method (a
+    testify suite's) left out, the folder from the repository's root (a nested go.mod's module runs from its own); to
+    add a runner when a host needs it."""
     lines, go = [], defaultdict(list)
-    py = [f"{graph.nodes[n]['source_file']}::{graph.nodes[n]['name'].replace('.', '::')}" for n in tests
-          if graph.nodes[n]["source_file"].endswith(".py")]
+    py = []
+    for n in tests:
+        file, name = graph.nodes[n]["source_file"], graph.nodes[n]["name"]
+        if file.endswith(".py"):
+            py.append(f"{file}::{name.replace('.', '::')}")
+        elif file.endswith(".go") and graph.nodes[n]["kind"] == "function":
+            go[file.rpartition("/")[0] or "."].append(name)
     if py:
         lines.append("pytest " + " ".join(py))
-    for n in tests:
-        if graph.nodes[n]["source_file"].endswith(".go"):
-            go[graph.nodes[n]["source_file"].rpartition("/")[0] or "."].append(graph.nodes[n]["name"].rpartition(".")[2])
     lines += [f"go test {'./' + folder if folder != '.' else '.'} -run '^({'|'.join(names)})$'"
               for folder, names in sorted(go.items())]
     return "\n".join(lines) or "(no runner known for these files: run them by hand)"

@@ -93,6 +93,13 @@ answers = '"/api/([^"]+)"'                # the back's "/api/zones"
 
 [tickets]                                 # the tickets are the GitHub issues whose title starts with T-NNNN
 github = true                             # of the one github.com repository the remotes name; or "owner/repo"
+
+[tests]                                   # how affected knows a test; each pattern replaces its default
+files = '(^|/)tests/'                     # its file's path
+names = '^test'                           # its name
+
+[hook]                                    # the plugin's hook
+strict = false                            # a grep for a definition is not held once a session, only hinted
 ```
 
 With `[tickets]`, a build fetches the issues and their comments (not the pull requests) from GitHub's API, at most every 10 minutes and only what changed, into `graphe/issues.json`; a token is used if one is there (`GH_TOKEN`, `GITHUB_TOKEN`, `gh auth token`), a public repository needs none. Offline, the build uses that cache, or goes without the issues, and says so in one line ([ADR 0006](docs/adr/0006-tickets-from-github-issues.md)).
