@@ -978,6 +978,7 @@ def _commit(host: Path) -> str:
 
 
 def _write(host: Path, rel: str, text: str) -> None:
+    (host / rel).parent.mkdir(parents=True, exist_ok=True)
     (host / rel).write_bytes(text.encode("utf-8"))  # bytes: no CRLF on Windows, the diff stays the lines changed
 
 
@@ -993,6 +994,45 @@ def test_affected_lists_a_changed_function_and_its_callers(tmp_path: Path):
     assert r.returncode == 0, r.stderr
     assert "touched (3):\n  neuf.py: (file), neuf:1\n  outils.py: aider:1\n" in r.stdout, r.stdout
     assert "aider (outils.py:1):\nlevel 1 (1):\n  travail.py: travailler:4\n" in r.stdout, r.stdout
+
+
+TRAVAIL_TESTS = ("from travail import travailler\n\n\ndef test_travailler():\n    assert travailler() == 1\n\n\n"
+                 "class TestJournee:\n    def test_matin(self):\n        assert travailler()\n\n\n"
+                 "def test_seul():\n    assert True\n")
+
+
+def test_affected_lists_the_tests_that_reach_a_change_and_counts_those_it_cannot_see(tmp_path: Path):
+    """T-0125: by the graph's calls, 4 deep, whatever --depth; a line to run them; the tests that reach no code."""
+    host = _host(tmp_path, {}, tracked=".")
+    _write(host, "outils.py", CALLEE)
+    _write(host, "travail.py", CALLER)
+    _write(host, "tests/test_travail.py", TRAVAIL_TESTS)
+    _write(host, "tests/test_cli.py", "import subprocess\n\n\ndef test_cli():\n    subprocess.run(['graphe'])\n")
+    _commit(host)
+    _write(host, "outils.py", "def aider():\n    return 2\n")
+    r = _run(host, "affected")
+    assert r.returncode == 0, r.stderr
+    assert "tests (2):\n  tests/test_travail.py: test_travailler:4, TestJournee.test_matin:9\n" in r.stdout, r.stdout
+    assert "pytest tests/test_travail.py::test_travailler tests/test_travail.py::TestJournee::test_matin\n" in r.stdout
+    assert "2 of the host's 4 tests reach no code in the graph" in r.stdout, r.stdout
+    _write(host, "graphe.toml", '[tests]\nnames = "^test_(cli|seul)$"\n')  # replaces the default names
+    r = _run(host, "affected")
+    assert "tests (" not in r.stdout, r.stdout
+    assert "2 of the host's 2 tests reach no code in the graph" in r.stdout, r.stdout
+
+
+def test_affected_gives_go_test_for_a_go_change(tmp_path: Path):
+    """T-0125: `go test` by package folder, its tests by name."""
+    host = _host(tmp_path, {}, tracked=".")
+    _write(host, "go.mod", "module example.com/m\n\ngo 1.22\n")
+    _write(host, "a/a.go", "package a\n\nfunc Aider() int { return 1 }\n")
+    _write(host, "a/a_test.go", 'package a\n\nimport "testing"\n\nfunc TestAider(t *testing.T) { Aider() }\n')
+    _commit(host)
+    _write(host, "a/a.go", "package a\n\nfunc Aider() int { return 2 }\n")
+    r = _run(host, "affected")
+    assert r.returncode == 0, r.stderr
+    assert "tests (1):\n  a/a_test.go: TestAider:5\n" in r.stdout and "go test ./a -run '^(TestAider)$'\n" in r.stdout, \
+        r.stdout
 
 
 def test_affected_against_a_revision_with_the_callers_callers(tmp_path: Path):
