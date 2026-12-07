@@ -232,7 +232,15 @@ def test_a_call_to_an_instance_goes_to_its_call_method(tmp_path: Path):
 
 
         class Plain:
-            pass
+            def go(self):
+                return self(0)  # a subclass's `__call__`, unknown
+
+
+        class Alias:
+            def run(self, x):
+                pass
+
+            __call__ = run
 
 
         class Other:
@@ -248,18 +256,27 @@ def test_a_call_to_an_instance_goes_to_its_call_method(tmp_path: Path):
                 self.middleware = Middleware()
                 self.plain = Plain()
 
-            def test(self):
+            @property
+            def handler(self):
+                return Middleware()
+
+            def test(self, mw: Middleware):
                 self.middleware(1)
                 self.plain(2)
                 m = Middleware()
                 m(3)
+                mw(4)
+                self.handler(5)
+                Alias()(6)
     '''), encoding="utf-8")
     read = python.Reader([tmp_path / "a.py"], root=tmp_path)
     calls = [(e["target"], e["confidence"]) for e in read.links if e["relation"] == "calls" and e["source"] == "a_t_test"]
-    assert calls.count(("a_base___call__", "EXTRACTED")) == 2
-    assert not [t for t, _ in calls if t in ("a_other_middleware", "a_other_plain")]
+    assert calls.count(("a_base___call__", "EXTRACTED")) == 4
+    assert ("a_t_handler", "EXTRACTED") in calls  # the property's getter, then its result's `__call__`
+    assert not [t for t, _ in calls if t in ("a_other_middleware", "a_other_plain", "a_alias_run")]
     verdicts = {s["expr"]: s["verdict"] for s in read.sites}
-    assert verdicts["self.middleware"] == verdicts["m"] == "ours" and verdicts["self.plain"] == "external"
+    assert verdicts["self.middleware"] == verdicts["m"] == verdicts["mw"] == verdicts["self.handler"] == "ours"
+    assert verdicts["self.plain"] == verdicts["self"] == "absent" and verdicts["Alias()"] == "attribute"
 
 
 def test_import_a_dotted_module_then_call_through_it(tmp_path: Path):

@@ -932,9 +932,16 @@ class Reader:
         name = self._final_name(func)
         site = {"rel": m.rel, "line": call.lineno, "name": name, "expr": ast.unparse(func)[:80]}
         t = self.type_of(func, f, m)
-        if t and t[0] == "instance":  # T-0126: an instance called calls its class's `__call__`, else none of ours
-            t = self._from_class(t[1], "__call__")
-            t = t if t and t[0] == "function" else ("external", "__call__")
+        if t and t[0] == "instance":  # T-0126: an instance called calls its class's `__call__`
+            if isinstance(func, ast.Attribute):
+                self._property(func, who, f, m)  # `self.handler(x)`, `handler` a property: its getter runs first
+            c = t[1]
+            t = self._from_class(c, "__call__")
+            # `__call__ = run` is an attribute, as before; without one, external past a library base, else absent
+            # (a subclass's `__call__`, unknown: `self(x)` in a mixin).
+            if not t or t[0] not in ("function", "attribute"):
+                t = ("external", "__call__") if any(isinstance(b, tuple) for b in self._mro(c)) \
+                    else ("absent", c, "__call__")
         if t and t[0] == "function":
             self._link(who, t[1].id, "calls", m.rel, call.lineno)
             verdict = "ours"
