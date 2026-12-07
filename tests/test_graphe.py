@@ -218,6 +218,67 @@ def test_a_call_through_an_attribute_does_not_reach_a_nested_function(tmp_path: 
     assert verdicts["x.get"] == "external?" and verdicts["x.put"] == verdicts["x.take"] == "ours?"
 
 
+def test_a_call_to_an_instance_goes_to_its_call_method(tmp_path: Path):
+    """T-0126: an attribute, or a local, holding an instance of our class, called, calls the `__call__` of the
+    class or of its bases, for sure; without one of ours, it is external: never linked to a method of its name."""
+    (tmp_path / "a.py").write_text(textwrap.dedent('''\
+        class Base:
+            def __call__(self, request):
+                pass
+
+
+        class Middleware(Base):
+            pass
+
+
+        class Plain:
+            def go(self):
+                return self(0)  # a subclass's `__call__`, unknown
+
+
+        class Alias:
+            def run(self, x):
+                pass
+
+            __call__ = run
+
+
+        class Other:
+            def middleware(self):
+                pass
+
+            def plain(self):
+                pass
+
+
+        class T:
+            def setUp(self):
+                self.middleware = Middleware()
+                self.plain = Plain()
+
+            @property
+            def handler(self):
+                return Middleware()
+
+            def test(self, mw: Middleware):
+                self.middleware(1)
+                self.plain(2)
+                m = Middleware()
+                m(3)
+                mw(4)
+                self.handler(5)
+                Alias()(6)
+    '''), encoding="utf-8")
+    read = python.Reader([tmp_path / "a.py"], root=tmp_path)
+    calls = [(e["target"], e["confidence"]) for e in read.links if e["relation"] == "calls" and e["source"] == "a_t_test"]
+    assert calls.count(("a_base___call__", "EXTRACTED")) == 4
+    assert ("a_t_handler", "EXTRACTED") in calls  # the property's getter, then its result's `__call__`
+    assert not [t for t, _ in calls if t in ("a_other_middleware", "a_other_plain", "a_alias_run")]
+    verdicts = {s["expr"]: s["verdict"] for s in read.sites}
+    assert verdicts["self.middleware"] == verdicts["m"] == verdicts["mw"] == verdicts["self.handler"] == "ours"
+    assert verdicts["self.plain"] == verdicts["self"] == "absent" and verdicts["Alias()"] == "attribute"
+
+
 def test_import_a_dotted_module_then_call_through_it(tmp_path: Path):
     """T-0096: `import pkg.a` binds `pkg`; `pkg.a.f()` goes through the package to its submodule, at the top of a
     file and in a function, and the file imports `pkg.a` as well as `pkg`. A name the package binds itself, by a
