@@ -104,17 +104,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   file the graph could have pointed into, nor the moment an agent plans a
   change (`affected` before an edit). To weigh: the other tools a hook can
   precede, and a short context the graph gives at a session's start.
-- **A call to an attribute holding an instance of our class is guessed by its name, not sent to its `__call__`.**
-  (Django, sample host, 2026-11-28, T-0099) Checking the 48 `calls` T-0099
-  gained: `tests/auth_tests/test_middleware.py`'s `self.middleware(self.request)`,
-  `self.middleware = AuthenticationMiddleware(...)` in `setUp`, goes by the name
-  alone to `SecurityMiddlewareTest.middleware`, a method of another test
-  (9 links); ambiguous before, a nested `middleware` beside it. Seen by reading
-  the lines. The Python reader types the attribute (`type_of` gives
-  `("instance", AuthenticationMiddleware)`), but `_call` has no branch for an
-  instance and falls to `by_name`: linking it to the class's `__call__`
-  through its bases (`MiddlewareMixin.__call__`), or leaving it unlinked when
-  the class has none, would avoid the guess.
 
 - **The graph does not say which string values a field takes in the code.**
   (graphe, 2026-11-27, T-0074) Looking for every verdict a reader gives a
@@ -433,6 +422,22 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   linked for sure, 2592 left by name.
 
 ## Settled
+
+Settled by tickets (2026-12-07):
+
+- **A call to an attribute holding an instance of our class is guessed by its name, not sent to its `__call__`.**
+  [T-0126] (Django, sample host, 2026-11-28, T-0099) Checking the 48 `calls`
+  T-0099 gained: `tests/auth_tests/test_middleware.py`'s `self.middleware(self.request)`,
+  `self.middleware = AuthenticationMiddleware(...)` in `setUp`, goes by the name
+  alone to `SecurityMiddlewareTest.middleware`, a method of another test
+  (9 links); ambiguous before, a nested `middleware` beside it. Seen by reading
+  the lines. The Python reader types the attribute (`type_of` gives
+  `("instance", AuthenticationMiddleware)`), but `_call` has no branch for an
+  instance and falls to `by_name`: linking it to the class's `__call__`
+  through its bases (`MiddlewareMixin.__call__`), or leaving it unlinked when
+  the class has none, would avoid the guess.
+  Since T-0126, an instance called calls its class's `__call__`, for sure:
+  the 9 links go to `MiddlewareMixin.__call__`.
 
 Settled by tickets (2026-12-03):
 

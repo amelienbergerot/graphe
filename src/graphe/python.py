@@ -932,6 +932,9 @@ class Reader:
         name = self._final_name(func)
         site = {"rel": m.rel, "line": call.lineno, "name": name, "expr": ast.unparse(func)[:80]}
         t = self.type_of(func, f, m)
+        if t and t[0] == "instance":  # T-0126: an instance called calls its class's `__call__`, else none of ours
+            t = self._from_class(t[1], "__call__")
+            t = t if t and t[0] == "function" else ("external", "__call__")
         if t and t[0] == "function":
             self._link(who, t[1].id, "calls", m.rel, call.lineno)
             verdict = "ours"
