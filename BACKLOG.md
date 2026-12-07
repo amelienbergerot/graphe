@@ -105,14 +105,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   change (`affected` before an edit). To weigh: the other tools a hook can
   precede, and a short context the graph gives at a session's start.
 
-- **The graph does not say which string values a field takes in the code.**
-  (graphe, 2026-11-27, T-0074) Looking for every verdict a reader gives a
-  call site (`"ambiguous"`, `"member"`, `"absent"`...), to map each to a
-  cause: `graphe search ambiguous` gives the comments that name the word,
-  not the `verdict = "ambiguous"` lines; grep found them in the four readers.
-  The string constants a function assigns or returns, kept as its notes or
-  searchable like its displayed texts, would have avoided the search.
-
 - **Windows Defender at times rescans a host's sources: 10 to 16 s a build.**
   (Django, sample host, 2026-11-29, T-0111) In 4 of 27 timed builds, the
   `.py` reads took 9.8 to 16.2 s against 0.5 s, the Python reader's or the
@@ -438,6 +430,16 @@ Settled by tickets (2026-12-07):
   the class has none, would avoid the guess.
   Since T-0126, an instance called calls its class's `__call__`, for sure:
   the 9 links go to `MiddlewareMixin.__call__`.
+- **The graph does not say which string values a field takes in the code.**
+  [T-0113] (graphe, 2026-11-27, T-0074) Looking for every verdict a reader
+  gives a call site (`"ambiguous"`, `"member"`, `"absent"`...), to map each
+  to a cause: `graphe search ambiguous` gives the comments that name the
+  word, not the `verdict = "ambiguous"` lines; grep found them in the four
+  readers. The string constants a function assigns or returns, kept as its
+  notes or searchable like its displayed texts, would have avoided the search.
+  Since T-0113, a body's and a module variable's string literals are its
+  `strings`, and `search ambiguous` lists the six readers' verdict functions
+  and cli.py's `CAUSES`.
 
 Settled by tickets (2026-12-03):
 

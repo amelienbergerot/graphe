@@ -12,7 +12,8 @@
     graphe affected [REV] [--depth N]   what the working tree changes since it
                                      left REV (HEAD): the nodes touched, the
                                      definitions removed, the callers
-    graphe search PATTERN            by name, then by displayed texts and comments
+    graphe search PATTERN            by name, then by displayed texts, string
+                                     literals (whole) and comments
     graphe install [--remove]        the git hooks that rebuild it
     graphe hook                      Claude Code's hook (the plugin's): a line on the
                                      graph at a session's start; a grep for a node's
@@ -31,7 +32,7 @@ Go, Rust, Java/Kotlin, C/C++, C#, Ruby, Swift and PHP (with the actions of a
 `switch ($action)`) by tree-sitter, a call linked by its name only when the
 language (or family) defines it once (docs/readers.md lists every reader). The core, core.py, then
 reads the text: the end of each function and class, the texts it displays
-(the `displayed_text` pattern of graphe.toml), its comment, module variables
+(the `displayed_text` pattern of graphe.toml), its string literals, its comment, module variables
 and who reads them, and the documents (the host's Markdown, `[documents]` of
 graphe.toml; its GitHub issues, `[tickets]`) - who cites them, what they name. The fields of a class are
 nodes (the Python reader). A keyed link (`[keys]` of graphe.toml: `names`,
@@ -1126,9 +1127,10 @@ def affected(graph: nx.DiGraph, rev: str, depth: int) -> int:
 
 
 def search_nodes(graph: nx.DiGraph, pattern: str) -> list[tuple[str, str]]:
-    """(node, where): by the name first; then, if a displayed text or a
-    comment contains it, with what found it."""
+    """(node, where): by the name first; then, if a displayed text contains it, a string literal equals it
+    (T-0113, quotes or not), or a comment contains it, with what found it."""
     pattern = HEAD_WORDS.sub("", pattern.strip()).lower()
+    literal = pattern.strip("\"'")
     by_name = sorted(n for n, d in graph.nodes(data=True)
                      if pattern in n.lower() or pattern in d["label"].lower() or pattern in d["name"].lower())
     seen = set(by_name)
@@ -1137,8 +1139,11 @@ def search_nodes(graph: nx.DiGraph, pattern: str) -> list[tuple[str, str]]:
         if n in seen:
             continue
         text = next((t for t in d.get("texts", []) if pattern in t.lower()), None)
+        string = next((s for s in d.get("strings", []) if s.lower() == literal), None)
         if text is not None:
             others.append((n, f"displays \"{text[:60]}\""))
+        elif string is not None:
+            others.append((n, f"string \"{string}\""))
         elif pattern in d.get("notes", "").lower():
             others.append((n, "comment"))
     return [(n, "") for n in by_name] + others

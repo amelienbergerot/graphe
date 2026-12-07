@@ -10,6 +10,12 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 The Python reader sends a call to an instance of a host class, an attribute, a local or a parameter so typed (`self.middleware(request)` after `self.middleware = AuthenticationMiddleware(..)`), to the `__call__` of its class or of its bases, for sure, after the getter of a property it reads (`self.func(..)`, `func` a `cached_property`); a `__call__ = run` of the class is an `attribute`, unlinked; without a `__call__`, it is `external` past a library base (a descriptor), else `absent` (`self(x)` in a mixin, a subclass's `__call__` unknown): never linked by its name. On Django, its nodes identical, 272 `calls` pairs gained, all sure (`MiddlewareMixin.__call__` 129, `GEOSFuncFactory.__call__` 93, the validators' 29..., `GEOSFuncFactory.func` read through `self.func(*args)`), 15 sampled and read by hand, all right; 16 lost, each a false link by name: the 9 of `auth_tests`' `self.middleware(..)` to another test's method `SecurityMiddlewareTest.middleware` (BACKLOG.md), 7 `register_lookup` and `get_lookups` called through a `class_or_instance_method` descriptor to a namesake; its Python sites `ours` 69531 -> 69871, `ours?` 6401 -> 6329, `dynamic` 176 -> 41, `local` 589 -> 514, `external?` 1477 -> 1367, `absent` 9850 -> 9917, `external` 78093 -> 78098. Grid Zero's graph unchanged (T-0126).
 
+`graphe search` finds a string literal: a body's or a module variable's literals that are a word (`"ambiguous"`, `'utf-8'`, in any language the core reads, comment lines left out) are its `strings`, and a search equal to one of them, case aside, quotes or not, lists the code that writes or compares it, after the displayed texts, before the comments (`(string "ambiguous")`). On graphe, `search ambiguous` gives the six readers' verdict functions and cli.py's `CAUSES`, where it gave the comments only. On Django, 22926 of 49936 nodes carry 68954 literals: `graphe.json` 56.7 -> 58.0 MB (+2.2%), its nodes and links otherwise identical, the build unchanged (31.2 to 34.1 s, three runs each) (T-0113).
+
+### Contract
+
+A node may carry `strings`, the sorted string literals of its body or its module variable (T-0113). A tool that reads the nodes' fields by name is unaffected.
+
 ## 0.8.1
 
 `graphe hook`'s help says what it does since 0.8.0: a line on the graph at a session's start, a grep for a node's name pointed to `explain`, held once a session when it looks for a definition (`[hook] strict = false`).

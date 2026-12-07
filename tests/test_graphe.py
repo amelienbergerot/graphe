@@ -435,6 +435,37 @@ def test_enrich_links_variables_and_finds_by_the_text(tmp_path: Path):
     assert [n for n, _ in cli.search_nodes(g, "def avancer")] == [f"{f}avancer"]
 
 
+def test_search_finds_the_string_values_a_body_writes(tmp_path: Path, capsys):
+    """T-0113: the string literals of a body or a module variable, found by `search` when one equals the pattern."""
+    import networkx as nx
+
+    path = tmp_path / "lecteur.py"
+    path.write_bytes(textwrap.dedent('''\
+        CAUSES = {"ambiguous": "several", 'member': "receiver"}
+
+
+        def juger(n):
+            # "absent" is said here, not written
+            if n > 1:
+                verdict = "ambiguous"
+            else:
+                verdict = 'ambiguous_member'
+            return verdict
+    ''').encode("utf-8"))
+    read = python.Reader([path], root=tmp_path)
+    g = nx.DiGraph()
+    for n in read.nodes:
+        g.add_node(n["id"], **n)
+    _enrich(g, tmp_path)
+    assert cli.search_nodes(g, "Ambiguous") == [("lecteur_causes", 'string "ambiguous"'),
+                                                ("lecteur_juger", 'string "ambiguous"')]
+    assert [n for n, _ in cli.search_nodes(g, '"member"')] == ["lecteur_causes"]  # not 'ambiguous_member'
+    assert cli.search_nodes(g, "absent") == []  # a comment line
+    assert cli.search_nodes(g, "ambig") == []  # a whole literal, not a part
+    assert cli.search(g, "receiver") == 0
+    assert '(string "receiver")' in capsys.readouterr().out
+
+
 def test_a_value_written_on_both_sides(tmp_path: Path):
     """T-0354: a value written in Python and in GDScript becomes a node, in its community."""
     import networkx as nx
@@ -463,7 +494,9 @@ def test_a_value_written_on_both_sides(tmp_path: Path):
     _enrich(g, tmp_path)
     assert {s for s, _ in g.in_edges("value_coupee")} == {"serveur_etat_construire", "godot_lecture_texte"}
     assert "value_voisin" not in g  # written on one side only
-    assert [n for n, _ in cli.search_nodes(g, "coupee")] == ["value_coupee"]
+    # The node by its name, then the bodies that write it (T-0113).
+    assert [n for n, _ in cli.search_nodes(g, "coupee")] == ["value_coupee", "godot_lecture_texte",
+                                                             "serveur_etat_construire"]
     community_of, names = cli.communities(g)
     assert names[community_of["value_coupee"]] == "values"
 

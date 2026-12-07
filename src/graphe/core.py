@@ -9,7 +9,10 @@ For each function, method, command or action:
   graphe.toml (T-0009) - a text seen on screen leads to its code; without a
   pattern, none;
 - `notes`: the comment just above it - a concept said in a comment
-  (« clarte ») leads to the function that has it.
+  (« clarte ») leads to the function that has it;
+- `strings` (T-0113): the string literals a word that it writes or compares
+  (`"ambiguous"`, `'utf-8'`), its comment lines left out; a module
+  variable's too - `search ambiguous` leads to the code that writes it.
 
 And:
 - a node per module variable or constant (Python: an assignment in column
@@ -88,6 +91,8 @@ LANGUAGES = {
 # (`cpp-apis-for-edition-zero.md`), when a host's ambiguous names need it (BACKLOG.md).
 LANGUAGES_MAX = 2
 VALUE = re.compile(r'"([a-z][a-z0-9_]{3,})"')
+# T-0113: a string literal a word (`"ambiguous"`, `'utf-8'`), in either quotes: a body's `strings`.
+LITERAL = re.compile(r'(["\'])([A-Za-z_][\w.-]+)\1')
 VALUE_FILES_MAX = 8
 VALUE_BODIES_MAX = 10
 
@@ -333,11 +338,15 @@ def enrich(graph: nx.DiGraph, root: Path, listed: set[str] | None = None) -> Non
             vid = f"{fid}_{name.lower()}"
             if vid in graph:
                 vid += "_" + kind
+            end = extent(lines, line)
             graph.add_node(vid, id=vid, label=name, kind=kind, source_file=rel, source_location=f"L{line}",
-                           name=name, end=extent(lines, line))
+                           name=name, end=end)
             note = notes(lines, line)
             if note:
                 graph.nodes[vid]["notes"] = note
+            if found := {m.group(2) for t in lines[line - 1:end] if not t.strip().startswith(COMMENTS)
+                         for m in LITERAL.finditer(t)}:
+                graph.nodes[vid]["strings"] = sorted(found)
             _add_link(graph, fid, vid, "contains", f"{rel}:{line}", "EXTRACTED")
             variables[rel][name] = vid
             module_names[name].append(vid)
@@ -346,6 +355,7 @@ def enrich(graph: nx.DiGraph, root: Path, listed: set[str] | None = None) -> Non
         if unique else None
     write = r"\s*(?:[-+*/]?=(?!=)|\.(?:append|extend|clear|pop|update|insert|remove|add|discard|erase)\()"
     uses: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
+    strings: dict[str, set[str]] = defaultdict(set)  # body -> its string literals (T-0113)
     # T-0096: by import name, T-0100: then by path, None when two files bear it; named from the files the reader reads, those that do not
     # parse included, so that both name a module alike
     py_files = [p.relative_to(root).as_posix() for p in graphe_root.files(".py", root, listed)]
@@ -392,7 +402,12 @@ def enrich(graph: nx.DiGraph, root: Path, listed: set[str] | None = None) -> Non
             if '"' in line and rel.endswith((".py", ".gd")):
                 for v in set(VALUE.findall(line)):
                     uses[v].append((n, location, Path(rel).suffix))
+            if '"' in line or "'" in line:
+                strings[n].update(m.group(2) for m in LITERAL.finditer(line))
 
+    for n, found in strings.items():
+        if found:
+            graph.nodes[n]["strings"] = sorted(found)
     _link_values(graph, uses)
     keys = _key_patterns(root)
     if keys:
