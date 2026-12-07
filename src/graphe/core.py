@@ -9,7 +9,10 @@ For each function, method, command or action:
   graphe.toml (T-0009) - a text seen on screen leads to its code; without a
   pattern, none;
 - `notes`: the comment just above it - a concept said in a comment
-  (« clarte ») leads to the function that has it.
+  (« clarte ») leads to the function that has it;
+- `strings` (T-0113): the string literals a word that it writes or compares
+  (`"ambiguous"`, `'utf-8'`), its comment lines left out; a module
+  variable's too - `search ambiguous` leads to the code that writes it.
 
 And:
 - a node per module variable or constant (Python: an assignment in column
@@ -88,6 +91,10 @@ LANGUAGES = {
 # (`cpp-apis-for-edition-zero.md`), when a host's ambiguous names need it (BACKLOG.md).
 LANGUAGES_MAX = 2
 VALUE = re.compile(r'"([a-z][a-z0-9_]{3,})"')
+# T-0113: a string literal a word (`"ambiguous"`, `'utf-8'`), in either quotes: a body's `strings`.
+# shortcut: by line, so a trailing comment's or a docstring's quoted word counts and an escaped `\"x\"` or a
+# multi-line string does not; to tokenize when a search's noise says so.
+LITERAL = re.compile(r'(["\'])([A-Za-z_][\w.-]+)\1')
 VALUE_FILES_MAX = 8
 VALUE_BODIES_MAX = 10
 
@@ -117,6 +124,12 @@ def _comment(line: str) -> str | None:
         if s.startswith(start):
             return s[len(start):].strip().removesuffix("*/").strip()
     return None
+
+
+def _literals(lines: list[str]) -> set[str]:
+    """T-0113: the string literals of these lines, their comment lines left out."""
+    return {m.group(2) for t in lines if ('"' in t or "'" in t) and not t.strip().startswith(COMMENTS)
+            for m in LITERAL.finditer(t)}
 
 
 STRING = re.compile(r'"""|\'\'\'|"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'')
@@ -333,11 +346,14 @@ def enrich(graph: nx.DiGraph, root: Path, listed: set[str] | None = None) -> Non
             vid = f"{fid}_{name.lower()}"
             if vid in graph:
                 vid += "_" + kind
+            end = extent(lines, line)
             graph.add_node(vid, id=vid, label=name, kind=kind, source_file=rel, source_location=f"L{line}",
-                           name=name, end=extent(lines, line))
+                           name=name, end=end)
             note = notes(lines, line)
             if note:
                 graph.nodes[vid]["notes"] = note
+            if literals := _literals(lines[line - 1:end]):
+                graph.nodes[vid]["strings"] = sorted(literals)
             _add_link(graph, fid, vid, "contains", f"{rel}:{line}", "EXTRACTED")
             variables[rel][name] = vid
             module_names[name].append(vid)
@@ -346,6 +362,7 @@ def enrich(graph: nx.DiGraph, root: Path, listed: set[str] | None = None) -> Non
         if unique else None
     write = r"\s*(?:[-+*/]?=(?!=)|\.(?:append|extend|clear|pop|update|insert|remove|add|discard|erase)\()"
     uses: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
+    strings: dict[str, set[str]] = defaultdict(set)  # body -> its string literals (T-0113)
     # T-0096: by import name, T-0100: then by path, None when two files bear it; named from the files the reader reads, those that do not
     # parse included, so that both name a module alike
     py_files = [p.relative_to(root).as_posix() for p in graphe_root.files(".py", root, listed)]
@@ -392,7 +409,14 @@ def enrich(graph: nx.DiGraph, root: Path, listed: set[str] | None = None) -> Non
             if '"' in line and rel.endswith((".py", ".gd")):
                 for v in set(VALUE.findall(line)):
                     uses[v].append((n, location, Path(rel).suffix))
+            strings[n] |= _literals([line])
 
+    # A body's head line is no use, but its literals are its own (`def f(): return "x"`, a Go one-liner).
+    for n, rel, start, _ in spans:
+        strings[n] |= _literals(file_lines[rel][start - 1:start])
+    for n, literals in strings.items():
+        if literals:
+            graph.nodes[n]["strings"] = sorted(literals)
     _link_values(graph, uses)
     keys = _key_patterns(root)
     if keys:
