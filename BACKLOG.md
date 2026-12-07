@@ -29,6 +29,19 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   500 and 5000 files), each pinned to a commit in `docs/sample-hosts.md`;
   a script that clones and builds them all, and diffs each graph against
   the last one, so that a reader's change is measured on every host.
+- **How right the graph is, nobody measures: neither its false links nor
+  its missed ones.** (All hosts, the user's request, 2026-12-07) A
+  direction: a benchmark that gives, per reader and per relation (`calls`,
+  `imports`, `contains`...), the false positives, the false negatives and
+  the share of the host's real relations the graph covers. Today the
+  checks are by hand and one-off (the 48 `calls` T-0099 checked on
+  Django), and a link's `confidence` says how it was found, not whether it
+  is right. To weigh: a ground truth per language, from a compiler-based
+  indexer (SCIP, an LSP; "A receiver's type, which a compiler-based
+  indexer knows, is not used") or from samples labelled by hand; the score
+  kept per host and per commit, so that a reader's change shows what it
+  gains and what it breaks; the sample hosts of "Too few hosts measure the
+  readers" as its corpus.
 - **What a change probably breaks is not told: only who calls what.** (graphe,
   the user's request, 2026-12-03) A direction: an impact graph that gives a
   change's likely consequences, the functions it affects, the tests that
@@ -42,6 +55,13 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   the files' and names' conventions. Left: the API, which needs each
   reader to know what is public (Python's `_`, Go's capital, Rust's `pub`,
   JS's `export`, Java's `public`).
+  Widened (the user's request, 2026-12-07): beyond functions and tests,
+  the modules and the behaviours a change may affect. `affected` lists
+  nodes; it neither groups them by module nor says what the user would
+  see change. To weigh: the reached nodes summed per module or community,
+  and a behaviour told by what the graph already holds of it: the texts
+  displayed and the literals in the reached bodies, the names of the
+  tests that cover them.
 - **The graph does not tell a host's architecture.** (graphe, the user's
   request, 2026-12-03) A direction: detect a host's modules, bounded
   contexts and layers, its circular dependencies and its boundary
@@ -51,6 +71,29 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   module-level dependencies (cheap), layers and contexts from the folders
   and the communities, and the rules a boundary violation breaks, the
   host's or guessed.
+  Widened (the user's request, 2026-12-07): beyond functions and methods,
+  the components, the APIs, the events, the databases and the flows
+  between services. The graph's nodes are code definitions; an HTTP route,
+  an event, a table or a call to another service is at best a literal in
+  a body (T-0113's `strings`). To weigh, per kind, the node and the link
+  that would carry it: a route to its handler and to the clients that call
+  its URL, an event from its emitter to its listeners, a table or an ORM
+  model to the code that reads and writes it, a service to another by
+  their HTTP, gRPC or queue clients. Several are the framework's links of
+  "The links a framework creates are outside the graph" (T-0047).
+- **The graph's page shows nodes, not an architecture nor a change.**
+  (graphe, the user's request, 2026-12-07) A direction: a page on which a
+  developer understands quickly a host's architecture or a change's
+  impact. `graphe view` draws every node, coloured by community, with a
+  search and a card of the picked node's neighbours (T-0046); on a large
+  host the map is a cloud, and neither `affected` nor `path` shows on it.
+  To weigh: levels of zoom (folders, then communities or modules as boxes
+  with their links summed, opened on a click); an impact view
+  (`graphe view --affected [REV]`: the changed nodes, their callers by
+  depth, the tests reached, the rest faded); a path from A to B drawn;
+  filters by kind, relation and confidence. What the page shows should
+  follow the answers of "The graph does not tell a host's architecture"
+  and "What a change probably breaks", not run ahead of them.
 - **The agent consults the graph only when it thinks of it.** (graphe, the
   user's request, 2026-12-03) A direction: the agent uses the graph during
   its work, without the developer naming a command. The PreToolUse hook
