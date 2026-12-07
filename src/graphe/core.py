@@ -92,6 +92,8 @@ LANGUAGES = {
 LANGUAGES_MAX = 2
 VALUE = re.compile(r'"([a-z][a-z0-9_]{3,})"')
 # T-0113: a string literal a word (`"ambiguous"`, `'utf-8'`), in either quotes: a body's `strings`.
+# shortcut: by line, so a trailing comment's or a docstring's quoted word counts and an escaped `\"x\"` or a
+# multi-line string does not; to tokenize when a search's noise says so.
 LITERAL = re.compile(r'(["\'])([A-Za-z_][\w.-]+)\1')
 VALUE_FILES_MAX = 8
 VALUE_BODIES_MAX = 10
@@ -122,6 +124,12 @@ def _comment(line: str) -> str | None:
         if s.startswith(start):
             return s[len(start):].strip().removesuffix("*/").strip()
     return None
+
+
+def _literals(lines: list[str]) -> set[str]:
+    """T-0113: the string literals of these lines, their comment lines left out."""
+    return {m.group(2) for t in lines if ('"' in t or "'" in t) and not t.strip().startswith(COMMENTS)
+            for m in LITERAL.finditer(t)}
 
 
 STRING = re.compile(r'"""|\'\'\'|"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'')
@@ -344,9 +352,8 @@ def enrich(graph: nx.DiGraph, root: Path, listed: set[str] | None = None) -> Non
             note = notes(lines, line)
             if note:
                 graph.nodes[vid]["notes"] = note
-            if found := {m.group(2) for t in lines[line - 1:end] if not t.strip().startswith(COMMENTS)
-                         for m in LITERAL.finditer(t)}:
-                graph.nodes[vid]["strings"] = sorted(found)
+            if literals := _literals(lines[line - 1:end]):
+                graph.nodes[vid]["strings"] = sorted(literals)
             _add_link(graph, fid, vid, "contains", f"{rel}:{line}", "EXTRACTED")
             variables[rel][name] = vid
             module_names[name].append(vid)
@@ -402,12 +409,14 @@ def enrich(graph: nx.DiGraph, root: Path, listed: set[str] | None = None) -> Non
             if '"' in line and rel.endswith((".py", ".gd")):
                 for v in set(VALUE.findall(line)):
                     uses[v].append((n, location, Path(rel).suffix))
-            if '"' in line or "'" in line:
-                strings[n].update(m.group(2) for m in LITERAL.finditer(line))
+            strings[n] |= _literals([line])
 
-    for n, found in strings.items():
-        if found:
-            graph.nodes[n]["strings"] = sorted(found)
+    # A body's head line is no use, but its literals are its own (`def f(): return "x"`, a Go one-liner).
+    for n, rel, start, _ in spans:
+        strings[n] |= _literals(file_lines[rel][start - 1:start])
+    for n, literals in strings.items():
+        if literals:
+            graph.nodes[n]["strings"] = sorted(literals)
     _link_values(graph, uses)
     keys = _key_patterns(root)
     if keys:

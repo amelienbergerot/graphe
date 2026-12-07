@@ -438,7 +438,7 @@ Settled by tickets (2026-12-07):
   readers. The string constants a function assigns or returns, kept as its
   notes or searchable like its displayed texts, would have avoided the search.
   Since T-0113, a body's and a module variable's string literals are its
-  `strings`, and `search ambiguous` lists the six readers' verdict functions
+  `strings`, and `search ambiguous` lists the five readers' verdict functions
   and cli.py's `CAUSES`.
 
 Settled by tickets (2026-12-03):

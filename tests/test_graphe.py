@@ -451,6 +451,9 @@ def test_search_finds_the_string_values_a_body_writes(tmp_path: Path, capsys):
             else:
                 verdict = 'ambiguous_member'
             return verdict
+
+
+        def absent(): return "absent_here"  # its head line is its body
     ''').encode("utf-8"))
     read = python.Reader([path], root=tmp_path)
     g = nx.DiGraph()
@@ -460,7 +463,8 @@ def test_search_finds_the_string_values_a_body_writes(tmp_path: Path, capsys):
     assert cli.search_nodes(g, "Ambiguous") == [("lecteur_causes", 'string "ambiguous"'),
                                                 ("lecteur_juger", 'string "ambiguous"')]
     assert [n for n, _ in cli.search_nodes(g, '"member"')] == ["lecteur_causes"]  # not 'ambiguous_member'
-    assert cli.search_nodes(g, "absent") == []  # a comment line
+    assert [n for n, _ in cli.search_nodes(g, "absent")] == ["lecteur_absent"]  # by its name, not a comment line
+    assert cli.search_nodes(g, "absent_here") == [("lecteur_absent", 'string "absent_here"')]
     assert cli.search_nodes(g, "ambig") == []  # a whole literal, not a part
     assert cli.search(g, "receiver") == 0
     assert '(string "receiver")' in capsys.readouterr().out
