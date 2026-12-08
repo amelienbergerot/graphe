@@ -283,15 +283,16 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   other blind spot, the trailing comma, is settled (T-0109, below). T-0142
   closed `wontfix` (2026-12-08): reopen it when a `tree-sitter-kotlin`
   newer than 1.1.0 is on PyPI.
-- **A C++ bare call is ambiguous between its own class's or file's
-  function and a namesake elsewhere.** (protobuf, sample host, 2026-12-08,
-  T-0143) Once T-0143 read `generated_message_reflection.cc`'s
-  `Reflection::MutableField` and its file-local `AlignTo`, 5 calls of
-  `TcParser`'s methods to `MutableField` (its own) and 3 of `map.cc` to
-  `AlignTo` (its file's) became `ambiguous`, so did 3 calls of `Reflection`'s
-  methods to `GetRepeatedPtrField` (`message.h` and a specialization in the
-  `.cc`, one class). Found by reading the links T-0143 lost. Preferring the
-  caller's class, then its file, among the candidates would link them.
+- **A Rust bare call is linked to a method, which it never reaches.**
+  (libsignal and protobuf, sample hosts, 2026-12-08, T-0148) Reading the
+  links T-0148 gained: std's `drop(x)` went to the file's `impl Drop`'s
+  `drop` (2), a closure `run(..)` to the file's `Event.run` (3), a closure
+  parameter `context()` to its `impl`'s `context` (1), 6 of 425 sites; with
+  a single candidate the name alone linked them before T-0148 too. Rust is
+  not `apart` (PHP's: a bare call to a function only) because a `fn` nested
+  in a method is captured as the `impl`'s method, and a bare call reaches
+  it (17 right links of the 425). Capturing a nested `fn` as `@local` (Swift's,
+  T-0104), then making Rust `apart`, would leave the methods to the sends.
 - **Only its author can install the tool.** (All hosts, 2026-11-18, the
   user's request) The install depends on a local clone, an editable
   `uv tool install` and PowerShell (README); ADR 0001 says "for a single
@@ -376,6 +377,20 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 Settled by tickets (2026-12-08):
 
+- **A C++ bare call is ambiguous between its own class's or file's
+  function and a namesake elsewhere.** [T-0148] (protobuf, sample host, 2026-12-08,
+  T-0143) Once T-0143 read `generated_message_reflection.cc`'s
+  `Reflection::MutableField` and its file-local `AlignTo`, 5 calls of
+  `TcParser`'s methods to `MutableField` (its own) and 3 of `map.cc` to
+  `AlignTo` (its file's) became `ambiguous`, so did 3 calls of `Reflection`'s
+  methods to `GetRepeatedPtrField` (`message.h` and a specialization in the
+  `.cc`, one class). Found by reading the links T-0143 lost. Preferring the
+  caller's class, then its file, among the candidates would link them.
+  Since T-0148, a bare call of every generic language prefers its caller's
+  class, then its caller's file: the 11 linked; on protobuf, 26848 `calls`
+  pairs gained (C/C++ 18069 sites, Java 15532, C# 433), 201 lost (Java's
+  declarations left for the caller's class's override); on libsignal, 360
+  gained (Rust 415 sites), 2 lost; each language's read by hand (ADR 0003).
 - **A gtest wrapper is known by its name alone.** [T-0144] (protobuf, sample host,
   2026-12-02, T-0117) The C++ query takes an upper-case macro named `TEST`,
   `TEST_F` or `TEST_P`, alone or after an underscore, for a test

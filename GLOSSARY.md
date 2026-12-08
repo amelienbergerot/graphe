@@ -21,7 +21,7 @@ What reads the files of one language and draws nodes and links from them.
 _Avoid_: parser, extractor, analyzer
 
 **Generic reader**:
-A reader that serves many languages the same way: their definitions, and their calls linked by the name alone, or by the class the call names (`T::f()`, `C.f()`), or to the declaration all their candidates override.
+A reader that serves many languages the same way: their definitions, and their calls linked by the name alone, or by the class the call names (`T::f()`, `C.f()`), or to the declaration all their candidates override; a bare call prefers its caller's class, then its caller's file.
 _Avoid_: fallback reader, basic reader
 
 **Declaration**:
