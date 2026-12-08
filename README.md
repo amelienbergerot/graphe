@@ -98,6 +98,10 @@ github = true                             # of the one github.com repository the
 files = '(^|/)tests/'                     # its file's path
 names = '^test'                           # its name
 
+[c]                                       # the C/C++ reader
+test_macros = ["TEST", "TEST_F", "MY_CASE"]  # the macros a gtest test `Suite.Name` is written with, in place of the
+                                          # default: `TEST`, `TEST_F`, `TEST_P` after upper-case words (`PB_TEST_F`)
+
 [hook]                                    # the plugin's hook
 strict = false                            # a grep for a definition is not held once a session, only hinted
 ```

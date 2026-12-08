@@ -922,6 +922,31 @@ def test_a_gtest_test_is_a_function_named_by_its_suite_and_name(tmp_path: Path):
         ("src_s_test_cc_test_2d", "src_a_cc_helper"), ("src_s_test_cc_y_h", "src_a_cc_helper")]
 
 
+def test_the_gtest_macros_a_host_names_replace_the_pattern(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """T-0144: `[c] test_macros` of graphe.toml names the host's test macros, in place of the pattern: a wrapper named
+    otherwise (`MY_CASE`) is a test, a macro the pattern takes but the list leaves out (`MY_TEST`, `TEST`) is not."""
+    project = Project(tmp_path, {
+        "src/s_test.cc": """\
+            TEST_F(S, A) { helper(); }
+            MY_CASE(T, B) { helper(); }
+            MY_TEST(U, C) {}
+            TEST(V, D) {}
+            """,
+        "src/a.cc": "void helper() {}\n",
+    })
+    project.configuration = {"test_macros": ["TEST_F", "MY_CASE"]}
+    c = generic.contribute(C, project)
+    assert {(n["kind"], n["name"]) for n in c["nodes"] if n["kind"] != "file"} == {
+        ("function", "S.A"), ("function", "T.B"), ("function", "MY_TEST"), ("function", "TEST"),
+        ("function", "helper")}
+    # read over processes, the same contribution
+    monkeypatch.setattr(generic, "SPLIT_BYTES", 0)
+    assert generic.contribute(C, project) == c
+    project.configuration = {"test_macros": "MY_CASE"}
+    with pytest.raises(RuntimeError, match=r"\[c\] test_macros"):
+        generic.contribute(C, project)
+
+
 def test_a_kotlin_call_to_a_java_method_is_linked_and_the_reverse(tmp_path: Path):
     """libsignal (T-0042): its Kotlin calls its Java's `nativeHandle`; Java calls a Kotlin top-level function through
     its file class (`FooKt.fromKotlin()`). `Foo.java` and `Foo.kt` keep their own ids."""

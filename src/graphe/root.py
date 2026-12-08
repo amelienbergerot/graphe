@@ -16,7 +16,8 @@ The other keys of graphe.toml (T-0009): `displayed_text`, the pattern of the
 call that displays a text, and `[documents]`, `patterns` and `identifier`
 (T-0010, core.py); `[tickets] github`, the host's GitHub issues as its
 tickets (T-0095, issues.py); `[communities]`, `separate` and `strip_prefixes`
-(cli.py); `[[extensions]]` (docs/contribution.md).
+(cli.py); `[[extensions]]` (docs/contribution.md); `[c] test_macros`, the
+host's gtest macros (T-0144, generic.py).
 """
 
 from __future__ import annotations

@@ -292,18 +292,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   methods to `GetRepeatedPtrField` (`message.h` and a specialization in the
   `.cc`, one class). Found by reading the links T-0143 lost. Preferring the
   caller's class, then its file, among the candidates would link them.
-- **A gtest wrapper is known by its name alone.** [T-0144] (protobuf, sample host,
-  2026-12-02, T-0117) The C++ query takes an upper-case macro named `TEST`,
-  `TEST_F` or `TEST_P`, alone or after an underscore, for a test
-  `Suite.Name`. Two risks, neither seen on a sample host: a wrapper named
-  otherwise (`MY_CASE(S, N) { .. }`, a lower-case or CamelCase one, a
-  suffixed `PB_TEST_WITH_PARAM`) stays one function per file, as
-  `PB_TEST` was before T-0117; and a host's macro so named that defines no
-  test (`MY_TEST(A, B) { .. }` building something else) is taken for one, its
-  `A.B` a function no call reaches, as is the constructor of a class so
-  named (`struct FOO_TEST { FOO_TEST(A, B) {} };`). Found by reviewing T-0117's pattern, not
-  by a host. A list of the host's test macros in `graphe.toml`, beside or in
-  place of the pattern, would avoid both.
 - **Only its author can install the tool.** (All hosts, 2026-11-18, the
   user's request) The install depends on a local clone, an editable
   `uv tool install` and PowerShell (README); ADR 0001 says "for a single
@@ -388,6 +376,22 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 Settled by tickets (2026-12-08):
 
+- **A gtest wrapper is known by its name alone.** [T-0144] (protobuf, sample host,
+  2026-12-02, T-0117) The C++ query takes an upper-case macro named `TEST`,
+  `TEST_F` or `TEST_P`, alone or after an underscore, for a test
+  `Suite.Name`. Two risks, neither seen on a sample host: a wrapper named
+  otherwise (`MY_CASE(S, N) { .. }`, a lower-case or CamelCase one, a
+  suffixed `PB_TEST_WITH_PARAM`) stays one function per file, as
+  `PB_TEST` was before T-0117; and a host's macro so named that defines no
+  test (`MY_TEST(A, B) { .. }` building something else) is taken for one, its
+  `A.B` a function no call reaches, as is the constructor of a class so
+  named (`struct FOO_TEST { FOO_TEST(A, B) {} };`). Found by reviewing T-0117's pattern, not
+  by a host. A list of the host's test macros in `graphe.toml`, beside or in
+  place of the pattern, would avoid both.
+  Since T-0144, `[c] test_macros` of `graphe.toml` names a host's test
+  macros in place of the pattern; without it, nothing changes. On
+  protobuf, its seven macros give the graph the pattern gives, gtest's five
+  alone T-0117's 10 functions `PB_TEST*` back.
 - **34 of protobuf's gtest tests are behind a macro only a preprocessor
   reads.** [T-0143] (protobuf, sample host, 2026-12-03, T-0115) Of its 4950 tests
   (4876 gtest, 74 wrapped), 4916 are functions `Suite.Name`. 32 are in an
