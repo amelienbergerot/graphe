@@ -538,3 +538,61 @@ def test_a_go_method_overrides_the_specs_of_the_interfaces_its_type_implements(t
                          # `Load` from its embedded interface: a `Store`, its own `Save` overriding
                          ("b_b_go_wrapped_save", "a_a_go_abstract_store_save", "INFERRED"),
                          ("b_b_go_wrapped_save", "a_a_go_abstract_closing_save", "INFERRED")}
+
+
+def test_a_go_types_promoted_methods_follow_gos_selector_rule(tmp_path: Path):
+    """T-0150: a type's methods, for the interfaces it implements, are merged level by level as Go's selector rule: a
+    name at a shallower depth wins over a deeper one, even under an embedded field before it; two at one depth leave
+    the name out, and a field hides a method of its name."""
+    project = Project(tmp_path, {
+        "go.mod": "module example.com/m\n",
+        "a/a.go": """\
+            package a
+
+            type Both interface {
+            \tLoad()
+            \tSave()
+            }
+
+            type Deep struct{}
+
+            func (d Deep) Load() {}
+
+            type Over struct{ Deep }
+
+            type Near struct{}
+
+            func (n Near) Load() {}
+
+            type Shallow struct {
+            \tOver
+            \tNear
+            }
+
+            func (s Shallow) Save() {}
+
+            type Other struct{}
+
+            func (o Other) Load() {}
+
+            type Tied struct {
+            \tNear
+            \tOther
+            }
+
+            func (t Tied) Save() {}
+
+            type Hidden struct {
+            \tNear
+            \tLoad int
+            }
+
+            func (h Hidden) Save() {}
+            """,
+    })
+    graph = go.contribute(project)
+    overrides = {(e["source"], e["target"]) for e in graph["links"] if e["relation"] == "overrides"}
+    # `Shallow`: `Near.Load` at depth 1, not `Deep.Load` at depth 2 under `Over`; `Tied`: `Near.Load` and `Other.Load`
+    # at one depth, no `Load`; `Hidden`: its field `Load`
+    assert overrides == {("a_a_go_near_load", "a_a_go_abstract_both_load"),
+                         ("a_a_go_shallow_save", "a_a_go_abstract_both_save")}

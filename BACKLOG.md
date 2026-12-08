@@ -367,6 +367,21 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 Settled by tickets (2026-12-08):
 
+- **Go's promoted methods are merged three ways.** [T-0150] (gitea, sample
+  host, 2026-12-08, T-0128's review) `member` (5 levels, level by level),
+  `method_set` (depth over 4 gives None) and `implementing` (memoised,
+  depth first, no depth cap) each walked a type's embedded fields their own
+  way; `implementing`'s `shortcut:` said it: `T{A; B}` kept `A`'s embedded
+  `C.m` over `B.m` where Go takes `B.m`, and two methods of one name at one
+  depth were not left out. Found by the review of PR #187, not on a host.
+  Since T-0150, one walk (`embedding`), level by level as Go's selector
+  rule, serves all three: the shallowest wins, two at one depth leave the
+  name out, a field hides a method, no depth cap (a type already reached
+  is not walked again); an embedded interface still gives `implementing`
+  its names without ids, so no spec overrides another. On gitea, nodes,
+  links and sites identical, no `overrides` nor `calls` gained or lost:
+  its embeddings never reached the cases that differ.
+
 - **A Go interface's embedded interfaces are not in the graph.** [T-0149] (gitea,
   sample host, 2026-12-08, T-0128) Measuring T-0128, I looked for which
   interfaces `RunStdError` and `gitcmd.Context` embed (why their
