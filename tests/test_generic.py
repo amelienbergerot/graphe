@@ -340,6 +340,62 @@ def test_a_cpp_class_declared_with_an_attribute_macro_with_arguments_is_a_class(
     assert uses == {("call", "make", 7, "Arena.Create")}
 
 
+def test_a_cpp_macro_statement_the_grammar_does_not_read_is_erased_and_the_tests_after_it_are_read():
+    """protobuf (T-0143): `EXPECT_BOOL_FIELD(bool, true, "true");` (a type for an argument) and `EXPECT_DEATH(X env({}),
+    ..);` (a declaration) opened an error node that took the tests after them. Erased, they are read; a macro statement
+    the grammar reads keeps its calls, a statement's next line is none, and the lines hold. A banner `//////` is read
+    in linear time."""
+    definitions, uses = _read(C, "src/text_format_unittest.cc", """\
+        TEST(TextFormatParserTest, ParseFieldValueFromString) {
+          EXPECT_FIELD(int32, Parse(1), "1");  // ///////////////////////////////////////////////////////////
+          upb_Array** arr_p =
+              UPB_PTR_AT(msg, GetOffset(data), upb_Array*);
+          // bool
+          EXPECT_BOOL_FIELD(bool, true, "true");
+          TEST_REPEATED(nested_enum, int,
+                        unittest::TestAllTypes::FOO);
+          EXPECT_DEATH(internal::ScopedGlobalConformanceEnvironment env(
+                           {/*runner=*/&runner}),
+                       "Exactly one");
+          Check();
+        }
+
+        TEST(TextFormatParserTest, InvalidToken) {
+          Expect();
+        }
+        """)
+    assert definitions == {("function", "TextFormatParserTest.ParseFieldValueFromString", 1),
+                           ("function", "TextFormatParserTest.InvalidToken", 15)}
+    test = "TextFormatParserTest.ParseFieldValueFromString"
+    assert uses == {("call", "EXPECT_FIELD", 2, test), ("call", "Parse", 2, test), ("call", "UPB_PTR_AT", 4, test),
+                    ("call", "GetOffset", 4, test), ("call", "Check", 12, test),
+                    ("call", "Expect", 16, "TextFormatParserTest.InvalidToken")}
+
+
+def test_cpp_macro_statements_after_an_include_are_erased_as_after_a_statement():
+    """protobuf (T-0143): `ABSL_FLAG(bool, ..);` after an `#include` and after `if (c)` or `} while (0)` is a statement
+    too; the first one kept, its error took the class after it."""
+    definitions, _ = _read(C, "src/analyze_profile_proto_main.cc", """\
+        #include "absl/flags/flag.h"
+        ABSL_FLAG(bool, all, false, "Print all fields");
+        ABSL_FLAG(std::string, message_filter, "", "Regex match for message name");
+        ABSL_FLAG(bool, analysis, false, "Print field analysis");
+        ABSL_FLAG(std::string, out_file, "", "If set, will write the output.");
+
+        namespace google::protobuf::compiler::tools {
+        class ErrorSink : public DescriptorPool::ErrorCollector {
+         public:
+          void RecordError() {
+            if (c)
+              EXPECT_BOOL_FIELD(bool, true, "true");
+            Record();
+          }
+        };
+        }  // namespace google::protobuf::compiler::tools
+        """)
+    assert definitions == {("class", "ErrorSink", 8), ("method", "ErrorSink.RecordError", 10)}
+
+
 @pytest.mark.parametrize(("line", "kept"), [
     # A constant, kept: each line by one rule of `_C_KEPT_AFTER` or of the names before which a constant stands.
     ("x = ns::A_B + 1;", {"A_B"}), ("#define A_B 1", {"A_B"}), ("#undef A_B", {"A_B"}), ("f(A_B + 1);", {"A_B"}),

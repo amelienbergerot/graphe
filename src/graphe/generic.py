@@ -74,6 +74,8 @@ class Language(NamedTuple):
     common: frozenset[str]  # method names never linked from a send
     tolerant: bool = False  # a file that does not parse is read, not skipped (C's macros, C#, Swift, Rust)
     erased: re.Pattern[bytes] | None = None  # what it matches is blanked before parsing (one line, columns kept)
+    # T-0143: what it matches is blanked, its lines kept, when the file and it alone in a C body do not parse
+    unread: re.Pattern[bytes] | None = None
     # a name the grammar takes for a keyword (PHP's `class readonly`, T-0145): parsed as `_`s, read as itself
     renamed: re.Pattern[bytes] | None = None
     apart: bool = False  # a call is linked to a function only, a send to a method only (PHP)
@@ -608,6 +610,16 @@ _C_ERASED = re.compile(rb"(?m)^[ \t]*#[ \t]*(?:if|ifdef|ifndef|elif|elifdef|elif
                        + b"".join(b"(?<!" + re.escape(a) + b")" for a in _C_KEPT_AFTER)
                        + rb"(?:(?:" + _C_ATTRIBUTES + rb")[ \t]*\((?:[^()\n]|\([^()\n]*\))*\)"
                        + rb"|[A-Z][A-Z0-9]*_[A-Z0-9_]*[A-Z0-9]\b(?!\s*\()(?![ \t]*(?:,|=(?!=)|\))))")
+# A statement-like macro call, `NAME(..);` opening its line after a statement (`;`, `{`, `}`, `if (c)`) or an
+# `#include` (`>`, `"`), blank and `//` lines between, its arguments three parentheses deep on any number of lines
+# (T-0143): protobuf's `EXPECT_BOOL_FIELD(bool, true, "true");` (a type for an argument) and `EXPECT_DEATH(X env({}),
+# "..");` (a declaration) opened an error node that took the tests after them. Not `p =` / `UPB_PTR_AT(m, f(d), T*);`,
+# a statement's next line. Erased (`unread`) when it does not parse alone, on protobuf: its 32 tests so lost read, the
+# files with an error node 331 -> 318. shortcut: its calls go with it (`ASSIGN_OR_RETURN(const auto p, f(r));`), and
+# one after a `#define X 1` or four parentheses deep is kept; to read its arguments again (T-0112) if a host loses calls.
+# A comment runs to its newline: `(?://[^\n]*)*` backtracks exponentially on a `//////` banner.
+_C_STATEMENT = re.compile(rb"(?m)(?<=[;{})>\"])(?:\s|//[^\n]*\n)*^[ \t]*[A-Z][A-Z0-9_]*"
+                          rb"\((?:[^();]|\((?:[^();]|\((?:[^();]|\([^();]*\))*\))*\))*\);")
 # C and C++ are one family (T-0034): a C++ call to a C function is linked. A `.h` is read as C++, which reads C.
 C = Language("c", {".c": (_C, C_QUERY), **dict.fromkeys((".h", ".cpp", ".cc", ".cxx", ".hpp"), (_CPP, CPP_QUERY))},
               # The common names: the standard library's (and absl's `Status::message`) that one function of
@@ -636,7 +648,7 @@ C = Language("c", {".c": (_C, C_QUERY), **dict.fromkeys((".h", ".cpp", ".cc", ".
               # other, a macro with arguments is not erased but `_C_ATTRIBUTES`, a directive continued by `\`
               # keeps its next lines, and a definition in each branch of an `#if` is two; to tell them apart if a
               # host loses code.
-              tolerant=True, erased=_C_ERASED)
+              tolerant=True, erased=_C_ERASED, unread=_C_STATEMENT)
 
 
 @functools.cache
@@ -659,6 +671,11 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
         source = language.renamed.sub(lambda m: b"_" * len(m[0]), source)
     parser = tree_sitter.Parser(grammar)
     root = parser.parse(source).root_node
+    if root.has_error and language.unread:
+        source = language.unread.sub(
+            lambda m: re.sub(rb"[^\n]", b" ", m[0]) if parser.parse(b"void f() {" + m[0] + b"}").root_node.has_error
+            else m[0], source)
+        root = parser.parse(source).root_node
     # shortcut: unless the language is `tolerant`, one error node skips the whole file (protobuf: 3 Kotlin files,
     # BACKLOG.md); to make it `tolerant` once measured on its host, or a newer grammar, when one is published.
     if root.has_error and not language.tolerant:
