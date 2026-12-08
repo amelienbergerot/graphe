@@ -314,3 +314,65 @@ def test_a_go_send_is_resolved_by_its_receivers_type(tmp_path: Path):
                      # c.go: `g.Save` is its interface's, beside a `sync.Mutex`: by name, not `external`; a package
                      # variable called holds a function
                      (27, "b.Make", "ours"), (28, "p.Save", "ours"), (29, "g.Save", "ambiguous"), (30, "Hook", "local")}
+
+
+def test_a_go_element_is_typed_by_its_container(tmp_path: Path):
+    """T-0129: an index, a `range` and a type assertion type their receiver: a slice's, an array's, a map's (its key
+    too) and a channel's element, through a declared slice type and a call's result; a slice of a slice keeps its type;
+    an element of a built-in type is `external`; a `range` over a slice's index stays by name."""
+    project = Project(tmp_path, {
+        "go.mod": "module example.com/m\n",
+        "a/a.go": """\
+            package a
+
+            type Repo struct{}
+
+            func (r *Repo) Load() {}
+
+            type Key struct{}
+
+            func (k Key) Load() {}
+
+            type Repos []*Repo
+
+            func Find() (Repos, error) { return nil, nil }
+
+            func Use(xs []*Repo, arr [2]Repo, m map[Key]*Repo, c chan *Repo, x any, s []string) {
+            \txs[0].Load()
+            \tarr[1].Load()
+            \tm[Key{}].Load()
+            \tfor k, v := range m {
+            \t\tk.Load()
+            \t\tv.Load()
+            \t}
+            \tfor r := range c {
+            \t\tr.Load()
+            \t}
+            \trepos, _ := Find()
+            \tfor i, r := range repos {
+            \t\tr.Load()
+            \t\ti.Load()
+            \t}
+            \trepos[1:][0].Load()
+            \tx.(*Repo).Load()
+            \tif y, ok := x.(Key); ok {
+            \t\ty.Load()
+            \t}
+            \ts[0].Load()
+            }
+            """,
+    })
+    graph = go.contribute(project)
+    sites = {(s["line"], s["text"], s["verdict"]) for s in graph["sites"]}
+    repo, key = "a_a_go_repo_load", "a_a_go_key_load"
+    calls = {(e["target"], e["source_location"]) for e in graph["links"] if e["relation"] == "calls"}
+    assert sites == {(16, "xs[0].Load", "ours"), (17, "arr[1].Load", "ours"), (18, "m[Key{}].Load", "ours"),
+                     (20, "k.Load", "ours"), (21, "v.Load", "ours"), (24, "r.Load", "ours"), (26, "Find", "ours"),
+                     (28, "r.Load", "ours"),
+                     # `i`, a slice's index: by name, a common one
+                     (29, "i.Load", "common"),
+                     (31, "repos[1:][0].Load", "ours"), (32, "x.(*Repo).Load", "ours"), (34, "y.Load", "ours"),
+                     # a `string`, a built-in type
+                     (36, "s[0].Load", "external")}
+    assert calls == {(repo, "L16"), (repo, "L17"), (repo, "L18"), (key, "L20"), (repo, "L21"), (repo, "L24"),
+                     ("a_a_go_find", "L26"), (repo, "L28"), (repo, "L31"), (repo, "L32"), (key, "L34")}

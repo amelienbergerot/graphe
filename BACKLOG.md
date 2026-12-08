@@ -154,12 +154,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `abstract` nodes, as Java's (T-0081), would link them for sure to the
   declaration; Go's implementations are implicit (a method set), so which
   methods override it would be found by comparing method sets.
-- **A Go receiver from an index, a `range` or a type assertion has no type.** [T-0129]
-  (gitea, sample host, 2026-12-03, T-0119) `xs[i].m()`, `for _, r := range
-  repos { r.m() }` and `x.(T).m()` stay by name: 2068 sends on gitea (713
-  `ambiguous`, 643 `ours?`, 316 `common`), measured by the form of each
-  send's receiver. A slice's, a map's and a channel's element type, and an
-  assertion's `T`, would type them, with the types T-0119 already reads.
 - **A method declared in another file than its class is contained by its
   file.** [T-0130] (libsignal and protobuf, sample hosts, 2026-11-28, T-0102) Measuring T-0102: a
   method by `@receiver` (Swift's `extension T`, Kotlin's `fun T.f()`, C++'s
@@ -420,6 +414,19 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   linked for sure, 2592 left by name.
 
 ## Settled
+
+Settled by tickets (2026-12-08):
+
+- **A Go receiver from an index, a `range` or a type assertion has no type.** [T-0129]
+  (gitea, sample host, 2026-12-03, T-0119) `xs[i].m()`, `for _, r := range
+  repos { r.m() }` and `x.(T).m()` stay by name: 2068 sends on gitea (713
+  `ambiguous`, 643 `ours?`, 316 `common`), measured by the form of each
+  send's receiver. A slice's, a map's and a channel's element type, and an
+  assertion's `T`, would type them, with the types T-0119 already reads.
+  Since T-0129, an element is typed by its container: on gitea, 750 sites
+  more linked for sure (411 `ours?`, 286 `ambiguous`, 53 `common`), 105
+  `external` (a library's element: xorm's `table.GetColumn`), 13 false
+  links by name gone. Left by name: a type switch's case and `<-ch`.
 
 Settled by tickets (2026-12-07):
 
