@@ -10,6 +10,16 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 ## Open
 
+- **A Ruby bare call to a name the host defines at runtime goes to a namesake.** [T-0152] (rails
+  and httparty, sample hosts, 2026-12-08, T-0151) Reading T-0151's links: an
+  rspec `let(:encoding)` called bare goes to `Decompressor.encoding` (an
+  `attr_reader`), a fixture accessor `taggings(:godfather)` to
+  `QueryLogs.taggings`, `day` (`define_method(method)` in a `%w(..).each`)
+  to `TimeWithZone.day`; found by reading the caller's file. `let` and
+  `subject` could be definitions as T-0151's macros, a fixture accessor
+  one of its test class; a computed name has none, its call to leave
+  unlinked when its one candidate is in another class and file, or to
+  keep as a shortcut. Not measured yet. T-0152 `needs-triage`.
 - **How right the graph is, nobody measures: neither its false links nor
   its missed ones.** (All hosts, the user's request, 2026-12-07) A
   direction: a benchmark that gives, per reader and per relation (`calls`,
