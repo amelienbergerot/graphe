@@ -10,6 +10,53 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 ## Open
 
+- **A stale graph is taken for fresh after a rename, a deletion or a file with an old time.** [T-0153]
+  (graphe, a review the user passed on, 2026-12-08) `load()` rebuilds when the newest
+  listed file's mtime is past `graphe.json`'s. Reproduced in a scratch
+  repository: after `mv a.py b.py` (a rename keeps the mtime) `explain f`
+  still answers `a.py`; after `rm old.py`, `old.py`; a new file copied
+  with its old time (`cp -p`) is "no node". An agent renames mid-session;
+  the hooks catch up at a commit only. By construction, not reproduced: a
+  file edited during a build, after its reader read it, is older than the
+  graph. To weigh: the build's listing (or its hash) kept in `graphe.json`
+  and compared with the query's (the file nodes cover the files with a
+  reader only); the graph stamped with the build's start time. The write is
+  atomic already (`_write`), but no lock keeps two builds apart.
+- **Checking out a branch runs the Python its graphe.toml declares.** [T-0154]
+  (graphe, a review the user passed on, 2026-12-08) The review saw a risk for a CI on
+  outside contributions. Closer: `graphe install`'s hooks build on
+  `post-checkout`, `post-merge`, `post-commit`, `post-rewrite`, and a build
+  runs every `[[extensions]]` the checked-out `graphe.toml` names.
+  Reproduced: a branch declaring an extension that writes `MARKER`, checked
+  out, writes it, silently, in the background; a query on a stale graph
+  likewise. To weigh: an extension run once its path and hash are approved
+  outside the repository, a switch to build without extensions, the hooks
+  taking it; ADR 0001.
+- **A file a reader skips is named on stderr only.** [T-0155] (graphe, a review the user passed on, 2026-12-08)
+  ktor's 84 Kotlin files skipped,
+  guava's 13 Java, okio's 5, moshi's 2: none in REPORT.md (checked on
+  ktor) nor `graphe.json`; the hooks' builds send stderr to `/dev/null`; a
+  `tolerant` language names nothing; `explain` answers "no node" without
+  saying the file was skipped. To weigh: the skipped files and their reason
+  in `graphe.json` and REPORT.md, `explain` telling a name found in a
+  skipped file.
+- **Whether the graph makes an agent's work better is not measured.** [T-0156]
+  (graphe, a review the user passed on, 2026-12-08) README compares one `explain` with
+  one grep; `scripts/agent_usage.py` (T-0123) counts how agents consult
+  the graph. Neither says whether an agent with graphe succeeds more, or
+  cheaper. The review: about fifty real tasks on several hosts, each run
+  with and without graphe, measuring success, broken tests, regressions,
+  tokens, time, tool calls. To weigh: the tasks (the sample hosts' merged
+  pull requests replayed from their parent), the runs per task, the cost.
+- **A file's definitions of one kind and name are one node: overloads, impl blocks.** [T-0157]
+  (graphe, a review the user passed on, 2026-12-08) ADR 0003's rule: Java's overloads,
+  Rust's `struct T` and its `impl`s are one node, its line the first one's.
+  T-0148 measured its cost on protobuf: 6 Java sites lost (a call to
+  another overload of the caller's class is a recursion on one node), 1 to
+  the wrong overload's declaration; `explain` and `affected` cannot tell
+  overloads apart. The review: a node per physical declaration, grouped
+  under their name. To weigh: the ids moved (a Contract section), how a
+  call picks an overload without types, the nodes added on guava.
 - **A Ruby bare call to a name the host defines at runtime goes to a namesake.** [T-0152] (rails
   and httparty, sample hosts, 2026-12-08, T-0151) Reading T-0151's links: an
   rspec `let(:encoding)` called bare goes to `Decompressor.encoding` (an
@@ -33,6 +80,11 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   kept per host and per commit, so that a reader's change shows what it
   gains and what it breaks; the sample hosts of "Too few hosts measure the
   readers" as its corpus.
+  graphe, a review the user passed on, 2026-12-08: a link should say how it was
+  resolved, not only how sure: a link T-0148's narrowing chose (the
+  caller's class, its file) and one a unique name gave are both
+  `INFERRED`; the review proposes an `evidence` per link. It ranks this
+  entry first (P0).
 - **What a change probably breaks is not told: only who calls what.** (graphe,
   the user's request, 2026-12-03) A direction: an impact graph that gives a
   change's likely consequences, the functions it affects, the tests that
@@ -122,6 +174,8 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   The full build's serial part after the readers (T-0088 runs them at
   once): on protobuf, under load, the communities 11.6 s and the core's
   enrichment 11.1 s of 53.5 s, which T-0090 and T-0091 cut.
+  graphe, a review the user passed on, 2026-12-08: ranks an incremental build
+  P1, for a graph many agents consult at once; the set-aside stands.
 - **A Go generic method is no node.** [T-0127] (gitea, sample host, 2026-11-19,
   T-0031, T-0039) `tree-sitter-go` 0.25.0, the last on PyPI, knows neither
   `new(expr)` nor generic methods (`func (f *Flash) Error[T ...]`). Since
@@ -308,6 +362,11 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   user". The direction is other people's repositories: a published package,
   any OS, and ADR 0001 revisited. A separate effort, after the readers; until
   then a reader holds nothing specific to this machine.
+  graphe, a review the user passed on, 2026-12-08: Python 3.13 minimum may
+  hold its adoption back. Set at T-0003 (2026-11-17), never revisited;
+  on 3.12 the first blocker is `PurePath.full_match` (root.py, every
+  build; 98 of 241 tests fail), what else fails unknown until it is
+  replaced.
 - **The links a framework creates are outside the graph.** [T-0047] (All
   hosts, 2026-11-18, the user's request) A Django URL to its view, a JSX
   `<Component/>`, a Spring injection, a Rails route: no call carries them.
@@ -360,6 +419,10 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   (`mcp__graphe__*`, as CodeGraph's README suggests), one for every OS rather
   than a Bash/PowerShell pair (`docs/research/similar-tools.md`, idea 4). Set
   aside on 2026-11-27 (T-0071) until an agent without a shell needs it.
+  graphe, a review the user passed on, 2026-12-08: ranks an MCP or local API P1,
+  a structured query (`impact`, a target, a depth, what to include) as a
+  contract that does not depend on how an agent phrases its searches;
+  the set-aside stands.
 - **A receiver's type, which a compiler-based indexer knows, is not used.**
   (graphe, comparison with similar tools, 2026-11-27) Most open entries on
   receivers (Java's abstract methods, C#, Go's packages, Kotlin's
