@@ -1093,10 +1093,10 @@ def contribute(language: Language, project) -> dict:
                 # method (a closure parameter `context()`); to tell the methods a bare call can reach if a host's
                 # suffer.
                 if u.kind == "call":
-                    own = caller_class(u.owner)
-                    ours = [t for t in ours if own and member_of.get(t) == own] or ours
-                    ours = [t for t in ours if file_of[t] == rel and (t not in class_of or own and (
-                        own == class_of[t] or own.startswith(class_of[t] + ".")))] or ours
+                    caller_cls = caller_class(u.owner)
+                    ours = [t for t in ours if caller_cls and member_of.get(t) == caller_cls] or ours
+                    ours = [t for t in ours if file_of[t] == rel and (t not in class_of or caller_cls and (
+                        caller_cls == class_of[t] or caller_cls.startswith(class_of[t] + ".")))] or ours
                 # T-0081: a declaration settles a tie only: several definitions that all override it, or none
                 concrete = [t for t in ours if t not in declarations]
                 shared = [t for t in ours if t in declarations and all(t in overrides[c] for c in concrete)]
