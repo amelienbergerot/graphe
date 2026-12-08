@@ -21,13 +21,15 @@ language's `tests` takes its macro (`[c] test_macros` of graphe.toml, T-0144), n
 `@package` and `@import` (T-0140), their `@name` a path: a file's package (Java's, Kotlin's) and an import (`a.b.C`,
 `a.b.C as D`, `a.b.*`); a file whose query captures `@import` references only the host's classes it sees (`_seen`).
 `@local` on a `@function` (T-0104): one in a function (Swift's nested `func`), no member, so no send's candidate, no
-`C.f()`'s, overriding nothing; a bare call reaches it by name.
+`C.f()`'s, overriding nothing; a bare call reaches it by name. A language's `locals` (T-0137), the grammar's
+`locals.scm`: a reference no local binds, and no other capture's name, is a `@call` (Ruby's bare `b`).
 
 - a node per file, function, method (`Class.method`), abstract (`Class.method`), class and action; the definitions of
   one kind and name in a file are one
   (Rust's `struct T` and its `impl T`, Java's overloads), and a class a file only extends is no node when one other
   file declares it: its file and, by name, that class contain its methods, its blocks that class's `also` for the
-  core (T-0102); the ids carry the extension (`a_t_go`);
+  core (T-0102); a language's `members` (C++'s `T::f`, Swift's `extension T`) are contained so too by the one class of
+  their receiver's name in another file (T-0130); the ids carry the extension (`a_t_go`);
 - every link a call, a send or a reference makes is by the name alone (INFERRED), and only when the name has a single definition in the
   language (or family: C/C++, Java/Kotlin): a call or a send to a function or a method (an `apart` language, PHP: a
   call to a function, a send to a method), a reference to a class. A send never links a common name, unless its
@@ -84,6 +86,12 @@ class Language(NamedTuple):
     renamed: re.Pattern[bytes] | None = None
     apart: bool = False  # a call is linked to a function only, a send to a method only (PHP)
     folded: bool = False  # its function, method and class names are linked whatever their case (PHP, T-0145)
+    # a method by `@receiver` in another file than its class is that class's member (C++'s `T::f`, Swift's
+    # `extension T`; not Kotlin's `fun T.f()`), contained by it too (T-0130)
+    members: bool = False
+    # a locals query (the grammar's `locals.scm`, T-0137): a `@local.reference` no `@local.definition` before it in its
+    # `@local.scope` binds (one whose `local.scope-inherits` is false sees no outer one) is a bare call (Ruby's `b`)
+    locals: str = ""
     # the text around a piece of code that puts it in a function's body, to parse it again: a macro's arguments (its
     # query's `@tokens`) as an expression (Rust's, T-0112), an `unread` match as a statement (C's, T-0143)
     wrapped: tuple[bytes, bytes] = (b"", b"")
@@ -311,9 +319,9 @@ CSHARP = Language("csharp", {".cs": (tree_sitter.Language(tree_sitter_c_sharp.la
 
 
 # Ruby (T-0036): the upstream `tags.scm` takes a bare identifier for a call, which may be a local variable: ours
-# captures the explicit calls only, `b()`, `c arg`, `x.c`. A module is a class, as it holds its `def self.m`; a
-# `class << self` is none, its methods its class's. `C.new` is a reference to `C`. shortcut: a bare `b` is no call (it
-# may be a variable); to tell a variable from a call (the grammar's `locals.scm`) if a host's `explain` misses them.
+# captures the explicit calls, `b()`, `c arg`, `x.c`, and a bare `b` no local binds (`locals`, T-0137). A module is a
+# class, as it holds its `def self.m`; a `class << self` is none, its methods its class's. `C.new` is a reference to
+# `C`.
 # A module being a class, a class in a module is `Module.Class` (T-0043): `Google.Protobuf.Descriptor`. shortcut: a
 # scoped module is named by its last name, so one class is `Protobuf.X` under `module Google::Protobuf` and
 # `Google.Protobuf.X` under `module Google` `module Protobuf`; to name a module by its whole path if a host's `explain`
@@ -330,6 +338,19 @@ RUBY_QUERY = f"""
 (call receiver: {_RB_CONSTANT} method: (identifier) @_new (#eq? @_new "new")) @reference
 """
 
+# T-0137: a bare `b` is a call unless it is a local variable, told by the grammar's `locals.scm`, with what it leaves
+# out: a `def self.m`, a class's and a module's body are scopes of their own, a `rescue => e` and a `for` bind.
+# shortcut: a pattern's binding (`in {x:}`, `in [a, b]`) is a call; to bind it if a host's sites show them.
+# shortcut: a method a macro defines (`attr*`, `cattr_reader`, `class_attribute`, `define_method`) is none, so a bare
+# call to it goes by name to a `def` of that name elsewhere (rails: 5 of 20 sampled, `coder` to `YAMLColumn.coder`;
+# protobuf's `attr :type`); to capture them if a host's links show it (BACKLOG.md).
+_RB_LOCALS = tree_sitter_ruby.LOCALS_QUERY + """
+((singleton_method) @local.scope (#set! local.scope-inherits false))
+([(class) (module) (singleton_class)] @local.scope (#set! local.scope-inherits false))
+(exception_variable (identifier) @local.definition)
+(for pattern: (identifier) @local.definition)
+"""
+
 # The common names: `new` (892 sends `C.new`, 9 `def self.new` in protobuf), `each` (38) and `pack` (6 of its 9 sends
 # `Array#pack`, linked to `Any.pack`), measured on protobuf (T-0036, `check`); the others are guessed: the methods of
 # `Object`, the conversions, `Enumerable`, `Array`, `Hash`, `String` and `IO`. A name whose sends are mostly protobuf's
@@ -344,7 +365,7 @@ RUBY = Language("ruby", {".rb": (tree_sitter.Language(tree_sitter_ruby.language(
     "all?", "find", "count", "sum", "min", "max", "sort", "sort_by", "reduce", "inject", "flat_map", "flatten",
     "compact", "uniq", "zip", "join", "key?", "fetch", "merge", "dig", "empty?", "size", "split", "strip",
     "gsub", "sub", "start_with?", "end_with?", "upcase", "downcase", "read", "write", "puts", "print", "close",
-    "call"}))
+    "call"}), locals=_RB_LOCALS)
 
 
 # PHP (T-0044), the `php` reader in place of the PHP reader by patterns since T-0045. The grammar with its HTML
@@ -459,7 +480,7 @@ SWIFT = Language("swift", {".swift": (tree_sitter.Language(tree_sitter_swift.lan
     # The grammar does not parse 10 of libsignal's 218 files (parameter packs `repeat (each T)`, `case .self`,
     # `catch E.c(_:)`, `() = try x`); read all the same, they lose no definition. shortcut: a Swift file that does
     # not parse is not named on stderr; to name it if a host's garbage shows.
-    tolerant=True)
+    tolerant=True, members=True)
 
 
 # Kotlin (T-0038): the grammar ships no `tags.scm`, the query is ours. A class, an interface, an enum and an `object`
@@ -660,7 +681,8 @@ C = Language("c", {".c": (_C, C_QUERY), **dict.fromkeys((".h", ".cpp", ".cc", ".
               # other, a macro with arguments is not erased but `_C_ATTRIBUTES`, a directive continued by `\`
               # keeps its next lines, and a definition in each branch of an `#if` is two; to tell them apart if a
               # host loses code.
-              tolerant=True, erased=_C_ERASED, unread=_C_STATEMENT, wrapped=(b"void f() {", b"}"), tests=_C_TESTS)
+              tolerant=True, erased=_C_ERASED, unread=_C_STATEMENT, wrapped=(b"void f() {", b"}"), tests=_C_TESTS,
+              members=True)
 
 
 @functools.cache
@@ -670,6 +692,35 @@ def _query(grammar: tree_sitter.Language, text: str) -> tree_sitter.Query:
 
 def _grammar(language: Language, file: str) -> tuple[tree_sitter.Language, str]:
     return next(g for suffix, g in language.grammars.items() if file.endswith(suffix))
+
+
+def _free(root: tree_sitter.Node, grammar: tree_sitter.Language, text: str) -> list[tree_sitter.Node]:
+    """T-0137: the `@local.reference`s of a locals query that no `@local.definition` before them binds, in their
+    `@local.scope` or one it inherits from, the file's last."""
+    query = _query(grammar, text)
+    order = {"local.scope": 0, "local.definition": 1, "local.reference": 2}
+    marks = [(node.start_byte, order[role], node, query.pattern_settings(index).get("local.scope-inherits") != "false")
+             for index, captures in tree_sitter.QueryCursor(query).matches(root)
+             for role, nodes in captures.items() if role in order for node in nodes]
+    marks.sort(key=lambda m: (m[0], m[1], -m[2].end_byte))
+    defined = {(m[2].start_byte, m[2].end_byte) for m in marks if m[1] == 1}
+    scopes: list[tuple[int, set[bytes], bool]] = [(root.end_byte + 1, set(), False)]  # (its end, its names, inherits)
+    free = []
+    for start, role, node, inherits in marks:
+        while len(scopes) > 1 and scopes[-1][0] <= start:
+            scopes.pop()
+        if role == 0:
+            scopes.append((node.end_byte, set(), inherits))
+        elif role == 1:
+            scopes[-1][1].add(node.text)
+        elif (node.start_byte, node.end_byte) not in defined:
+            for _, names, inheriting in reversed(scopes):
+                if node.text in names:
+                    break
+                if not inheriting:
+                    free.append(node)
+                    break
+    return free
 
 
 def read(language: Language, file: str, source: bytes) -> tuple[list[Definition], list[Use], bool]:
@@ -736,6 +787,12 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
             capture(sub, (shift[0] + tokens.start_byte - len(before), shift[1] + tokens.start_point[0]), depth + 1)
 
     capture(root)
+    if language.locals:  # T-0137: a free reference is a call, unless it is another capture's name (`def b`, `x.b`)
+        named = {f[3].start_byte for f in found.values()}
+        for ref in _free(root, grammar, language.locals):
+            if ref.start_byte not in named:
+                key = (ref.start_byte, ref.end_byte, "call", ref.start_byte)
+                found[key] = (*key[:3], ref, None, ref, None, False, False, False, (0, 0), None, False)
     # a `@suite`'s definition (gtest's `TEST_F(S, A)`, T-0105) is its node's only one: not the function `TEST_F` too
     suited = {key[:3] for key, f in found.items() if f[-2] is not None}
     found = {key: f for key, f in found.items() if key[:3] not in suited or f[-2] is not None}
@@ -822,13 +879,14 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
 
 
 # T-0079: what a tool writes in the leading comments of a file it generates: protobuf's compiler (every language it
-# writes), Go's convention (a whole line), upb's amalgamator (a whole line, T-0107). Below the first code, the same
-# text marks nothing.
-# shortcut: three markers only; to add a tool's marker when a host's `check` shows its files among the ambiguous names.
+# writes), Go's convention (a whole line), upb's amalgamator (a whole line, T-0107), FlatBuffers' flatc (every
+# language it writes, T-0132). Below the first code, the same text marks nothing.
+# shortcut: four markers only; to add a tool's marker when a host's `check` shows its files among the ambiguous names.
 # shortcut: the Python and JS readers look for no marker, their generated files (`_pb2.py`) are named by
 # `.gitattributes` only; to look for `GENERATED` from them when a host's `check` shows one among the ambiguous names.
 GENERATED = re.compile(rb"Generated by the protocol buffer compiler\.\s+DO NOT EDIT!|^// Code generated .* DO NOT EDIT\.\r?$"
-                       rb"|^/\* Amalgamated source file \*/\r?$", re.M)
+                       rb"|^/\* Amalgamated source file \*/\r?$"
+                       rb"|automatically generated by the FlatBuffers compiler, do not modify", re.M)
 
 
 def _marked(root: tree_sitter.Node, source: bytes) -> bool:
@@ -1007,9 +1065,10 @@ def contribute(language: Language, project) -> dict:
             if cls and cls not in anonymous and not d.local:
                 methods[tuple(map(fold, d.name.rsplit(".", 2)[-2:]))].append(held[d])
             # a method's class holds it when it is defined in the same file (a receiver's type, Kotlin's, may be in another one); the
-            # class its file's extension joined holds it too, by name (T-0102)
+            # class its file's extension joined holds it too, by name (T-0102), and a member's one class elsewhere (T-0130)
             link(in_file.get(cls, fid), held[d], "contains", rel, d.line)
-            if cls in joined:
+            if cls in joined or (language.members and cls and not d.local and cls not in in_file
+                                 and cls not in anonymous and declaring[fold(cls)] == 1):
                 link(declaration[fold(cls)], held[d], "contains", rel, d.line, sure=False)
         files.append((rel, fid, held, _seen(uses, named_in, paths) if _imports(language, rel) else uses))
     for n in nodes:
