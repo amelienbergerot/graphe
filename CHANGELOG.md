@@ -6,6 +6,12 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
+A function, method or abstract that a file declares several times (Java's, C#'s, C++'s, Kotlin's and Swift's overloads; Rust's `fmt` of two `impl`s) keeps its node, now the group of its declarations, and each declaration is a node `overload` that the group contains: `explain` and `affected` tell them apart, a call from one overload to another is drawn (protobuf 1102 pairs), and a call goes to the overload of its arguments' count when one alone fits (protobuf 4005 pairs, guava 1689), else to the group. guava 8623 nodes more, protobuf 11036 (T-0157).
+
+### Contract
+
+A new node kind, `overload` (id `<file>_overload_<name>`, `_2`, `_3`...), contained by the node of its name, whose id is unchanged; a call may target an overload; the calls and references made in an overloaded body come from its overload, no longer from the group, and the group has no `end`, `texts` or `notes` of its own. A tool that lists the callable nodes by kind adds `overload`, or reads each overload as its group (its `contains` predecessor) (T-0157).
+
 22 sample hosts more, pinned in `docs/sample-hosts.md`: C#, Ruby, Swift, Kotlin, Rust, Java and C++ each at about 50 files, 500 and the largest a public repository of it reasonably holds, and flatbuffers, whose documents cite code of several languages; all under MIT, Apache-2.0 or BSD. `scripts/sample_hosts.py` clones every sample host at its commit, builds it and diffs its graph against the last one kept: nodes and links gained and lost per relation, dangling links, the build's time; `--keep` keeps a baseline for the branches measured after it. Their first build: 0 dangling on each of the 26; ktor skips 84 of its 2653 Kotlin files, guava 13 of its 3254 Java files (BACKLOG.md) (T-0146).
 
 A method by `@receiver` in another file than its class (C++'s `T::f` in a `.cc`, Swift's `extension T`) is contained by the one class of that name too, `INFERRED`: `explain T` lists them (duckdb 19247 `contains` more, protobuf 3190) (T-0130).

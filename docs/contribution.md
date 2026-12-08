@@ -106,7 +106,7 @@ It is a dictionary. Each key is optional.
 |---|---|---|
 | `id` | always | A unique identifier in the graph (`outils_aider`). |
 | `label` | new node | What `explain` displays at the head of its answer (`aider()`). A function's, without its `()`, is also the name a call writes to reach it (T-0116): the core counts the unattributed calls and a document's names by it. |
-| `kind` | new node | `file`, `function`, `method`, `abstract` (a method without a body, T-0081), `class`, `field`, `command`, `action`, `signal`, … or a kind specific to the extension. |
+| `kind` | new node | `file`, `function`, `method`, `abstract` (a method without a body, T-0081), `overload` (one declaration of a name its file declares several times, which the node of the name contains, T-0157), `class`, `field`, `command`, `action`, `signal`, … or a kind specific to the extension. |
 | `source_file` | new node | The path relative to the root, with `/`. |
 | `source_location` | new node | The line, in the form `"L12"`. |
 | `name` | new node | The name by which the node is designated (`aider`, `Class.method`), and shown among the neighbours of another. |

@@ -108,6 +108,12 @@ class Definition(NamedTuple):
     outside: bool = False  # an extension of no type of the host (Rust's `impl<T> Tr for T`), never joined (T-0102)
     lines: tuple[int, ...] = ()  # the line of each capture it merges (two `impl T` of a file), T-0102
     local: bool = False  # a function in a function (Swift's nested `func`), no member: only a bare call reaches it
+    # T-0157: an `overload` is one declaration of a function, method or abstract its file declares several times (Java's
+    # overloads, Rust's `fmt` of two `impl`s): `of` its group's kind, `index` its rank in the file (from 1), `arity` its
+    # parameters' count, None when a default, a variadic, a receiver or a `self` leaves it open
+    of: str = ""
+    index: int = 0
+    arity: int | None = None
 
 
 class Use(NamedTuple):
@@ -118,9 +124,60 @@ class Use(NamedTuple):
     text: str  # what is used, up to its name (`x.y.m`)
     qualifier: str | None = None  # the last name it is sent on (`T` for `a::T::f`, `Inner` for `Outer.Inner.f()`)
     heir: str | None = None  # a base list's: the class that inherits the name (`C` for `class C extends B`, T-0081)
+    arity: int | None = None  # a call's or a send's arguments' count, None when unread (T-0157)
 
 
 DEFINITIONS = ("function", "method", "class", "action", "abstract")
+OVERLOADABLE = ("function", "method", "abstract")  # T-0157: a file may declare one several times
+# T-0157: a declaration's parameter list (Java, C#, C/C++ in its declarator, Kotlin, Rust, Ruby, PHP), else Swift's
+# parameters, its own children; a call's arguments (Kotlin's and Swift's in a `call_suffix`, beside a trailing lambda).
+_PARAMETER_LISTS = {"formal_parameters", "parameter_list", "parameters", "function_value_parameters",
+                    "method_parameters"}
+_ARGUMENT_LISTS = {"argument_list", "arguments", "value_arguments"}
+_BODIES = {"block", "compound_statement", "function_body", "class_body", "statements", "body_statement"}
+# open: a default (`= 0`), a variadic (`...`, `vararg`, `params`), C#'s extension receiver (`this`), Rust's `self`
+_OPEN = re.compile(r"=|\.\.\.|\b(?:vararg|params|this|self)\b")
+
+
+def _child(node: tree_sitter.Node, types: set[str], depth: int = 3) -> tree_sitter.Node | None:
+    """The first node of one of `types` under `node`, breadth first, `depth` levels down, no body entered."""
+    level = [node]
+    for _ in range(depth):
+        level = [c for n in level for c in n.named_children if c.type not in _BODIES]
+        if found := next((c for c in level if c.type in types), None):
+            return found
+    return None
+
+
+def _parameters(node: tree_sitter.Node) -> int | None:
+    """T-0157: a declaration's parameters' count; None when it is open (a default, a variadic, a receiver) or unread.
+    shortcut: by the text, so a `=` or `this` in a parameter's type (a C++ template's default) leaves it open too."""
+    found = _child(node, _PARAMETER_LISTS)
+    parameters = found.named_children if found is not None else         [c for c in node.named_children if c.type == "parameter"] if node.type == "function_declaration" else None
+    if parameters is None or _OPEN.search(found.text.decode("utf-8", "replace") if found is not None else
+                                          " ".join(p.text.decode("utf-8", "replace") for p in parameters)):
+        return None
+    counted = [p for p in parameters if "parameter" in p.type and "modifiers" not in p.type]
+    if len(counted) == 1 and counted[0].text.strip() == b"void":  # C's `f(void)`
+        return 0
+    return len(counted)
+
+
+def _arguments(node: tree_sitter.Node) -> int | None:
+    """T-0157: a call's arguments' count, a trailing lambda one of them (Kotlin's `f(a) { }`, Swift's); None when
+    unread or spread (`*xs`)."""
+    found = _child(node, _ARGUMENT_LISTS, 2)
+    holder = found.parent if found is not None else _child(node, {"call_suffix"}, 1)
+    if holder is None:
+        return None
+    arguments = [c for c in found.named_children if c.type != "comment"] if found is not None else []
+    if any("spread" in a.type or a.text.startswith(b"*") for a in arguments):
+        return None
+    lambdas = sum("lambda" in c.type for c in holder.named_children) if holder is not node else 0
+    outer = node.parent  # Kotlin's `f(a) { }`: a call of the call and its lambda
+    if outer is not None and outer.type == node.type and outer.named_children[0] == node:
+        lambdas += sum("lambda" in c.type for c in outer.named_children)
+    return len(arguments) + lambdas
 USES = ("call", "send", "reference")
 SCOPES = ("package", "import")  # T-0140: a file's package and imports, uses of no owner that link nothing
 # T-0092: a language's files are read over 8 processes from 4 MB, as their parse weighs more than their count. On an
@@ -810,6 +867,7 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
     inside = set()  # the (kind, name) a capture other than an `@outside` defines: `impl T` beside `impl Tr for std::T`
     members = set()  # the (kind, name) a capture other than a `@local` defines: a method beside a nested namesake
     lines: dict[tuple[str, str], list[int]] = defaultdict(list)
+    overloads: dict[tuple[str, str], list[Definition]] = defaultdict(list)  # (kind, name) -> each declaration
     for start, end, role, name_node, receiver, node, qualifier, extension, base, local, (delta, rows), suite, foreign \
             in sorted(found.values(), key=lambda f: (f[0], -f[1], f[2] in USES)):
         while stack and stack[-1][0] <= start:
@@ -836,7 +894,7 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
                     owner.name if owner and owner.kind == "class" else None) if base else None
             used = re.sub(r"\s+", "", used)  # a reference's whole path, which T-0140 reads (`a.b.C`), else 60 characters
             uses.append(Use(role, name, line, owner, used if role == "reference" else used[:60],
-                            last[1] if last else None, heir))
+                            last[1] if last else None, heir, None if role == "reference" else _arguments(node)))
             continue
         if role == "action" and stack:
             continue  # a function's own `switch`, or one nested in an action: no entry point's, its calls stay there
@@ -873,12 +931,21 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
             # without a body: nothing but punctuation after its name (`case 'liste':`)
             empty = not re.search(rb"\w", source[name_node.end_byte:end])
             bare = (by_kind_name[kind, name], node) if empty else None
-        stack.append((end, by_kind_name[kind, name]))
+        # T-0157: a callable's each declaration owns its uses, an `overload` when its file declares it several times
+        declaration = None
+        if kind in OVERLOADABLE:
+            declaration = Definition("overload", name, line, of=kind, index=len(overloads[kind, name]) + 1,
+                                     arity=_parameters(node))
+            overloads[kind, name].append(declaration)
+        stack.append((end, declaration or by_kind_name[kind, name]))
     # marked once the whole file is read: its `struct T` may follow its `impl T`
     final = {d: d._replace(extension=(d.kind, d.name) not in declared, outside=(d.kind, d.name) not in inside,
                            lines=tuple(lines[d.kind, d.name]), local=(d.kind, d.name) not in members)
              for d in definitions}
-    return list(final.values()), [u._replace(owner=final.get(u.owner)) for u in uses], generated
+    for key, declarations in overloads.items():  # one declaration is its group; several, each an `overload`
+        for d in declarations:
+            final[d] = d if len(declarations) > 1 else final[by_kind_name[key]]
+    return list(dict.fromkeys(final.values())), [u._replace(owner=final.get(u.owner)) for u in uses], generated
 
 
 # T-0079: what a tool writes in the leading comments of a file it generates: protobuf's compiler (every language it
@@ -1027,26 +1094,38 @@ def contribute(language: Language, project) -> dict:
             print(f"graphe: {rel} does not parse ({language.name}): skipped", file=sys.stderr)
             continue
         definitions, uses, generated = result
+        overloaded = [d for d in definitions if d.kind == "overload"]  # T-0157: their nodes once every other's is made
+        definitions = [d for d in definitions if d.kind != "overload"]
         if generated:
             marked.append(rel)
         fid = node(_id(rel), rel.rsplit("/", 1)[-1], "file", rel, 1, rel)
         own = {d: node(f"{fid}_{d.kind}_{_id(d.name)}" if d.kind in ("action", "abstract") else f"{fid}_{_id(d.name)}",
                        d.name if d.kind in ("class", "action") else f"{d.name}()", d.kind, rel, d.line, d.name)
                for d in definitions if not (d.extension and not d.outside and declaring[fold(d.name)] == 1)}
-        read_files.append((rel, fid, definitions, own, uses))
-    declaration = {fold(d.name): i for *_, own, _ in read_files for d, i in own.items() if d.kind == "class" and not d.extension}
+        read_files.append((rel, fid, definitions, own, uses, overloaded))
+    # T-0157: a declaration of an overloaded callable is a node `overload`, which its group (the node of the name, its id
+    # unchanged) contains; made after every other node, so that no id moves
+    groups: dict[str, list[tuple[str, int | None]]] = defaultdict(list)  # a group's id -> its overloads' (id, arity)
+    for rel, fid, _, own, _, overloaded in read_files:
+        group_of = {(d.kind, d.name): i for d, i in own.items()}
+        for d in overloaded:
+            group = group_of[d.of, d.name]
+            own[d] = node(f"{fid}_overload_{_id(d.name)}", f"{d.name}()", "overload", rel, d.line, d.name)
+            link(group, own[d], "contains", rel, d.line)
+            groups[group].append((own[d], d.arity))
+    declaration = {fold(d.name): i for *_, own, _, _ in read_files for d, i in own.items() if d.kind == "class" and not d.extension}
     # T-0140: the classes of each package, by their bare name and by their whole path (`a.b.Outer.Inner`)
     named_in: dict[str, set[str]] = defaultdict(set)
     paths = set()
-    for _, _, definitions, _, uses in read_files:
+    for _, _, definitions, _, uses, _ in read_files:
         package = next((u.text for u in uses if u.kind == "package"), "")
         for d in definitions:
             if d.kind == "class" and not d.outside:
                 named_in[package].add(d.name.rsplit(".", 1)[-1])
                 paths.add(f"{package}.{d.name}" if package else d.name)
     also: dict[str, list[str]] = defaultdict(list)  # a class's id -> the `file:Lline` of each extension it joined
-    for rel, fid, definitions, own, uses in read_files:
-        held = {d: own.get(d) or declaration[fold(d.name)] for d in definitions}
+    for rel, fid, definitions, own, uses, overloaded in read_files:
+        held = {d: own.get(d) or declaration[fold(d.name)] for d in [*definitions, *overloaded]}
         in_file = {d.name: i for d, i in own.items() if d.kind == "class"}
         joined = {d.name for d in definitions if d not in own}
         anonymous = {d.name for d in definitions if d.kind == "class" and d.outside and not d.extension}
@@ -1169,6 +1248,12 @@ def contribute(language: Language, project) -> dict:
                 sites.append({"verdict": verdict, "file": rel, "line": u.line, "name": u.name, "text": u.text})
                 if verdict != "ours?":
                     continue
-            if len(ours) == 1 and ours[0] != owner:
-                link(owner, ours[0], "calls" if u.kind != "reference" else "references", rel, u.line, sure=False)
+            target = ours[0] if len(ours) == 1 else None
+            # T-0157: an overloaded group's one declaration of the call's arguments' count, when each one's is known;
+            # else the group, and a call from an overload to another of its group is no recursion
+            if target in groups and u.arity is not None and all(a is not None for _, a in groups[target]):
+                fits = [o for o, a in groups[target] if a == u.arity]
+                target = fits[0] if len(fits) == 1 else target
+            if target and target != owner:
+                link(owner, target, "calls" if u.kind != "reference" else "references", rel, u.line, sure=False)
     return {"nodes": nodes, "links": links, "sites": sites, "generated": marked}
