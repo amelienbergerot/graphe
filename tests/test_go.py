@@ -588,11 +588,36 @@ def test_a_go_types_promoted_methods_follow_gos_selector_rule(tmp_path: Path):
             }
 
             func (h Hidden) Save() {}
+
+            type Loading interface{ Load() }
+
+            type Reloading interface{ Load() }
+
+            type Joined interface {
+            \tLoading
+            \tReloading
+            }
+
+            type Wide struct{ Joined }
+
+            func (w Wide) Save() {}
+
+            type Single interface{ Loading }
+
+            type Mixed struct {
+            \tSingle
+            \tNear
+            }
+
+            func (m Mixed) Save() {}
             """,
     })
     graph = go.contribute(project)
-    overrides = {(e["source"], e["target"]) for e in graph["links"] if e["relation"] == "overrides"}
+    overrides = {(e["source"], e["target"]) for e in graph["links"]
+                 if e["relation"] == "overrides" and e["target"].startswith("a_a_go_abstract_both_")}
     # `Shallow`: `Near.Load` at depth 1, not `Deep.Load` at depth 2 under `Over`; `Tied`: `Near.Load` and `Other.Load`
-    # at one depth, no `Load`; `Hidden`: its field `Load`
+    # at one depth, no `Load`; `Hidden`: its field `Load`. An embedded interface's method set is its at its depth, a
+    # union: `Wide` has `Load` from `Joined`'s two; `Mixed`'s `Single.Load` and `Near.Load` at one depth, no `Load`
     assert overrides == {("a_a_go_near_load", "a_a_go_abstract_both_load"),
-                         ("a_a_go_shallow_save", "a_a_go_abstract_both_save")}
+                         ("a_a_go_shallow_save", "a_a_go_abstract_both_save"),
+                         ("a_a_go_wide_save", "a_a_go_abstract_both_save")}

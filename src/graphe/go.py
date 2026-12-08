@@ -536,8 +536,8 @@ def contribute(project) -> dict:
         it (2 for several: its names are then ambiguous there), and whether a type outside the host, or an unknown one,
         is embedded at that depth. A type reached at a shallower depth is not walked again (its names are shadowed).
         shortcut: an interface's embedded interfaces are one level below it, where Go puts their methods at its depth,
-        and one reached by two paths counts twice, where an interface's method set is a union; to merge them if a
-        host's sends on an interface's names stay ambiguous."""
+        and one reached by two paths counts twice, where an interface's method set is a union (`implementing` takes it
+        whole, `member` does not); to merge them in `member` if a host's sends on an interface's names stay ambiguous."""
         level, outside, unknown, seen = {key: 1}, False, False, {key}
         while level or outside or unknown:
             yield level, outside, unknown
@@ -655,7 +655,8 @@ def contribute(project) -> dict:
             for k, n in level.items():
                 for name, ids in declared_methods.get(k, {}).items():
                     here[name] += [ids] * n
-                for name in specs.get(k, ()):
+                # an interface's method set is a union, all at its depth (its own embedded ones walked below add none)
+                for name in (method_set(k) or specs.get(k, ())) if kinds.get(k) == "interface" else ():
                     here[name] += [[]] * n
                 for name in fields.get(k, (0, {}))[1]:
                     here[name] += [None] * n
