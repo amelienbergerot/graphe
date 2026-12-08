@@ -131,7 +131,7 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   The full build's serial part after the readers (T-0088 runs them at
   once): on protobuf, under load, the communities 11.6 s and the core's
   enrichment 11.1 s of 53.5 s, which T-0090 and T-0091 cut.
-- **A Go generic method is no node.** (gitea, sample host, 2026-11-19,
+- **A Go generic method is no node.** [T-0127] (gitea, sample host, 2026-11-19,
   T-0031, T-0039) `tree-sitter-go` 0.25.0, the last on PyPI, knows neither
   `new(expr)` nor generic methods (`func (f *Flash) Error[T ...]`). Since
   T-0039 the 47 files with such syntax are read for their valid part, but
@@ -141,7 +141,7 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   not linked to them (`f.Error` is `common`, `Info` `ambiguous`, `Success`
   linked to gitea's other `Success`, the others `external`). A newer grammar
   would avoid it.
-- **A Go send on an interface is linked by its name alone.** (gitea, sample
+- **A Go send on an interface is linked by its name alone.** [T-0128] (gitea, sample
   host, 2026-12-03, T-0119) T-0119 links a send by its receiver's type, but
   an interface's method specs are no nodes (T-0031: each would make its
   implementations' name ambiguous), so `x.m()` on a declared interface
@@ -150,14 +150,14 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `abstract` nodes, as Java's (T-0081), would link them for sure to the
   declaration; Go's implementations are implicit (a method set), so which
   methods override it would be found by comparing method sets.
-- **A Go receiver from an index, a `range` or a type assertion has no type.**
+- **A Go receiver from an index, a `range` or a type assertion has no type.** [T-0129]
   (gitea, sample host, 2026-12-03, T-0119) `xs[i].m()`, `for _, r := range
   repos { r.m() }` and `x.(T).m()` stay by name: 2068 sends on gitea (713
   `ambiguous`, 643 `ours?`, 316 `common`), measured by the form of each
   send's receiver. A slice's, a map's and a channel's element type, and an
   assertion's `T`, would type them, with the types T-0119 already reads.
 - **A method declared in another file than its class is contained by its
-  file.** (libsignal and protobuf, sample hosts, 2026-11-28, T-0102) Measuring T-0102: a
+  file.** [T-0130] (libsignal and protobuf, sample hosts, 2026-11-28, T-0102) Measuring T-0102: a
   method by `@receiver` (Swift's `extension T`, Kotlin's `fun T.f()`, C++'s
   `T::f` in a `.cc`) whose class one other file declares is contained by its
   own file, not by that class: libsignal's Swift 123, its Kotlin and Java
@@ -170,7 +170,7 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   method in another file of its package. Settled for Go by T-0121: its
   package's type contains it too (EXTRACTED), as Go puts a receiver's type
   in its method's package. The entry stays open for C++, Swift and Kotlin.
-- **A Rust path's modules do not tell two types of one name apart.**
+- **A Rust path's modules do not tell two types of one name apart.** [T-0131]
   (libsignal, sample host, 2026-11-27, T-0080) A send qualified by a class
   of the host is linked to that class's method (T-0080), but only the
   path's last name is read: `kem::KeyPair::generate` (118 calls) stays
@@ -181,7 +181,7 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `std::time::Duration`). `Self::f()` names no class, linked by `f`
   alone. Reading a file's `use` and an `impl`'s type would settle all
   three: the start of a dedicated Rust reader (ADR 0003).
-- **Generated Java code repeated in a host makes its names ambiguous.**
+- **Generated Java code repeated in a host makes its names ambiguous.** [T-0132]
   (protobuf, sample host, 2026-11-19, T-0033) 11 of protobuf's 293 Java
   files are one generated file, `Proto3GencodeTestProto.java`, as 9 old
   versions generated it (`compatibility/smoke/v*/`): with their 2 tests,
@@ -196,7 +196,7 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   57624 -> 20009 of the Java sites (the sites 118387 -> 62041). Kept, they
   stay ambiguous: what is left
   is the host's choice.
-- **A C++ class declared with a macro that takes arguments is lost.**
+- **A C++ class declared with a macro that takes arguments is lost.** [T-0133]
   (protobuf, sample host, 2026-11-19, T-0034; an `#ifdef` cut it too until
   T-0115) `class PROTOBUF_EXPORT` / `#ifdef
   __clang__` / `ABSL_ATTRIBUTE_WARN_UNUSED` / `#endif` / `Arena final {`:
@@ -212,7 +212,7 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   kept (334 files with an error node), but `Arena` is still a function: the
   declaration's `PROTOBUF_ALIGNAS(8)`, a macro with arguments, is not
   erased. Erasing it, a known attribute with its arguments, would read it.
-- **A document's name loses its link when another language defines it too.**
+- **A document's name loses its link when another language defines it too.** [T-0134]
   (protobuf, sample host, 2026-11-19, T-0034) The C/C++ definitions made 21
   `names` links of its documents (`cmake/README.md`, `docs/design/editions/*.md`) ambiguous (`has_presence`,
   `check`, `packed`, until then Python's or Java's only): the core links a
@@ -232,7 +232,7 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   in a code block has no backticks, so a block's own fence hints nothing.
   What would: a file name (`cpp-apis-for-edition-zero.md`), the nearest
   fence before the name, or the code a document's blocks call.
-- **C#'s generated messages make their methods' names ambiguous.**
+- **C#'s generated messages make their methods' names ambiguous.** [T-0135]
   (protobuf, sample host, 2026-11-19, T-0035) Every generated message
   defines `WriteTo`, `Clone`, `CalculateSize`, `MergeFrom` (about 348 each),
   and `output.WriteRawTag` (2449 calls) has 3 definitions
@@ -245,7 +245,7 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   message defines; 43 in the `exclude` line): it takes `ambiguous` 19499
   -> 2626, but the sites 35466 -> 10169, most of protobuf's C# being
   generated.
-- **Ruby's message classes are built at run time.** (protobuf, sample host,
+- **Ruby's message classes are built at run time.** [T-0136] (protobuf, sample host,
   2026-11-19, T-0036) A message's fields are read through `method_missing`
   (`m.repeated_string`, 171 sends `external`), and the message class is
   `Class.new(..) do` in `ffi/message.rb`, its 41 methods named `Descriptor`'s
@@ -253,7 +253,7 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `Google::Protobuf.encode` (90 sends `encode`, 83 `decode`). Naming a class
   built by `Class.new` after what it is assigned to would need code of its
   own: a dedicated Ruby reader (ADR 0003).
-- **A Ruby bare call is missed, as a variable is.** (protobuf, sample host,
+- **A Ruby bare call is missed, as a variable is.** [T-0137] (protobuf, sample host,
   2026-11-19, T-0036) `b` alone may be a local variable: the query captures
   `b()`, `c arg`, `x.c` only, so at least 17 bare calls to protobuf's
   methods (`inspect`, `reset_allocations`) are missing from `callers`. The
@@ -262,7 +262,7 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   2026-11-27, T-0071, until a Ruby host needs it). A class reopened in several files is one class per file
   likewise (12 names: `Descriptor`, `RepeatedField`), a reference to it
   ambiguous.
-- **Swift's FFI conformances make their methods' names ambiguous.**
+- **Swift's FFI conformances make their methods' names ambiguous.** [T-0138]
   (libsignal, sample host, 2026-11-19, T-0037) Each of libsignal's 134
   `extension SignalMutPointerX` / `SignalConstPointerX` defines `toOpaque`
   and `const`, each converter `convertReturn` and `emptyFfiReturn` (about
@@ -280,14 +280,14 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `NiceReturnConverter` (its generic parameter does): leaving out a test
   file would settle it, the host's choice.
 - **A Java send to a library is linked to a Kotlin definition of its
-  name.** (protobuf, sample host, 2026-11-19, T-0042) Since Java and Kotlin
+  name.** [T-0139] (protobuf, sample host, 2026-11-19, T-0042) Since Java and Kotlin
   are one entry, protobuf's Java `any.unpack(X.class)`, its generated
   `Any`'s, is a `calls` link to its Kotlin `inline` extension
   `ProtoAny.unpack` (3 links, 8 sites). Reading the receiver's type would
   drop it. Kotlin's standard types in the other direction are settled
   (T-0108, below).
 - **Kotlin's standard types are a hand-kept list, right or wrong by name
-  alone.** (libsignal and protobuf, sample hosts, 2026-12-02, T-0108) A
+  alone.** [T-0140] (libsignal and protobuf, sample hosts, 2026-12-02, T-0108) A
   bare call to a standard type is no reference (`_KT_NOT_STANDARD`: the
   arrays, `Pair`, `Triple`, `String`, `Char`, `Any`, `Regex`, the ranges).
   The list errs both ways, unmeasured: none of these occurs on either host.
@@ -299,11 +299,11 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Reading a Kotlin file's imports would settle all three: a name imported
   from the host is the host's; otherwise it is the standard library's.
 - **A Kotlin extension function of one name on several types is
-  ambiguous.** (libsignal, sample host, 2026-11-19, T-0038) Its 40
+  ambiguous.** [T-0141] (libsignal, sample host, 2026-11-19, T-0038) Its 40
   `this.toFfiArgType()` (generated test code: `fun MyTestEnum.Unit.toFfiArgType()`
   and its siblings, one per type) are not attributed: linking them needs the
   receiver's type, a dedicated reader's work (ADR 0003).
-- **A Kotlin file with a soft keyword used as a name is skipped whole.**
+- **A Kotlin file with a soft keyword used as a name is skipped whole.** [T-0142]
   (protobuf, sample host, 2026-11-19, T-0038) `tree-sitter-kotlin` 1.1.0
   does not read a soft keyword used as a name (`by = "foo"`, the "evil
   names" tests `Proto2Test.kt`, `Proto3Test.kt`, `Proto2LiteTest.kt`): 3 of
@@ -312,7 +312,7 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   node holds the whole class); a newer grammar, when one is published. Its
   other blind spot, the trailing comma, is settled (T-0109, below).
 - **34 of protobuf's gtest tests are behind a macro only a preprocessor
-  reads.** (protobuf, sample host, 2026-12-03, T-0115) Of its 4950 tests
+  reads.** [T-0143] (protobuf, sample host, 2026-12-03, T-0115) Of its 4950 tests
   (4876 gtest, 74 wrapped), 4916 are functions `Suite.Name`. 32 are in an
   error node that opens at a macro whose argument is a type or a statement:
   `text_format_unittest.cc`'s `EXPECT_BOOL_FIELD(bool, true, "true");` (28),
@@ -324,7 +324,7 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   holds each unread test. Expanding the host's own macros, a preprocessor's
   pass, would read them; erasing a statement-like macro call would read the
   32.
-- **A gtest wrapper is known by its name alone.** (protobuf, sample host,
+- **A gtest wrapper is known by its name alone.** [T-0144] (protobuf, sample host,
   2026-12-02, T-0117) The C++ query takes an upper-case macro named `TEST`,
   `TEST_F` or `TEST_P`, alone or after an underscore, for a test
   `Suite.Name`. Two risks, neither seen on a sample host: a wrapper named
@@ -362,7 +362,7 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Not a keyed link (the name is translated, not shared as a string); split
   from the entry above, none of the user's hosts has one.
 
-- **PHP's generic reader misses a few uses.** [T-0044, T-0045] (4cast,
+- **PHP's generic reader misses a few uses.** [T-0044, T-0045, T-0145] (4cast,
   protobuf, 2026-11-20) PHP's names are case-insensitive, the links by the exact name. protobuf's
   `php/tests/generated_previous/Previous/readonly.php` (`class readonly`, a
   keyword since PHP 8.1) does not parse: skipped. A router's `case "x":` in
