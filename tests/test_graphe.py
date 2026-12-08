@@ -675,7 +675,7 @@ def test_a_name_defined_once_is_read_from_another_file_after_a_chain(tmp_path: P
 @pytest.fixture
 def trusted(monkeypatch):
     """T-0154: Grid Zero's extensions approved as they are, in memory: its own clone's trust is its user's."""
-    monkeypatch.setattr(cli, "_trusted", lambda: {e["path"]: cli._digest(cli.ROOT / e["path"])
+    monkeypatch.setattr(cli, "_trusted", lambda: {e["path"]: [cli._digest(cli.ROOT / e["path"])]
                                                  for e in cli._declared_extensions()})
 
 

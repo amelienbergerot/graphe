@@ -410,6 +410,12 @@ def test_an_extension_runs_only_once_trusted_as_it_is(tmp_path: Path):
     (host / "ext/regles_du_temoin.py").write_text(EXTENSION + "\nimport os  # a change\n", encoding="utf-8")
     r = _run(host, "explain", "politesse")
     assert "not run" in r.stderr and "no node" in r.stdout, (r.stdout, r.stderr)
+    # both versions approved, as two branches or worktrees hold them: switching between them runs each
+    assert _run(host, "trust").returncode == 0
+    assert _run(host, "explain", "politesse").returncode == 0
+    (host / "ext/regles_du_temoin.py").write_text(EXTENSION, encoding="utf-8")
+    r = _run(host, "explain", "politesse")
+    assert r.returncode == 0 and "not run" not in r.stderr, (r.stdout, r.stderr)
 
 
 def test_an_extension_not_found_stops_the_build_and_names_itself(tmp_path: Path):

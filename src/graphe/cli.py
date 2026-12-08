@@ -167,7 +167,9 @@ def _trust_file() -> Path:
     return (ROOT / r.stdout.strip()).resolve() / "graphe-trusted.json"
 
 
-def _trusted() -> dict[str, str]:
+def _trusted() -> dict[str, list[str]]:
+    """Each extension's path -> the digests approved for it: every version approved stays, so that a branch's or a
+    worktree's own version, approved there, does not unapprove another's."""
     file = _trust_file()
     return json.loads(file.read_bytes()) if file.is_file() else {}
 
@@ -180,13 +182,14 @@ def trust() -> int:
     """T-0154: approves the local extensions graphe.toml declares, as they are now: their path and their content's
     hash. shortcut: the declared file only, not the modules it imports; to hash a folder if a host's extension
     imports its own."""
-    approved = {}
+    approved, store = {}, _trusted()
     for declaration in _declared_extensions():
         rel = declaration.get("path", "")
         if not rel or not (ROOT / rel).is_file():
             raise RuntimeError(f"local extension {rel!r} not found ([[extensions]] path, {CONFIGURATION})")
         approved[rel] = _digest(ROOT / rel)
-    _write(_trust_file(), json.dumps(approved, indent=1, sort_keys=True))
+        store[rel] = sorted({*store.get(rel, []), approved[rel]})
+    _write(_trust_file(), json.dumps(store, indent=1, sort_keys=True))
     for rel, digest in approved.items():
         print(f"  {rel}: trusted ({digest[:12]})")
     if not approved:
@@ -194,18 +197,18 @@ def trust() -> int:
     return 0
 
 
-def _extension(declaration: dict, trusted: dict[str, str]):
+def _extension(declaration: dict, trusted: dict[str, list[str]]):
     """The `contribute` function of a local extension, None when `graphe trust` did not approve its content (T-0154);
     an extension not found stops the build."""
     rel = declaration.get("path", "")
     file = ROOT / rel
     if not rel or not file.is_file():
         raise RuntimeError(f"local extension {rel!r} not found ([[extensions]] path, {CONFIGURATION})")
-    if trusted.get(rel) != _digest(file):
+    if _digest(file) not in trusted.get(rel, []):
         print(f"graphe: local extension {rel} is new or changed since `graphe trust`: not run; `graphe trust` runs "
               "it, once you have read it", file=sys.stderr)
         return None
-    spec =importlib.util.spec_from_file_location(f"graphe_extension_{file.stem}", file)
+    spec = importlib.util.spec_from_file_location(f"graphe_extension_{file.stem}", file)
     if spec is None:
         raise RuntimeError(f"local extension {rel}: not a Python module")
     module = importlib.util.module_from_spec(spec)
