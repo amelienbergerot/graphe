@@ -53,6 +53,8 @@ Amended by T-0132 (2026-12-08): `GENERATED` knows FlatBuffers' flatc header (T-0
 
 Amended by T-0137 (2026-12-08): a piece of data, `locals`, a locals query (the grammar's `locals.scm`, Ruby's with four patterns of ours), and a fifth capability written once in `read()` (`_free`): a `@local.reference` no `@local.definition` before it binds, in its `@local.scope` or one it inherits from, and that is no other capture's `@name`, is a `@call`. The tree-sitter convention, so any grammar's `locals.scm` serves; only Ruby sets it, its bare `b` a method call or a variable by the grammar alone. Measured: rails 6614 `calls` pairs gained, none lost, about 80% right on 28 read (the rest a method a macro defines, `attr_reader` or `class_attribute`, linked by name); the other hosts identical but protobuf's Ruby, 78 gained.
 
+Amended by T-0151 (2026-12-08): a definition's `@name` loses a leading `:`, a Ruby symbol, so that Ruby's query captures the methods `attr_reader :x` and its kin define, data only; no other language's name starts with one. Measured: Ruby's hosts only, the other 22 identical.
+
 ## Options set aside
 
 - The upstream `tags.scm` as shipped, completed where they fall short: eight capture conventions, and a grammar's upgrade changes the graph silently.

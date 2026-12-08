@@ -325,8 +325,11 @@ CSHARP = Language("csharp", {".cs": (tree_sitter.Language(tree_sitter_c_sharp.la
 # A module being a class, a class in a module is `Module.Class` (T-0043): `Google.Protobuf.Descriptor`. shortcut: a
 # scoped module is named by its last name, so one class is `Protobuf.X` under `module Google::Protobuf` and
 # `Google.Protobuf.X` under `module Google` `module Protobuf`; to name a module by its whole path if a host's `explain`
-# needs them together. shortcut: an `attr_reader`, an `alias` or a `define_method` is no definition, and a setter call `x.y = v` is a send
-# `y`, not `y=`; to capture them if a host's hand-written accessors need callers.
+# needs them together. A symbol a macro takes defines the method of its name (T-0151): `attr_reader :x`, `attr`,
+# `attr_accessor`, `cattr_*`, `mattr_*`, `class_attribute`, `define_method(:x)`, rails' `delegate :x, to:`.
+# shortcut: an `alias`, a writer (`attr_writer :x`, an accessor's `x=`), a `delegate`'s `prefix:` name and a name
+# computed at runtime (`define_method(m)`) are no definition, and a setter call `x.y = v` is a send `y`, not `y=`; to
+# capture them if a host's accessors need callers.
 _RB_CONSTANT = "[(constant) @name (scope_resolution name: (constant) @name)]"
 RUBY_QUERY = f"""
 [(class name: {_RB_CONSTANT}) (module name: {_RB_CONSTANT})] @class
@@ -336,14 +339,13 @@ RUBY_QUERY = f"""
 (call receiver: (_) method: [(identifier) (constant)] @name) @send
 (superclass {_RB_CONSTANT}) @reference
 (call receiver: {_RB_CONSTANT} method: (identifier) @_new (#eq? @_new "new")) @reference
+(call !receiver method: (identifier) @_macro arguments: (argument_list (simple_symbol) @name @method)
+ (#match? @_macro "^(attr(_reader|_accessor)?|[cm]attr_(reader|accessor)|class_attribute|define_method|delegate)$"))
 """
 
 # T-0137: a bare `b` is a call unless it is a local variable, told by the grammar's `locals.scm`, with what it leaves
 # out: a `def self.m`, a class's and a module's body are scopes of their own, a `rescue => e` and a `for` bind.
 # shortcut: a pattern's binding (`in {x:}`, `in [a, b]`) is a call; to bind it if a host's sites show them.
-# shortcut: a method a macro defines (`attr*`, `cattr_reader`, `class_attribute`, `define_method`) is none, so a bare
-# call to it goes by name to a `def` of that name elsewhere (rails: 5 of 20 sampled, `coder` to `YAMLColumn.coder`;
-# protobuf's `attr :type`); to capture them if a host's links show it (BACKLOG.md).
 _RB_LOCALS = tree_sitter_ruby.LOCALS_QUERY + """
 ((singleton_method) @local.scope (#set! local.scope-inherits false))
 ([(class) (module) (singleton_class)] @local.scope (#set! local.scope-inherits false))
@@ -839,6 +841,7 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
         if role == "action" and stack:
             continue  # a function's own `switch`, or one nested in an action: no entry point's, its calls stay there
         kind = role
+        name = name.removeprefix(":")  # a Ruby symbol names the method a macro defines (`attr_reader :x`, T-0151)
         # shortcut: a `@receiver` is a last name, so a method declared outside its nested class (C++'s
         # `Outer::Inner::m`, Kotlin's `fun Outer.Inner.f()`, Swift's `extension Outer.Inner`) is `Inner.m`, apart from
         # the class's own `Outer.Inner.m`; to capture the receiver's whole path if a host's `explain` needs them together.
