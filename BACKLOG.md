@@ -283,19 +283,15 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   other blind spot, the trailing comma, is settled (T-0109, below). T-0142
   closed `wontfix` (2026-12-08): reopen it when a `tree-sitter-kotlin`
   newer than 1.1.0 is on PyPI.
-- **34 of protobuf's gtest tests are behind a macro only a preprocessor
-  reads.** [T-0143] (protobuf, sample host, 2026-12-03, T-0115) Of its 4950 tests
-  (4876 gtest, 74 wrapped), 4916 are functions `Suite.Name`. 32 are in an
-  error node that opens at a macro whose argument is a type or a statement:
-  `text_format_unittest.cc`'s `EXPECT_BOOL_FIELD(bool, true, "true");` (28),
-  `conformance/test_environment_test.cc`'s `EXPECT_DEATH(.. env({}), ..)`
-  (3), `extension_set_unittest.cc`'s
-  `TEST_REPEATED_EXTENSIONS_SPACE_USED(int32, ..)` (1); 2 are written in a
-  `#define`'s body (`testing/protobuf_test_test.cc`). Their calls are their
-  file's or the enclosing definition's. Found by finding the ERROR node that
-  holds each unread test. Expanding the host's own macros, a preprocessor's
-  pass, would read them; erasing a statement-like macro call would read the
-  32.
+- **A C++ bare call is ambiguous between its own class's or file's
+  function and a namesake elsewhere.** (protobuf, sample host, 2026-12-08,
+  T-0143) Once T-0143 read `generated_message_reflection.cc`'s
+  `Reflection::MutableField` and its file-local `AlignTo`, 5 calls of
+  `TcParser`'s methods to `MutableField` (its own) and 3 of `map.cc` to
+  `AlignTo` (its file's) became `ambiguous`, so did 3 calls of `Reflection`'s
+  methods to `GetRepeatedPtrField` (`message.h` and a specialization in the
+  `.cc`, one class). Found by reading the links T-0143 lost. Preferring the
+  caller's class, then its file, among the candidates would link them.
 - **A gtest wrapper is known by its name alone.** [T-0144] (protobuf, sample host,
   2026-12-02, T-0117) The C++ query takes an upper-case macro named `TEST`,
   `TEST_F` or `TEST_P`, alone or after an underscore, for a test
@@ -392,6 +388,24 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 Settled by tickets (2026-12-08):
 
+- **34 of protobuf's gtest tests are behind a macro only a preprocessor
+  reads.** [T-0143] (protobuf, sample host, 2026-12-03, T-0115) Of its 4950 tests
+  (4876 gtest, 74 wrapped), 4916 are functions `Suite.Name`. 32 are in an
+  error node that opens at a macro whose argument is a type or a statement:
+  `text_format_unittest.cc`'s `EXPECT_BOOL_FIELD(bool, true, "true");` (28),
+  `conformance/test_environment_test.cc`'s `EXPECT_DEATH(.. env({}), ..)`
+  (3), `extension_set_unittest.cc`'s
+  `TEST_REPEATED_EXTENSIONS_SPACE_USED(int32, ..)` (1); 2 are written in a
+  `#define`'s body (`testing/protobuf_test_test.cc`). Their calls are their
+  file's or the enclosing definition's. Found by finding the ERROR node that
+  holds each unread test. Expanding the host's own macros, a preprocessor's
+  pass, would read them; erasing a statement-like macro call would read the
+  32. Since T-0143, a file with an error node has its statement-like macro
+  calls (`NAME(..);` after a statement or an `#include`) that do not parse
+  alone in a body erased, lines kept: the 32 are read, with 18 definitions of
+  `generated_message_reflection.cc` a false function `HANDLE_TYPE` held; the
+  files with an error node 331 -> 318. The 2 in a `#define`'s body stay a
+  preprocessor's.
 - **A Go send on an interface is linked by its name alone.** [T-0128] (gitea, sample
   host, 2026-12-03, T-0119) T-0119 links a send by its receiver's type, but
   an interface's method specs are no nodes (T-0031: each would make its
