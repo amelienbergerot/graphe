@@ -526,6 +526,21 @@ def test_a_php_function_its_classes_methods_and_top_level_calls():
                     ("send", "__construct", 6, init), ("send", "make", 6, init), ("send", "go", 6, init)}
 
 
+def test_a_php_class_named_readonly_is_read():
+    """protobuf (T-0145): `class readonly` (a keyword since PHP 8.1, which the grammar rejects as a name) was skipped;
+    it is a class of that name, its method and uses read. `readonly class C` stays a class `C`."""
+    definitions, uses = _read(PHP, "Previous/readonly.php", """\
+        <?php
+        class readonly extends \\Google\\Message
+        {
+            public function __construct($data = NULL) { parent::__construct($data); }
+        }
+        readonly class Point {}
+        """)
+    assert definitions == {("class", "readonly", 2), ("method", "readonly.__construct", 4), ("class", "Point", 6)}
+    assert uses == {("reference", "Message", 2, "readonly"), ("send", "__construct", 4, "readonly.__construct")}
+
+
 def test_a_swift_type_its_methods_and_its_calls():
     """libsignal (T-0037): a class, a struct, an enum, an actor and a protocol are classes; `init` is the method
     `C.init`, a computed property `p` the method `C.p`; `b()` is a call, `x.c()`, `y?.z()` and `.make()` are sends; a call to a capitalised name, `C(..)`,
@@ -1193,6 +1208,23 @@ def test_a_php_bare_call_is_linked_to_a_function_only_and_a_send_to_a_method_onl
     assert verdicts == {"count": "external", "$f->count": "ours?", "pack": "ours?", "$f->pack": "ours?"}
 
 
+def test_a_php_name_is_linked_whatever_its_case(tmp_path: Path):
+    """T-0145: PHP's function, method and class names are case-insensitive: `Lire()` calls `lire`, `$x->GetNom()`
+    `getNom`, `new carte` and `Carte::Creer()` reach `Carte`; a variable's case is no concern of the links."""
+    project = Project(tmp_path, {
+        "a.php": """\
+            <?php
+            class Carte { function getNom() {} static function creer() {} }
+            function lire() {}
+            function f($x) { Lire(); $x->GetNom(); new carte(); CARTE::Creer(); }
+            """,
+    })
+    php = generic.contribute(PHP, project)
+    links = {(e["target"], e["relation"]) for e in php["links"] if e["relation"] != "contains"}
+    assert links == {("a_php_lire", "calls"), ("a_php_carte_getnom", "calls"), ("a_php_carte", "references"),
+                     ("a_php_carte_creer", "calls")}
+
+
 def test_a_php_caught_type_is_a_reference_to_its_class(tmp_path: Path):
     """4cast: its 3 `catch (ErreurAmont $e)` were not among `ErreurAmont`'s users; a caught type, alone, qualified or
     in a union, is a reference by the last name, as `new C`."""
@@ -1243,7 +1275,8 @@ def test_a_php_case_is_an_action_owning_its_calls_an_empty_one_dispatching_to_th
                 case 'deux':
                 case 'deux': break;
                 case 'vide':
-                case "pas_une": break;
+                case "double": break;
+                case "pas$une": gz_lire(3); break;
                 case 'défi':
                 default: break;
             }
@@ -1253,11 +1286,11 @@ def test_a_php_case_is_an_action_owning_its_calls_an_empty_one_dispatching_to_th
     php = generic.contribute(PHP, project)
     actions = {n["id"]: (n["label"], n["name"]) for n in php["nodes"] if n["kind"] == "action"}
     f = "web_api_php"
-    # an empty case leads to the next case only (not past `case "x":`, `default:` or into the next switch); a case in
-    # an action's nested switch is none, its calls the action's
+    # an empty case leads to the next case only (not past `default:` or into the next switch); a case in an action's
+    # nested switch is none, its calls the action's; `case "x":` is one too (T-0145), not a string with a variable
     assert actions == {f"{f}_action_liste": ("liste", "liste"), f"{f}_action_relister": ("relister", "relister"),
                        f"{f}_action_noter": ("noter", "noter"), f"{f}_action_vide": ("vide", "vide"),
-                       f"{f}_action_deux": ("deux", "deux"),
+                       f"{f}_action_deux": ("deux", "deux"), f"{f}_action_double": ("double", "double"),
                        f"{f}_action_défi": ("défi", "défi"), f"{f}_action_apres": ("apres", "apres")}
     links = {(e["source"], e["target"], e["relation"], e["confidence"]) for e in php["links"]}
     assert (f, f"{f}_action_liste", "contains", "EXTRACTED") in links
@@ -1265,7 +1298,8 @@ def test_a_php_case_is_an_action_owning_its_calls_an_empty_one_dispatching_to_th
     assert {(s, t, r) for s, t, r, _ in links if r != "contains"} == {
         (f"{f}_gz_lire", f"{f}_gz_valider", "calls"), (f"{f}_gz_noter", f"{f}_gz_valider", "calls"),
         (f"{f}_action_liste", f"{f}_action_relister", "dispatches"), (f"{f}_action_relister", f"{f}_gz_lire", "calls"),
-        (f"{f}_action_noter", f"{f}_gz_noter", "calls"), (f"{f}_action_apres", f"{f}_gz_lire", "calls")}
+        (f"{f}_action_noter", f"{f}_gz_noter", "calls"), (f"{f}_action_vide", f"{f}_action_double", "dispatches"),
+        (f, f"{f}_gz_lire", "calls"), (f"{f}_action_apres", f"{f}_gz_lire", "calls")}
 
 
 def test_a_file_is_generated_when_its_leading_comments_carry_a_known_marker():
