@@ -71,7 +71,8 @@ SCOPES = {"source_file", "function_declaration", "method_declaration", "func_lit
           "if_statement", "for_statement", "expression_switch_statement", "type_switch_statement", "select_statement",
           "expression_case", "type_case", "default_case", "communication_case", "method_elem"}
 READ = ("package_clause", "import_spec", "type_alias", "function_declaration", "method_declaration", "type_spec",
-        "call_expression", "type_conversion_expression", "composite_literal", "field_declaration", "type_elem", *DECLARING)
+        "call_expression", "type_conversion_expression", "composite_literal", "field_declaration", "type_elem",
+        *DECLARING)
 QUERY = tree_sitter.Query(GRAMMAR, "[" + " ".join(f"({t})" for t in READ) + "] @node")
 
 
@@ -90,6 +91,19 @@ class Use(NamedTuple):
     on: str | None = None  # the name it is sent on (`x` of `x.F()`, `pkg` of `pkg.T{}`), unless a local variable's
     local: bool = False  # a bare call to a local variable (`fn()`)
     receiver: tuple | None = None  # a send's receiver as an expression (`_expression`), None if unknown
+
+
+class Interface(NamedTuple):
+    """A host interface's method set (T-0150: `contribute`'s `interface`)."""
+    names: dict[str, list[tuple[str, str, str]]]  # a method's name -> the host interfaces that declare it
+    outside: bool  # an interface outside the host is embedded: its names unread
+    unknown: bool  # an embedded type is unknown, or no interface (a constraint's)
+
+
+class Depth(NamedTuple):
+    """One depth of Go's selector rule over a type's embedded fields (T-0150: `contribute`'s `embedding`)."""
+    types: dict[tuple[str, str, str], bool]  # its host types -> reached by several paths (their names ambiguous there)
+    outside: bool  # a type outside the host is at this depth: it may hold any name
 
 
 # T-0119: a type as a file writes it: (`pkg` or None, `T`) for `T`, `*pkg.T`, `T[K]`; ("func",) for a function type;
@@ -143,6 +157,14 @@ def _type_name(t: tree_sitter.Node | None) -> tuple[str | None, tree_sitter.Node
         package = t.child_by_field_name("package")
         return (_text(package) if package is not None else None), t.child_by_field_name("name")
     return None, t if t is not None and t.type == "type_identifier" else None
+
+
+def _embedded(t: tree_sitter.Node | None) -> tuple | None:
+    """An embedded field's or interface's type as a `reference` use: `T`, `*T`, `pkg.T`; None for a generic one."""
+    if t is not None and t.type == "pointer_type":
+        t = t.named_children[0] if t.named_children else None
+    on, t = _type_name(t) if t is not None and t.type != "generic_type" else (None, None)
+    return ("reference", t, on) if t is not None else None
 
 
 def _type(t: tree_sitter.Node | None) -> tuple | None:
@@ -282,14 +304,11 @@ def read(file: str, source: bytes) -> File:
         elif kind == "composite_literal":
             on, t = _type_name(node.child_by_field_name("type"))
             used = ("reference", t, on) if t is not None else None
-        elif kind == "field_declaration" and node.child_by_field_name("name") is None or \
-                kind == "type_elem" and node.parent.type == "interface_type" and len(node.named_children) == 1:
-            # an embedded field, an embedded interface (T-0149; a type argument `[int]` is a `type_elem` too)
-            t = node.child_by_field_name("type") if kind == "field_declaration" else node.named_children[0]
-            if t is not None and t.type == "pointer_type":
-                t = t.named_children[0] if t.named_children else None
-            on, t = _type_name(t) if t is not None and t.type != "generic_type" else (None, None)
-            used = ("reference", t, on) if t is not None else None
+        elif kind == "field_declaration" and node.child_by_field_name("name") is None:  # an embedded field
+            used = _embedded(node.child_by_field_name("type"))
+        elif kind == "type_elem" and node.parent.type == "interface_type" and len(node.named_children) == 1:
+            # an embedded interface (T-0149; a type argument `[int]` is a `type_elem` too)
+            used = _embedded(node.named_children[0])
         if used and used[1] is not None and not used[1].is_missing:
             role, name_node, on = used
             text = re.sub(r"\s+", "", source[node.start_byte:name_node.end_byte].decode("utf-8", "replace"))[:60]
@@ -530,44 +549,63 @@ def contribute(project) -> dict:
         key = alias_end((*scope[on], name)) if scope[on] else None
         return OUTSIDE if key is None else ("host", *key) if key in kinds else None
 
+    @functools.cache
+    def interface(key: tuple[str, str, str]) -> Interface:
+        """An interface's method set, its embedded interfaces' included: a union, all at its depth as Go's."""
+        names, outside, unknown, closure = defaultdict(list), False, False, [key]
+        for k in closure:  # breadth first, each interface once
+            for name in specs.get(k, ()):
+                names[name].append(k)
+            fi, bases = embedded.get(k, (0, []))
+            for b in (typed(b, fi) for b in bases):
+                if b == OUTSIDE:
+                    outside = True
+                elif not b or b[0] != "host" or kinds.get(b[1:]) != "interface":
+                    unknown = True
+                elif b[1:] not in closure:
+                    closure.append(b[1:])
+        return Interface(names, outside, unknown)
+
     def embedding(key: tuple[str, str, str]):
-        """T-0150: the one walk of Go's selector rule over a host type's embedded fields (an interface's embedded
-        interfaces too), level by level from the type itself: each depth's host types, each with how many paths reach
-        it (2 for several: its names are then ambiguous there), and whether a type outside the host, or an unknown one,
-        is embedded at that depth. A type reached at a shallower depth is not walked again (its names are shadowed).
-        shortcut: an interface's embedded interfaces are one level below it, where Go puts their methods at its depth,
-        and one reached by two paths counts twice, where an interface's method set is a union (`implementing` takes it
-        whole, `member` does not); to merge them in `member` if a host's sends on an interface's names stay ambiguous."""
-        level, outside, unknown, seen = {key: 1}, False, False, {key}
-        while level or outside or unknown:
-            yield level, outside, unknown
-            deeper, outside, unknown = {}, False, False
-            for k, n in level.items():
-                fi, bases = embedded.get(k, (0, []))
+        """T-0150: the one walk of Go's selector rule over a host type's embedded fields, level by level from the type
+        itself (a `Depth` each). A type reached at a shallower depth is not walked again (its names are shadowed); an
+        interface not at all: its embedded interfaces' methods are its own, at its depth (`interface`)."""
+        level, outside, seen = {key: False}, False, {key}
+        while level or outside:
+            for k in level:
+                outside |= kinds.get(k) == "interface" and interface(k).outside
+            yield Depth(level, outside)
+            deeper, outside = {}, False
+            for k, several in level.items():
+                fi, bases = embedded.get(k, (0, [])) if kinds.get(k) != "interface" else (0, [])
                 for b in (typed(b, fi) for b in bases):
                     if b == OUTSIDE:
                         outside = True
-                    elif not b or b[0] != "host":
-                        unknown = True
-                    elif b[1:] not in seen:
-                        deeper[b[1:]] = min(2, deeper.get(b[1:], 0) + n)
+                    elif b and b[0] == "host" and b[1:] not in seen:
+                        deeper[b[1:]] = several or b[1:] in deeper
             seen.update(deeper)
             level = deeper
 
+    def own(key: tuple[str, str, str], name: str) -> tuple | None:
+        """What `name` is on the host type `key` itself, nothing promoted: ("method", ids, results), an interface's
+        spec too, its embedded interfaces' included (T-0128), or ("field", type); or None."""
+        declaring = interface(key).names.get(name, []) if kinds.get(key) == "interface" else [key]
+        if ids := [i for folder, clause, cls in declaring for i in methods.get((folder, clause, f"{cls}.{name}"), [])]:
+            folder, clause, cls = declaring[0]
+            return "method", ids, results.get((folder, clause, f"{cls}.{name}"))
+        fi, names = fields.get(key, (0, {}))
+        return ("field", typed(names[name], fi)) if name in names else None
+
     def member(t: tuple, name: str) -> tuple | None:
-        """What `name` is on the host type `t`: ("method", ids, results), an interface's spec too (T-0128), or
-        ("field", type), on it or promoted from an embedded field, the shallowest as Go's (`embedding`); OUTSIDE when
-        only a type outside the host may promote it; or None (several at one depth, or none)."""
-        for level, outside, _ in embedding(t[1:]):
-            found = []
-            for (folder, clause, cls), n in level.items():
-                if ids := methods.get((folder, clause, f"{cls}.{name}")):
-                    found += [("method", ids, results.get((folder, clause, f"{cls}.{name}")))] * n
-                elif name in (own := fields.get((folder, clause, cls), (0, {})))[1]:
-                    found += [("field", typed(own[1][name], own[0]))] * n
+        """What `name` is on the host type `t` (`own`), or promoted from an embedded field, the shallowest as Go's
+        (`embedding`); OUTSIDE when only a type outside the host may promote it; or None (several at one depth, or
+        none)."""
+        for depth in embedding(t[1:]):
+            found = [(what, several) for key, several in depth.types.items() if (what := own(key, name))]
             if found:
-                return found[0] if len(found) == 1 else None
-            if outside:  # a type outside the host at this depth may have it
+                (what, several), *others = found
+                return None if others or several else what
+            if depth.outside:  # a type outside the host at this depth may have it
                 return OUTSIDE
         return None
 
@@ -633,35 +671,36 @@ def contribute(project) -> dict:
         return t
 
     def method_set(key: tuple[str, str, str]) -> set[str] | None:
-        """An interface's method names, its embedded host interfaces' included (`embedding`), a union as Go's; None
-        when one embedded is unknown.
+        """An interface's method names, its embedded host interfaces' included (`interface`); None when one embedded is
+        unknown.
         shortcut: an embedded interface outside the host (`error`, `io.Closer`, `context.Context`) is left out, its
         names unread, so a type with the host's names alone implements it; to read the module cache if a host's
         `overrides` mislead."""
-        names = set()
-        for level, _, unknown in embedding(key):
-            if unknown or any(kinds.get(k) != "interface" for k in level):
-                return None
-            names.update(name for k in level for name in specs.get(k, ()))
-        return names
+        names, _, unknown = interface(key)
+        return None if unknown else set(names)
 
     def implementing(key: tuple[str, str, str]) -> dict[str, list[str]]:
         """A type's methods by name, pointer or value receiver alike: its own, and those promoted from its embedded host
         types by Go's selector rule (`embedding`: the shallowest wins, two at one depth leave the name out, a field
-        hides a method); an embedded host interface's by name, no method of ours (no id: a spec overrides nothing)."""
+        hides a method); an embedded host interface's by name, no method of ours (no id: a spec overrides nothing).
+        Nothing deeper than a type outside the host, which may hold any name, as `member`'s. shortcut: a host method at
+        its depth is kept, though the outside type may hold its name too (Go's: ambiguous); to read the module cache if
+        a host's `overrides` mislead."""
         found: dict[str, list[str] | None] = {}  # None: a field, or several at one depth
-        for level, _, _ in embedding(key):
-            here: dict[str, list] = defaultdict(list)
-            for k, n in level.items():
+        for depth in embedding(key):
+            here: dict[str, list[tuple[list[str] | None, bool]]] = defaultdict(list)  # (its ids, several paths)
+            for k, several in depth.types.items():
                 for name, ids in declared_methods.get(k, {}).items():
-                    here[name] += [ids] * n
-                # an interface's method set is a union, all at its depth (its own embedded ones walked below add none)
-                for name in (method_set(k) or specs.get(k, ())) if kinds.get(k) == "interface" else ():
-                    here[name] += [[]] * n
+                    here[name].append((ids, several))
+                for name in interface(k).names if kinds.get(k) == "interface" else ():
+                    here[name].append(([], several))
                 for name in fields.get(k, (0, {}))[1]:
-                    here[name] += [None] * n
+                    here[name].append((None, several))
             for name, candidates in here.items():
-                found.setdefault(name, candidates[0] if len(candidates) == 1 else None)
+                (ids, several), *others = candidates
+                found.setdefault(name, None if others or several else ids)
+            if depth.outside:
+                break
         return {name: ids for name, ids in found.items() if ids is not None}
 
     # T-0128: a type implements an interface when its methods hold the interface's method set (Go's are implicit), and

@@ -556,8 +556,9 @@ JVM = Language("java", {**JAVA.grammars, **KOTLIN.grammars}, JAVA.common | KOTLI
 # forms a name takes are spelled out: wrapped in pointers or a reference (`char** f()`, `T& C::m()`), qualified up
 # to 8 levels (`::ns::C::m`, `_CPP_QUALIFIED`), the class the innermost scope (`C<T>::m` too). A prototype
 # (`int f(int);`, a method declared in its class) and a declaration without a body (`class C;`, `= default`) are not
-# captured: each would make a name ambiguous between the `.h` and the file that defines it. shortcut: a scope is taken for a class, so
-# `void internal::Helper() {}` is the method `internal.Helper`; to tell a namespace from a class if a host needs it.
+# captured: each would make a name ambiguous between the `.h` and the file that defines it. shortcut: a scope is taken
+# for a class, so `void internal::Helper() {}` is the method `internal.Helper`; to tell a namespace from a class if a
+# host needs it.
 _C_DECLARATOR = ("[{f} (pointer_declarator declarator: {f}) (pointer_declarator declarator: (pointer_declarator "
                  "declarator: {f})){ref}]")
 _C_DEFINITIONS = """
@@ -868,6 +869,11 @@ def _read_file(language: Language, root: Path, rel: str) -> tuple[list[Definitio
         return None
 
 
+def _class_name(whole: str) -> str:
+    """The class a member's whole name is in: `Outer.Inner` of `Outer.Inner.m`."""
+    return whole.rsplit(".", 1)[0]
+
+
 def _imports(language: Language, file: str) -> bool:
     """T-0140: whether the query of a file captures `@import` (Kotlin's, not Java's): its references are `_seen`."""
     query = _query(*_grammar(language, file))
@@ -996,7 +1002,7 @@ def contribute(language: Language, project) -> dict:
                 (classes if d.kind == "class" else callables)[fold(bare)].append(held[d])
             if d.kind == "class" and not d.extension and not d.outside:  # Java's anonymous `Runnable` is no host's
                 declared.add(fold(d.name.rsplit(".", 1)[-1]))
-            cls = d.name.rsplit(".", 1)[0] if d.kind in ("method", "abstract") else None
+            cls = _class_name(d.name) if d.kind in ("method", "abstract") else None
             # an anonymous `Retriever`'s `get` is no `Retriever.get()` (T-0103), a nested `check` no `C.check()` (T-0104)
             if cls and cls not in anonymous and not d.local:
                 methods[tuple(map(fold, d.name.rsplit(".", 2)[-2:]))].append(held[d])
@@ -1014,11 +1020,20 @@ def contribute(language: Language, project) -> dict:
     # anywhere, its scope unread, preferred in its file only (T-0148); to read the enclosing function's if a host's
     # nested names make its calls ambiguous.
     local_ids = {i for *_, held, _ in files for d, i in held.items() if d.local}
-    # T-0148: a method's id -> its class's whole name (`home`: a nested function's too, `member`: a member's only)
-    home = {i: fold(d.name.rsplit(".", 1)[0]) for *_, held, _ in files for d, i in held.items()
-            if d.kind in ("method", "abstract")}
-    member = {i: c for i, c in home.items() if i not in local_ids}
-    place = {n["id"]: n["source_file"] for n in nodes}
+    # T-0148: a method's id -> its class's whole name, a nested function's too (`class_of`), a member's only
+    # (`member_of`); a node's id -> its file
+    class_of = {i: fold(_class_name(d.name)) for *_, held, _ in files for d, i in held.items()
+                if d.kind in ("method", "abstract")}
+    member_of = {i: c for i, c in class_of.items() if i not in local_ids}
+    file_of = {n["id"]: n["source_file"] for n in nodes}
+
+    def caller_class(caller: Definition | None) -> str | None:
+        """T-0148: the class a bare call is made in, folded: a class's body its class, a method's its class, a gtest
+        test's (`S.A`) its suite; None in a file's body, an action's or a function's."""
+        if caller is None or caller.kind == "action" or caller.kind != "class" and "." not in caller.name:
+            return None
+        return fold(caller.name if caller.kind == "class" else _class_name(caller.name))
+
     declarations = {n["id"] for n in nodes if n["kind"] == "abstract"}
     # T-0081: a method overrides the declaration of its name in its class (Swift's protocol extension) or in a class
     # its base list names, when there is one: its class by its whole name (its bases gathered from all its files,
@@ -1071,17 +1086,17 @@ def contribute(language: Language, project) -> dict:
                 if u.kind == "send":
                     ours = [t for t in ours if t not in local_ids]
                 ours = named or ours
-                # T-0148: a bare call prefers its caller's class (a method's, a gtest test's suite), then its caller's
-                # file's functions and the methods of its class or of a class enclosing it, each when it leaves one.
+                # T-0148: a bare call prefers its caller's class (a method's, a gtest test's suite, a class's own body),
+                # then its caller's file's functions and the methods of its class or of a class enclosing it, each when
+                # it leaves one. It runs before T-0081's tie below, so it may move a call T-0081 linked to a declaration.
                 # shortcut: its class's methods by name, a Rust `impl`'s too, though a Rust bare call reaches no
-                # method (a closure parameter `context()`); to tell the methods a bare call can reach if a host's suffer.
+                # method (a closure parameter `context()`); to tell the methods a bare call can reach if a host's
+                # suffer.
                 if u.kind == "call":
-                    by = u.owner
-                    mine = fold(by.name) if by and by.kind == "class" else fold(by.name.rsplit(".", 1)[0]) \
-                        if by and by.kind != "action" and "." in by.name else None
-                    ours = [t for t in ours if mine and member.get(t) == mine] or ours
-                    ours = [t for t in ours if place[t] == rel and (t not in home or mine and (
-                        mine == home[t] or mine.startswith(home[t] + ".")))] or ours
+                    caller_cls = caller_class(u.owner)
+                    ours = [t for t in ours if caller_cls and member_of.get(t) == caller_cls] or ours
+                    ours = [t for t in ours if file_of[t] == rel and (t not in class_of or caller_cls and (
+                        caller_cls == class_of[t] or caller_cls.startswith(class_of[t] + ".")))] or ours
                 # T-0081: a declaration settles a tie only: several definitions that all override it, or none
                 concrete = [t for t in ours if t not in declarations]
                 shared = [t for t in ours if t in declarations and all(t in overrides[c] for c in concrete)]

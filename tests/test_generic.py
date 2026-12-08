@@ -1238,7 +1238,8 @@ def test_a_bare_call_goes_to_its_classs_override_before_the_declaration(tmp_path
     override (T-0081), which a call from elsewhere still reaches."""
     project = Project(tmp_path, {
         "src/Shape.java": "abstract class Shape { abstract double area(); }\n",
-        "src/Circle.java": "class Circle extends Shape { double area() { return 1; } double twice() { return area(); } }\n",
+        "src/Circle.java":
+            "class Circle extends Shape { double area() { return 1; } double twice() { return area(); } }\n",
         "src/Square.java": "class Square extends Shape { double area() { return 2; } }\n",
         "src/Use.java": "class Use { double use() { return area(); } }\n",
     })
