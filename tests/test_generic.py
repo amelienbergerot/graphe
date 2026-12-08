@@ -860,27 +860,44 @@ def test_a_kotlin_call_to_a_java_method_is_linked_and_the_reverse(tmp_path: Path
         ("src_foo_java_foo_usekotlin", "src_foo_kt_fromkotlin", "calls")}
 
 
-def test_a_kotlin_standard_type_is_no_reference_to_a_java_class_of_its_name(tmp_path: Path):
-    """libsignal (T-0108): Kotlin's bare `ByteArray(32)` and `Pair(1, 2)` are the standard library's, not its Java
-    `zkgroup.internal.ByteArray`; Java's `new ByteArray()` is, and so are a Kotlin supertype (`DonationPermit.kt`'s) and
-    a qualified call, which name the type, and a call to a type the list lacks."""
+def test_a_kotlin_file_references_the_host_s_classes_it_sees_only(tmp_path: Path):
+    """libsignal (T-0108, T-0140): a Kotlin file sees a class of the host it imports (by its alias too), of its own
+    package (Java's too), of its file or of a star import's package; any other name is the standard library's or a library's, bare, qualified
+    (`kotlin.ByteArray(1)`, `Map.Entry`) or a supertype: its Java `zkgroup.internal.ByteArray` is no `ByteArray(32)`'s.
+    Java's `new ByteArray()` stays linked by name."""
     project = Project(tmp_path, {
-        "src/ByteArray.java": "class ByteArray {}\nclass Pair {}\nclass Other {}\n",
-        "src/Use.java": "class Use { void m() { new ByteArray(); } }\n",
+        "src/ByteArray.java": "package z.internal;\nclass ByteArray {}\nclass Exception {}\nclass Entry {}\n",
+        "src/Use.java": "package z.use;\nclass Use { void m() { new ByteArray(); } }\n",
+        "src/Pair.kt": "package z.kt\nclass Pair\nclass Outer {\n    class Inner\n}\nclass Same\n",
         "src/Use.kt": """\
+            package z.app
+
+            import z.kt.Pair
+            import z.kt.Outer
+            import z.internal.ByteArray as SignalByteArray
+
             fun k() {
                 ByteArray(32)
                 Pair(1, 2)
-                Other()
+                SignalByteArray(1)
+                Exception("e")
+                Outer.Inner()
+                Local()
             }
-            fun q() { a.b.ByteArray(1) }
-            class K : ByteArray()
+            fun q() { kotlin.ByteArray(1) }
+            fun p() { z.internal.ByteArray(1) }
+            class K : Exception(), Map.Entry<Int, Int>
+            class Local
             """,
+        "src/Same.kt": "package z.kt\nfun s() { Same() }\n",
+        "src/Star.kt": "package z.star\nimport z.kt.*\nfun t() { Pair(1, 2) }\n",
     })
     jvm = generic.contribute(JVM, project)
     assert {(e["source"], e["target"]) for e in jvm["links"] if e["relation"] == "references"} == {
-        ("src_use_java_use_m", "src_bytearray_java_bytearray"), ("src_use_kt_k", "src_bytearray_java_other"),
-        ("src_use_kt_q", "src_bytearray_java_bytearray"), ("src_use_kt_k_2", "src_bytearray_java_bytearray")}
+        ("src_use_java_use_m", "src_bytearray_java_bytearray"), ("src_use_kt_k", "src_pair_kt_pair"),
+        ("src_use_kt_k", "src_bytearray_java_bytearray"), ("src_use_kt_k", "src_pair_kt_outer_inner"),
+        ("src_use_kt_k", "src_use_kt_local"), ("src_use_kt_p", "src_bytearray_java_bytearray"),
+        ("src_same_kt_s", "src_pair_kt_same"), ("src_star_kt_t", "src_pair_kt_pair")}
 
 
 def test_two_nested_builders_of_one_file_are_two_nodes_and_a_call_both_define_is_ambiguous(tmp_path: Path):
