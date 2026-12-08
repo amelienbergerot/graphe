@@ -71,18 +71,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Decided (triage, 2026-12-08, `ready-for-agent`): a node per declaration;
   the design (ids, the pick among overloads, `explain` of a group) as an
   ADR 0003 amendment first, then a Contract section and a minor bump.
-- **A Ruby bare call to a name the host defines at runtime goes to a namesake.** [T-0152] (rails
-  and httparty, sample hosts, 2026-12-08, T-0151) Reading T-0151's links: an
-  rspec `let(:encoding)` called bare goes to `Decompressor.encoding` (an
-  `attr_reader`), a fixture accessor `taggings(:godfather)` to
-  `QueryLogs.taggings`, `day` (`define_method(method)` in a `%w(..).each`)
-  to `TimeWithZone.day`; found by reading the caller's file. `let` and
-  `subject` could be definitions as T-0151's macros, a fixture accessor
-  one of its test class; a computed name has none, its call to leave
-  unlinked when its one candidate is in another class and file, or to
-  keep as a shortcut. Not measured yet. Decided (triage, 2026-12-08,
-  `ready-for-agent`): `let`, `let!` and `subject` with a symbol define
-  it; fixture accessors and computed names stay a shortcut.
 - **How right the graph is, nobody measures: neither its false links nor
   its missed ones.** (All hosts, the user's request, 2026-12-07) A
   direction: a benchmark that gives, per reader and per relation (`calls`,
@@ -456,6 +444,24 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 Settled by tickets (2026-12-08):
 
+- **A Ruby bare call to a name the host defines at runtime goes to a namesake.** [T-0152] (rails
+  and httparty, sample hosts, 2026-12-08, T-0151) Reading T-0151's links: an
+  rspec `let(:encoding)` called bare goes to `Decompressor.encoding` (an
+  `attr_reader`), a fixture accessor `taggings(:godfather)` to
+  `QueryLogs.taggings`, `day` (`define_method(method)` in a `%w(..).each`)
+  to `TimeWithZone.day`; found by reading the caller's file. `let` and
+  `subject` could be definitions as T-0151's macros, a fixture accessor
+  one of its test class; a computed name has none, its call to leave
+  unlinked when its one candidate is in another class and file, or to
+  keep as a shortcut. Not measured yet. Decided (triage, 2026-12-08,
+  `ready-for-agent`): `let`, `let!` and `subject` with a symbol define
+  it; fixture accessors and computed names stay a shortcut.
+  Settled by T-0152 (2026-12-08, 93d6b7b): `let(:x)`, `let!(:x)` and
+  `subject(:x)` define a function `x`, `@local`, which a bare call reaches
+  from its own file only (a Swift nested function likewise). httparty: 95
+  functions, 131 `calls` gained, its 14 spec calls to a `lib/` namesake
+  (`encoding`) now to their `let`. Left as a shortcut, rails unchanged: a
+  fixture accessor (`taggings`) and a computed name (`day`).
 - **A Ruby method a macro defines is no node, so a bare call to it goes to a namesake.** [T-0151] (rails and
   protobuf, sample hosts, 2026-12-08, T-0137) Reading T-0137's new links: a
   bare `coder` (`attr_reader :subtype, :coder`) goes to `YAMLColumn.coder`,
