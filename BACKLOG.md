@@ -22,6 +22,9 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   and compared with the query's (the file nodes cover the files with a
   reader only); the graph stamped with the build's start time. The write is
   atomic already (`_write`), but no lock keeps two builds apart.
+  Decided (triage, 2026-12-08, `ready-for-agent`): the listing's hash in
+  `graphe.json`, and the graph stamped with the build's start time; a
+  content change keeping its mtime and the lock stay out.
 - **Checking out a branch runs the Python its graphe.toml declares.** [T-0154]
   (graphe, a review the user passed on, 2026-12-08) The review saw a risk for a CI on
   outside contributions. Closer: `graphe install`'s hooks build on
@@ -32,6 +35,10 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   likewise. To weigh: an extension run once its path and hash are approved
   outside the repository, a switch to build without extensions, the hooks
   taking it; ADR 0001.
+  Decided (triage, 2026-12-08, `ready-for-agent`): trust per extension,
+  its path and hash approved by `graphe trust` alone, kept under the git
+  common directory; an unapproved one skipped and named on stderr and in
+  REPORT.md. The hash covers the declared file, not what it imports.
 - **A file a reader skips is named on stderr only.** [T-0155] (graphe, a review the user passed on, 2026-12-08)
   ktor's 84 Kotlin files skipped,
   guava's 13 Java, okio's 5, moshi's 2: none in REPORT.md (checked on
@@ -40,6 +47,8 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   saying the file was skipped. To weigh: the skipped files and their reason
   in `graphe.json` and REPORT.md, `explain` telling a name found in a
   skipped file.
+  Decided (triage, 2026-12-08, `ready-for-agent`): the first two; the
+  error nodes of a `tolerant` language not counted yet.
 - **Whether the graph makes an agent's work better is not measured.** [T-0156]
   (graphe, a review the user passed on, 2026-12-08) README compares one `explain` with
   one grep; `scripts/agent_usage.py` (T-0123) counts how agents consult
@@ -48,6 +57,8 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   with and without graphe, measuring success, broken tests, regressions,
   tokens, time, tool calls. To weigh: the tasks (the sample hosts' merged
   pull requests replayed from their parent), the runs per task, the cost.
+  Triage (2026-12-08): `ready-for-human`, the tasks, agent, runs and
+  budget being the user's choice.
 - **A file's definitions of one kind and name are one node: overloads, impl blocks.** [T-0157]
   (graphe, a review the user passed on, 2026-12-08) ADR 0003's rule: Java's overloads,
   Rust's `struct T` and its `impl`s are one node, its line the first one's.
@@ -57,6 +68,9 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   overloads apart. The review: a node per physical declaration, grouped
   under their name. To weigh: the ids moved (a Contract section), how a
   call picks an overload without types, the nodes added on guava.
+  Decided (triage, 2026-12-08, `ready-for-agent`): a node per declaration;
+  the design (ids, the pick among overloads, `explain` of a group) as an
+  ADR 0003 amendment first, then a Contract section and a minor bump.
 - **A Ruby bare call to a name the host defines at runtime goes to a namesake.** [T-0152] (rails
   and httparty, sample hosts, 2026-12-08, T-0151) Reading T-0151's links: an
   rspec `let(:encoding)` called bare goes to `Decompressor.encoding` (an
@@ -66,7 +80,9 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `subject` could be definitions as T-0151's macros, a fixture accessor
   one of its test class; a computed name has none, its call to leave
   unlinked when its one candidate is in another class and file, or to
-  keep as a shortcut. Not measured yet. T-0152 `needs-triage`.
+  keep as a shortcut. Not measured yet. Decided (triage, 2026-12-08,
+  `ready-for-agent`): `let`, `let!` and `subject` with a symbol define
+  it; fixture accessors and computed names stay a shortcut.
 - **How right the graph is, nobody measures: neither its false links nor
   its missed ones.** (All hosts, the user's request, 2026-12-07) A
   direction: a benchmark that gives, per reader and per relation (`calls`,
