@@ -10,20 +10,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 ## Open
 
-- **Checking out a branch runs the Python its graphe.toml declares.** [T-0154]
-  (graphe, a review the user passed on, 2026-12-08) The review saw a risk for a CI on
-  outside contributions. Closer: `graphe install`'s hooks build on
-  `post-checkout`, `post-merge`, `post-commit`, `post-rewrite`, and a build
-  runs every `[[extensions]]` the checked-out `graphe.toml` names.
-  Reproduced: a branch declaring an extension that writes `MARKER`, checked
-  out, writes it, silently, in the background; a query on a stale graph
-  likewise. To weigh: an extension run once its path and hash are approved
-  outside the repository, a switch to build without extensions, the hooks
-  taking it; ADR 0001.
-  Decided (triage, 2026-12-08, `ready-for-agent`): trust per extension,
-  its path and hash approved by `graphe trust` alone, kept under the git
-  common directory; an unapproved one skipped and named on stderr and in
-  REPORT.md. The hash covers the declared file, not what it imports.
 - **Whether the graph makes an agent's work better is not measured.** [T-0156]
   (graphe, a review the user passed on, 2026-12-08) README compares one `explain` with
   one grep; `scripts/agent_usage.py` (T-0123) counts how agents consult
@@ -428,6 +414,27 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 Settled by tickets (2026-12-08):
 
+- **Checking out a branch runs the Python its graphe.toml declares.** [T-0154]
+  (graphe, a review the user passed on, 2026-12-08) The review saw a risk for a CI on
+  outside contributions. Closer: `graphe install`'s hooks build on
+  `post-checkout`, `post-merge`, `post-commit`, `post-rewrite`, and a build
+  runs every `[[extensions]]` the checked-out `graphe.toml` names.
+  Reproduced: a branch declaring an extension that writes `MARKER`, checked
+  out, writes it, silently, in the background; a query on a stale graph
+  likewise. To weigh: an extension run once its path and hash are approved
+  outside the repository, a switch to build without extensions, the hooks
+  taking it; ADR 0001.
+  Decided (triage, 2026-12-08, `ready-for-agent`): trust per extension,
+  its path and hash approved by `graphe trust` alone, kept under the git
+  common directory; an unapproved one skipped and named on stderr and in
+  REPORT.md. The hash covers the declared file, not what it imports.
+  Settled by T-0154 (2026-12-08, 18dab10): `graphe trust` approves each
+  declared extension's path and SHA-256, kept in the git common directory;
+  a build, a query's rebuild and the hooks skip one that is not approved
+  as it is, and name it (stderr, `graphe.json`'s `skipped`, REPORT.md).
+  The reproduction (a branch whose extension writes `MARKER`, checked out
+  with the hooks installed) writes nothing. The hash covers the declared
+  file, not the modules it imports.
 - **A file a reader skips is named on stderr only.** [T-0155] (graphe, a review the user passed on, 2026-12-08)
   ktor's 84 Kotlin files skipped,
   guava's 13 Java, okio's 5, moshi's 2: none in REPORT.md (checked on
