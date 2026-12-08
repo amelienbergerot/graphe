@@ -390,6 +390,15 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Go's packages and receivers are read without an index since T-0118 and
   T-0119 (the Go reader, on tree-sitter): on gitea, 76588 sends and calls
   linked for sure, 2592 left by name.
+- **A C++ call qualified four levels deep is no use.** (protobuf, 2026-12-08)
+  Measuring T-0133: `::google::protobuf::Arena::DefaultConstruct<T>(a)`
+  gives no send nor call, where `google::protobuf::Arena::Create<T>(a)`
+  does: the C++ query spells a qualified name three levels deep, and a
+  leading `::` is a level of its own. About 2500 such calls on protobuf
+  (grep), most to namespace functions (`::google::protobuf::internal::
+  TSanWrite`, 1079); their callers lose them in `callers` and `affected`.
+  Found by reading the query, not the graph. A query that takes the
+  innermost `qualified_identifier` at any depth would read them.
 
 ## Settled
 
