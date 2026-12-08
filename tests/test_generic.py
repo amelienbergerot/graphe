@@ -373,8 +373,8 @@ def test_a_cpp_macro_statement_the_grammar_does_not_read_is_erased_and_the_tests
 
 
 def test_cpp_macro_statements_after_an_include_are_erased_as_after_a_statement():
-    """protobuf (T-0143): `ABSL_FLAG(bool, ..);` after an `#include` and after `if (c)` or `} while (0)` is a statement
-    too; the first one kept, its error took the class after it."""
+    """protobuf (T-0143): `ABSL_FLAG(bool, ..);` after an `#include` and after `if (c)` is a statement too; the first
+    one kept, its error took the class after it."""
     definitions, _ = _read(C, "src/analyze_profile_proto_main.cc", """\
         #include "absl/flags/flag.h"
         ABSL_FLAG(bool, all, false, "Print all fields");
