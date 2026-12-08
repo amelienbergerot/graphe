@@ -284,18 +284,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `ProtoAny.unpack` (3 links, 8 sites). Reading the receiver's type would
   drop it. Kotlin's standard types in the other direction are settled
   (T-0108, below).
-- **Kotlin's standard types are a hand-kept list, right or wrong by name
-  alone.** [T-0140] (libsignal and protobuf, sample hosts, 2026-12-02, T-0108) A
-  bare call to a standard type is no reference (`_KT_NOT_STANDARD`: the
-  arrays, `Pair`, `Triple`, `String`, `Char`, `Any`, `Regex`, the ranges).
-  The list errs both ways, unmeasured: none of these occurs on either host.
-  A standard name outside it (`Exception`, `IllegalStateException`,
-  `StringBuilder`, `ArrayList`, `HashMap`, `Result`, `Lazy`) is still
-  referenced when the host has a class of that name. A host's own Kotlin
-  class of a listed name (`Pair`) is no longer referenced by a bare
-  `Pair(..)`. And `kotlin.ByteArray(n)`, qualified, is still a reference.
-  Reading a Kotlin file's imports would settle all three: a name imported
-  from the host is the host's; otherwise it is the standard library's.
 - **A Kotlin extension function of one name on several types is
   ambiguous.** [T-0141] (libsignal, sample host, 2026-11-19, T-0038) Its 40
   `this.toFfiArgType()` (generated test code: `fun MyTestEnum.Unit.toFfiArgType()`
@@ -361,12 +349,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   generic reader never links a call by name across languages (ADR 0003).
   Not a keyed link (the name is translated, not shared as a string); split
   from the entry above, none of the user's hosts has one.
-
-- **PHP's generic reader misses a few uses.** [T-0044, T-0045, T-0145] (4cast,
-  protobuf, 2026-11-20) PHP's names are case-insensitive, the links by the exact name. protobuf's
-  `php/tests/generated_previous/Previous/readonly.php` (`class readonly`, a
-  keyword since PHP 8.1) does not parse: skipped. A router's `case "x":` in
-  double quotes is no action. The `shortcut:`s of docs/readers.md's PHP.
 - **The skill reaches Claude Code alone, and only for the questions it names.**
   [T-0077] (graphe, the user's request, 2026-11-27) Widen when the skill is used, and
   ship it to the other agents (Codex, Cursor, Copilot, Gemini CLI): today a
@@ -439,6 +421,37 @@ Settled by tickets (2026-12-08):
   method overrides, 159 false (xorm's `OrderBy`, `Exist`, `FindAndCount`,
   `GetColumn` to gitea's functions of those names), 2 others false too.
   Left: a spec settles no tie of a send by name, as T-0081's does.
+- **Kotlin's standard types are a hand-kept list, right or wrong by name
+  alone.** [T-0140] (libsignal and protobuf, sample hosts, 2026-12-02, T-0108) A
+  bare call to a standard type is no reference (`_KT_NOT_STANDARD`: the
+  arrays, `Pair`, `Triple`, `String`, `Char`, `Any`, `Regex`, the ranges).
+  The list errs both ways, unmeasured: none of these occurs on either host.
+  A standard name outside it (`Exception`, `IllegalStateException`,
+  `StringBuilder`, `ArrayList`, `HashMap`, `Result`, `Lazy`) is still
+  referenced when the host has a class of that name. A host's own Kotlin
+  class of a listed name (`Pair`) is no longer referenced by a bare
+  `Pair(..)`. And `kotlin.ByteArray(n)`, qualified, is still a reference.
+  Reading a Kotlin file's imports would settle all three: a name imported
+  from the host is the host's; otherwise it is the standard library's.
+  Since T-0140, a Kotlin file references a class of the host it sees
+  only: imported (an alias by its original name), of its own package
+  (Java's too) or a star import's; `Outer.C` if `Outer` is seen, `a.b.C` if
+  a host's class. On libsignal, 2 `references` gained, its supertypes
+  `: SignalByteArray(..)` (`SvrKey`, `UsernameHash`), none lost; on
+  protobuf, 2 false ones lost, its supertypes `Collection<E>` and
+  `Map.Entry<K, V>` to its Java `FieldType.Collection` and
+  `SmallSortedMap.Entry`, none gained; nothing else changed.
+- **PHP's generic reader misses a few uses.** [T-0044, T-0045, T-0145] (4cast,
+  protobuf, 2026-11-20) PHP's names are case-insensitive, the links by the exact name. protobuf's
+  `php/tests/generated_previous/Previous/readonly.php` (`class readonly`, a
+  keyword since PHP 8.1) does not parse: skipped. A router's `case "x":` in
+  double quotes is no action. The `shortcut:`s of docs/readers.md's PHP.
+  Since T-0145, the names are linked whatever their case, `class readonly` is
+  parsed `renamed`, `case "x":` is an action, and the stale `shortcut:` of a
+  caught type (a reference since 964eca9) is gone. On protobuf, `readonly.php`
+  read (3 nodes, 3 links, none lost); the folding moved no site there nor on
+  Grid Zero, whose 8 actions are single-quoted: 4cast's gains, not a sample
+  host, are unmeasured.
 
 - **A Go receiver from an index, a `range` or a type assertion has no type.** [T-0129]
   (gitea, sample host, 2026-12-03, T-0119) `xs[i].m()`, `for _, r := range
