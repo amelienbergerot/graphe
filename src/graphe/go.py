@@ -2,7 +2,9 @@
 selected by one query and read in order, with the scopes the generic reader's captures could not carry.
 
 Its nodes are the generic reader's for Go (T-0031): a function `f`, a method `T.m` by its receiver's type, a class
-per `type` declaration, one node per kind and name in a file. Its links are resolved by Go's own scopes:
+per `type` declaration, one node per kind and name in a file; an interface's method spec is an `abstract` `I.m`
+(T-0128, Java's T-0081), which a method of each type that implements the interface (its method set, by name)
+`overrides`. Its links are resolved by Go's own scopes:
 - a bare call `F()` by the file's package (its folder and its `package` clause), `EXTRACTED`; one it does not define
   (a builtin: `len`, `string(b)`) is `external`;
 - `pkg.F()` and `pkg.T{}` by the file's imports: a host package by its folder (the import path less the module's,
@@ -13,9 +15,9 @@ per `type` declaration, one node per kind and name in a file. Its links are reso
   result, a field, a package variable, and their chains; `m` on that type or promoted from an embedded field,
   `EXTRACTED`; a type outside the host (`t.Run()` on a `testing.T`, `err.Error()`) is `external`; a field of function
   type called (`s.handler()`) is `local`; a slice's, a map's or a channel's element, by an index, a `range` or a type
-  assertion (`xs[i]`, `for _, r := range repos`, `x.(*T)`, T-0129);
-- any other send (an interface's, a receiver of unknown type) by the name alone over the host's functions and methods
-  (`INFERRED`), as the generic reader did.
+  assertion (`xs[i]`, `for _, r := range repos`, `x.(*T)`, T-0129); on an interface, its spec (T-0128);
+- any other send (a receiver of unknown type) by the name alone over the host's functions and methods (`INFERRED`),
+  as the generic reader did.
 
 Grammar 0.25.0 knows neither Go 1.26's `new(expr)` nor generic methods: 47 of gitea's 3199 files, read all the same
 (T-0039). shortcut: a generic method is lost in its error node, its calls its file's; to upgrade the grammar when one
@@ -57,7 +59,7 @@ DECLARING = {"parameter_declaration": "name", "variadic_parameter_declaration": 
              "receive_statement": "left"}
 PARAMETERS = {"parameter_declaration", "variadic_parameter_declaration"}
 # T-0119: the types the resolver tells apart from a host's (`contribute`'s `typed`)
-OUTSIDE, FUNC, ABSTRACT = ("outside",), ("func",), ("abstract",)  # ABSTRACT: an interface's method
+OUTSIDE, FUNC = ("outside",), ("func",)
 BUILTIN_TYPES = frozenset({
     "error", "any", "comparable", "bool", "byte", "rune", "string", "int", "int8", "int16", "int32", "int64", "uint",
     "uint8", "uint16", "uint32", "uint64", "uintptr", "float32", "float64", "complex64", "complex128"})
@@ -230,10 +232,16 @@ def read(file: str, source: bytes) -> File:
                     if not named and typed is not None and len(typed) == 2:  # embedded: its methods promoted
                         embedded[whole].append(typed)
                         fields[whole][typed[1]] = typed
-                # an interface's methods: no node, but they hide what an embedded type outside the host may promote
+                # T-0128: an interface's method specs are `abstract` nodes (Java's, T-0081), an embedded interface its
+                # methods' (a type constraint's union is none)
                 for m in (t.named_children if kinds[whole] == "interface" else ()):
-                    if m.type == "method_elem" and (n := m.child_by_field_name("name")) is not None:
-                        fields[whole][_text(n)] = ABSTRACT
+                    if m.type == "method_elem" and (n := m.child_by_field_name("name")) is not None and not n.is_missing:
+                        spec = Definition("abstract", f"{whole}.{_text(n)}", n.start_point[0] + 1)
+                        definitions.setdefault((spec.kind, spec.name), spec)
+                        results[spec.name] = _results(m)
+                    elif m.type == "type_elem" and len(m.named_children) == 1 and \
+                            (e := _type(m.named_children[0])) is not None and len(e) == 2:
+                        embedded[whole].append(e)
         field = DECLARING.get(kind)
         scope = node if kind == "type_switch_statement" else node.parent if field else None
         while scope is not None and scope.type not in SCOPES:
@@ -402,21 +410,23 @@ def contribute(project) -> dict:
     elsewhere = []  # the methods whose type is in another file: (folder, clause, type, id, file, line)
     for rel, f in zip(rels, results, strict=True):
         fid = node(_id(rel), rel.rsplit("/", 1)[-1], "file", rel, 1, rel)
-        held = {d: node(f"{fid}_{_id(d.name)}", d.name if d.kind == "class" else f"{d.name}()", d.kind, rel, d.line,
-                        d.name) for d in f.definitions}
+        held = {d: node(f"{fid}_abstract_{_id(d.name)}" if d.kind == "abstract" else f"{fid}_{_id(d.name)}",
+                        d.name if d.kind == "class" else f"{d.name}()", d.kind, rel, d.line, d.name)
+                for d in f.definitions}
         in_file = {d.name: i for d, i in held.items() if d.kind == "class"}
         folder = _folder(rel)
         packages[folder].add(f.package)
         for d, i in held.items():
-            cls = d.name.rsplit(".", 1)[0] if d.kind == "method" else None
+            cls = d.name.rsplit(".", 1)[0] if d.kind in ("method", "abstract") else None
             # a method's class holds it when it is defined in the same file; else its file, and its package's type
             # once all are known (T-0121: Go's type is often in another file, always in its method's package)
             link(in_file.get(cls, fid), i, "contains", rel, d.line, True)
             if cls and cls not in in_file:
                 elsewhere.append((folder, f.package, cls, i, rel, d.line))
-            if d.kind != "class":
+            # a spec is no candidate by name: it would make its implementations' name ambiguous (T-0031)
+            if d.kind in ("function", "method"):
                 callables[d.name.rsplit(".", 1)[-1]].append(i)
-            if d.kind != "method":
+            if d.kind in ("function", "class"):
                 (classes if d.kind == "class" else functions)[folder, f.package, d.name].append(i)
         files.append((rel, fid, f, held))
     for folder, clause, cls, i, rel, line in elsewhere:
@@ -467,7 +477,11 @@ def contribute(project) -> dict:
     variables: dict[tuple[str, str, str], tuple[int, tuple | None]] = {}
     underlying: dict[tuple[str, str, str], tuple[int, tuple]] = {}
     methods: dict[tuple[str, str, str], list[str]] = defaultdict(list)  # (folder, clause, `T.m`) -> ids
-    for fi, ((_, _, f, held), (folder, clause, _)) in enumerate(zip(files, contexts, strict=True)):
+    # T-0128: (folder, clause, `T`) -> its methods' or its specs' ids by name; a method's id -> its file and line
+    own: dict[tuple[str, str, str], dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    specs: dict[tuple[str, str, str], dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    where: dict[str, tuple[str, int]] = {}
+    for fi, ((rel, _, f, held), (folder, clause, _)) in enumerate(zip(files, contexts, strict=True)):
         for name, kind in f.kinds.items():
             kinds[folder, clause, name] = kind
             fields[folder, clause, name] = (fi, f.fields.get(name, {}))
@@ -477,8 +491,11 @@ def contribute(project) -> dict:
         results.update({(folder, clause, name): (fi, types) for name, types in f.results.items()})
         variables.update({(folder, clause, name): (fi, e) for name, e in f.variables.items()})
         for d, i in held.items():
-            if d.kind == "method":
+            if d.kind in ("method", "abstract"):  # a send on an interface goes to its spec (T-0128)
                 methods[folder, clause, d.name].append(i)
+                cls, name = d.name.rsplit(".", 1)
+                (own if d.kind == "method" else specs)[folder, clause, cls][name].append(i)
+                where[i] = (rel, d.line)
 
     def alias_end(key: tuple[str, str, str]) -> tuple[str, str, str]:
         """The type an alias names: an alias of an alias followed; a cycle stops.
@@ -494,7 +511,7 @@ def contribute(project) -> dict:
 
     def typed(t: tuple | None, fi: int) -> tuple | None:
         """A type as file `fi` writes it, as the host knows it."""
-        if t is None or t in (FUNC, ABSTRACT):
+        if t is None or t == FUNC:
             return t
         if t[0] == "of":
             return ("of", t[1], typed(t[2], fi), typed(t[3], fi))
@@ -512,9 +529,10 @@ def contribute(project) -> dict:
         return OUTSIDE if key is None else ("host", *key) if key in kinds else None
 
     def member(t: tuple, name: str) -> tuple | None:
-        """What `name` is on the host type `t`: ("method", ids, results) or ("field", type, an interface's method
-        ABSTRACT), on it or promoted from an embedded field, the shallowest as Go's; OUTSIDE when only a type outside
-        the host may promote it; or None (several at one depth, or none).
+        """What `name` is on the host type `t`: ("method", ids, results), an interface's spec too (T-0128), or
+        ("field", type), on it or promoted from an embedded field (an interface's embedded interface too), the
+        shallowest as Go's; OUTSIDE when only a type outside the host may promote it; or None (several at one depth,
+        or none).
         shortcut: 4 levels of embedding; to raise if a host's methods are promoted from deeper."""
         level, outside = [t], False
         for _ in range(5):
@@ -603,6 +621,63 @@ def contribute(project) -> dict:
         memo[fi, e] = t
         return t
 
+    def method_set(key: tuple[str, str, str], depth: int = 0) -> set[str] | None:
+        """An interface's method names, its embedded host interfaces' included; None when one embedded is unknown.
+        shortcut: an embedded interface outside the host (`error`, `io.Closer`, `context.Context`) is left out, its
+        names unread, so a type with the host's names alone implements it; to read the module cache if a host's
+        `overrides` mislead. 4 levels of embedded interfaces; to raise if a host's nest deeper."""
+        if depth > 4:
+            return None
+        names = set(specs.get(key, ()))
+        fi, bases = embedded.get(key, (0, []))
+        for b in bases:
+            t = typed(b, fi)
+            if t == OUTSIDE:
+                continue
+            if not t or t[0] != "host" or kinds.get(t[1:]) != "interface" or (more := method_set(t[1:], depth + 1)) is None:
+                return None
+            names |= more
+        return names
+
+    promoting: dict[tuple[str, str, str], dict[str, list[str]]] = {}
+
+    def implementing(key: tuple[str, str, str]) -> dict[str, list[str]]:
+        """A type's methods by name, pointer or value receiver alike: its own, and those promoted from its embedded host
+        types; an embedded host interface's by name, no method of ours (no id). shortcut: depth first, each embedded
+        field's whole set before the next field's, so `T{A; B}` keeps `A`'s embedded `C.m` over `B.m` where Go takes
+        `B.m`, and two at one depth are not left out as Go's; to merge level by level, as `member`, if a host's
+        `overrides` mislead."""
+        if key in promoting:
+            return promoting[key]
+        promoting[key] = found = dict(own.get(key, {}))  # a type embedding itself stops
+        fi, bases = embedded.get(key, (0, []))
+        for t in (typed(b, fi) for b in bases):
+            if t and t[0] == "host":
+                inherited = {n: [] for n in method_set(t[1:]) or ()} if kinds.get(t[1:]) == "interface" else \
+                    implementing(t[1:])
+                for name, ids in inherited.items():
+                    found.setdefault(name, ids)
+        return found
+
+    # T-0128: a type implements an interface when its methods hold the interface's method set (Go's are implicit), and
+    # each of them `overrides` the interface's own spec of its name, by name (INFERRED), as T-0081's.
+    # shortcut: by the names, not the signatures; to compare them if a host's `overrides` mislead.
+    types = {key: implementing(key) for key in sorted(kinds) if kinds[key] != "interface"}
+    typed_by: dict[str, set[tuple[str, str, str]]] = defaultdict(set)  # a method's name -> the types that have one
+    for key, by_name in types.items():
+        for name in by_name:
+            typed_by[name].add(key)
+    overridden = set()
+    for key in sorted(specs):
+        if kinds.get(key) != "interface" or not (names := method_set(key)):
+            continue
+        for t in sorted(set.intersection(*(typed_by.get(n, set()) for n in names))):
+            for name, targets in sorted(specs[key].items()):
+                for i in types[t][name] if len(targets) == 1 else ():
+                    if (i, targets[0]) not in overridden:  # a promoted method, once for all its types
+                        overridden.add((i, targets[0]))
+                        link(i, targets[0], "overrides", *where[i], False)
+
     for fi, ((rel, fid, f, held), scope) in enumerate(zip(files, scopes, strict=True)):
         folder = _folder(rel)
         for u in f.uses:
@@ -638,8 +713,8 @@ def contribute(project) -> dict:
                                                         kinds.get(found[1][1:]) == "func"):
                     targets, verdict = [], "local"  # a call through a field of function type: `s.handler()`
                 else:
-                    # shortcut: an interface's methods are no nodes, so a send on one stays by name; to make them
-                    # `abstract` nodes (Java's, T-0081) if a host's calls on interfaces suffer.
+                    # shortcut: a spec settles no tie here, where T-0081's does (several candidates that all override
+                    # it); to add if a host's sends by name on an interface's names stay ambiguous.
                     targets, sure = callables.get(u.name, []), False
                     verdict = "external" if not targets else "common" if u.name in COMMON else None
             # shortcut: a package's two definitions of one name (`file_unix.go`, `file_windows.go`) leave its calls
