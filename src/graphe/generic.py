@@ -16,8 +16,8 @@ to that declaration when one file holds it (T-0102), unless `@outside` (`impl<T>
 reaches either; an `@outside` `@class` that extends nothing is named by a type it is not (Java's anonymous class,
 T-0103), no reference's target nor a qualifier's class. `@abstract` (T-0081): a method without a body, Java's abstract or an interface's, a Swift protocol's
 requirement. `@base` on a `@reference`: a base list's, its heir the `@receiver` (Swift's `extension B: P`), or else the class that holds it.
-`@suite` on a `@function` (T-0105): a name its `@name` is qualified by, gtest's `TEST_F(S, A)` the function `S.A`, no
-other capture of its node's; no call reaches it, a function being reached by its whole name.
+`@suite` on a `@function` (T-0105): a name its `@name` is qualified by, gtest's `TEST_F(S, A)` the function `S.A` when the
+language's `tests` takes its macro (`[c] test_macros` of graphe.toml, T-0144), no other capture of its node's; no call reaches it, a function being reached by its whole name.
 `@package` and `@import` (T-0140), their `@name` a path: a file's package (Java's, Kotlin's) and an import (`a.b.C`,
 `a.b.C as D`, `a.b.*`); a file whose query captures `@import` references only the host's classes it sees (`_seen`).
 `@local` on a `@function` (T-0104): one in a function (Swift's nested `func`), no member, so no send's candidate, no
@@ -67,6 +67,8 @@ import tree_sitter_ruby
 import tree_sitter_rust
 import tree_sitter_swift
 
+from graphe import root as graphe_root
+
 
 class Language(NamedTuple):
     name: str
@@ -83,6 +85,8 @@ class Language(NamedTuple):
     # T-0112: the text around a macro's arguments (its query's `@tokens`) that makes them an expression to parse again
     wrapped: tuple[bytes, bytes] = (b"", b"")
     templates: frozenset[str] = frozenset()  # the macros whose arguments are code to generate: not parsed again
+    # the macros whose `@suite` capture is a test (gtest's, T-0105), `@_test`; `test_macros` of graphe.toml (T-0144)
+    tests: re.Pattern[str] | None = None
 
 
 class Definition(NamedTuple):
@@ -586,15 +590,17 @@ CPP_QUERY = _C_DEFINITIONS.format(
 (call_expression function: [{_CPP_QUALIFIED.format(n=_CPP_SENT)}]) @send
 (new_expression type: [{_CPP_QUALIFIED.format(n=_CPP_TYPE)}]) @reference
 (base_class_clause [{_CPP_QUALIFIED.format(n=_CPP_TYPE)}]) @reference
-; gtest's `TEST_F(Suite, Name) {{..}}`, which parses as a function `TEST_F`: the function `Suite.Name` (T-0105), and
-; a host's wrapper named like them (protobuf's `PB_TEST`, `PB_TEST_F`, T-0117), not `TEST_2D(..)`, `LATEST(A, B) {{..}}`
-; nor another constructor. shortcut: a wrapper named otherwise (`MY_CASE(S, N)`) stays one function per file, and a macro
-; so named that defines no test is taken for one; to a list in `graphe.toml` if a host has either
+; gtest's `TEST_F(Suite, Name) {{..}}`, which parses as a function `TEST_F`: the function `Suite.Name` (T-0105), when
+; the language's `tests` takes `TEST_F` (`_C_TESTS`)
 (function_definition declarator: (function_declarator declarator: (identifier) @_test
   parameters: (parameter_list . (parameter_declaration type: (type_identifier) @suite)
                               . (parameter_declaration type: (type_identifier) @name) .))
-  body: (_) (#match? @_test "^([A-Z0-9]+_)*TEST(_[FP])?$")) @function
+  body: (_)) @function
 """
+# gtest's macros, and a host's wrapper named like them (protobuf's `PB_TEST`, `PB_TEST_F`, T-0117), not `TEST_2D(..)`,
+# `LATEST(A, B) {..}` nor another constructor. A host whose wrapper is named otherwise (`MY_CASE(S, N)`, one function
+# per file), or whose macro so named defines no test, names its own in `[c] test_macros` instead (T-0144).
+_C_TESTS = re.compile(r"([A-Z0-9]+_)*TEST(_[FP])?")
 
 _C = tree_sitter.Language(tree_sitter_c.language())
 _CPP = tree_sitter.Language(tree_sitter_cpp.language())
@@ -648,7 +654,7 @@ C = Language("c", {".c": (_C, C_QUERY), **dict.fromkeys((".h", ".cpp", ".cc", ".
               # other, a macro with arguments is not erased but `_C_ATTRIBUTES`, a directive continued by `\`
               # keeps its next lines, and a definition in each branch of an `#if` is two; to tell them apart if a
               # host loses code.
-              tolerant=True, erased=_C_ERASED, unread=_C_STATEMENT)
+              tolerant=True, erased=_C_ERASED, unread=_C_STATEMENT, tests=_C_TESTS)
 
 
 @functools.cache
@@ -694,6 +700,9 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
                 if depth < 3 and captures["name"][0].text.decode("utf-8", "replace") not in language.templates:
                     reparse(captures["tokens"][0], shift, depth)
                 continue
+            if "suite" in captures and not (language.tests and language.tests.fullmatch(
+                    captures["_test"][0].text.decode("utf-8", "replace"))):
+                continue  # not a test macro: its other captures read it (the function `TEST_2D`)
             role = next(r for r in DEFINITIONS + USES + SCOPES if r in captures)
             if depth and role not in USES:  # a macro's arguments: their uses only, not the wrapper around them
                 continue
@@ -839,9 +848,10 @@ def _reader_language(name: str) -> Language | None:
     return reader.args[0] if isinstance(reader, functools.partial) else None
 
 
-def _read_named(name: str, root: Path, rel: str) -> tuple[list[Definition], list[Use], bool] | None:
-    """`_read_file` in a worker, the language sent by its reader's name."""
-    return _read_file(_reader_language(name), root, rel)
+def _read_named(name: str, root: Path, tests: re.Pattern[str] | None, rel: str) -> tuple[list[Definition], list[Use],
+                                                                                       bool] | None:
+    """`_read_file` in a worker, the language sent by its reader's name, with the host's `tests`."""
+    return _read_file(_reader_language(name)._replace(tests=tests), root, rel)
 
 
 def _read_file(language: Language, root: Path, rel: str) -> tuple[list[Definition], list[Use], bool] | None:
@@ -916,9 +926,15 @@ def contribute(language: Language, project) -> dict:
     # T-0092 (ADR 0005): the files read over processes, the linking below on their results in their order, so the graph
     # is the same. A worker finds the language by its reader's name (a generic language is named as its reader): a
     # language that is not its reader's (a test's) is read here.
-    if sum(p.stat().st_size for p in paths) >= SPLIT_BYTES and _reader_language(language.name) is language:
+    split = sum(p.stat().st_size for p in paths) >= SPLIT_BYTES and _reader_language(language.name) is language
+    if (macros := project.configuration.get("test_macros")) is not None:  # T-0144: in place of the language's
+        if not isinstance(macros, list) or not all(isinstance(m, str) for m in macros):
+            raise RuntimeError(f'[{language.name}] test_macros ({graphe_root.CONFIGURATION}): a list of names, '
+                               '["TEST", "TEST_F"]')
+        language = language._replace(tests=re.compile("|".join(map(re.escape, macros))))
+    if split:
         with ProcessPoolExecutor(min(SPLIT_WORKERS, os.cpu_count() or 1)) as pool:
-            results = list(pool.map(functools.partial(_read_named, language.name, project.root), rels))
+            results = list(pool.map(functools.partial(_read_named, language.name, project.root, language.tests), rels))
     else:
         results = [_read_file(language, project.root, rel) for rel in rels]
     # T-0102: a class a file only extends (Rust's `impl T`, `impl Tr for T`) joins the class of that whole name, when
