@@ -554,9 +554,9 @@ JVM = Language("java", {**JAVA.grammars, **KOTLIN.grammars}, JAVA.common | KOTLI
 
 # C and C++ (T-0034): the upstream `tags.scm` capture no call. A query pattern sees direct children only, so the
 # forms a name takes are spelled out: wrapped in pointers or a reference (`char** f()`, `T& C::m()`), qualified up
-# to three scopes (`ns::C::m`), the class the innermost scope (`C<T>::m` too). A prototype (`int f(int);`, a method
-# declared in its class) and a declaration without a body (`class C;`, `= default`) are not captured: each would make
-# a name ambiguous between the `.h` and the file that defines it. shortcut: a scope is taken for a class, so
+# to 8 levels (`::ns::C::m`, `_CPP_QUALIFIED`), the class the innermost scope (`C<T>::m` too). A prototype
+# (`int f(int);`, a method declared in its class) and a declaration without a body (`class C;`, `= default`) are not
+# captured: each would make a name ambiguous between the `.h` and the file that defines it. shortcut: a scope is taken for a class, so
 # `void internal::Helper() {}` is the method `internal.Helper`; to tell a namespace from a class if a host needs it.
 _C_DECLARATOR = ("[{f} (pointer_declarator declarator: {f}) (pointer_declarator declarator: (pointer_declarator "
                  "declarator: {f})){ref}]")
@@ -575,8 +575,10 @@ C_QUERY = _C_DEFINITIONS.format(declarator=_C_DECLARATOR.format(f=_C_FUNCTION, r
                                 call="(identifier) @name", field="(field_identifier) @name")
 # The forms are listed flat: py-tree-sitter 0.26.1 drops a match whose alternation holds a captured alternation
 # (`[[(identifier) (field_identifier)] @name (qualified_identifier)]` misses `int a() {}` in a class).
-_CPP_QUALIFIED = ("{n} (qualified_identifier name: [{n}]) "
-                  "(qualified_identifier name: (qualified_identifier name: [{n}]))")
+# A query has no descendant: each depth is spelled out (T-0147), a leading `::` a level of its own. shortcut: `{n}`
+# under 7 `qualified_identifier` at most, protobuf's deepest call 6 levels (`::google::protobuf::internal::a::b::f`);
+# to add levels if a host's go deeper.
+_CPP_QUALIFIED = "{n} " + " ".join("(qualified_identifier name: " * k + "[{n}]" + ")" * k for k in range(1, 8))
 _CPP_SCOPED = ("(qualified_identifier scope: [(namespace_identifier) @receiver (template_type name: (type_identifier) "
                "@receiver)] name: [(identifier) @name (destructor_name) @name (operator_name) @name])")
 _CPP_FUNCTION = ("(function_declarator declarator: [(identifier) @name (field_identifier) @name "

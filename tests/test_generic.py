@@ -323,6 +323,19 @@ def test_a_cpp_constant_named_like_a_macro_is_kept_and_a_directive_is_blanked():
                     ("call", "b", 13, "Rtti"), ("call", "k", 16, "MY_SUITE.N")}
 
 
+def test_a_cpp_name_qualified_four_levels_deep_is_read_as_a_shorter_one():
+    """protobuf (T-0147): a definition, a base class and a `new` qualified four levels deep or more, a leading `::`
+    one of them, are read as `ns::C::m` is: the method `C.m`, references to `Base` and `Impl`."""
+    definitions, uses = _read(C, "src/impl.cc", """\
+        class D : public ::google::protobuf::internal::Base {};
+        void google::protobuf::internal::a::C::m() {
+          new ::google::protobuf::internal::a::Impl();
+        }
+        """)
+    assert definitions == {("class", "D", 1), ("method", "C.m", 2)}
+    assert uses == {("reference", "Base", 1, "D"), ("reference", "Impl", 3, "C.m")}
+
+
 def test_a_cpp_class_declared_with_an_attribute_macro_with_arguments_is_a_class():
     """protobuf (T-0133): `PROTOBUF_ALIGNAS(8)`, a known attribute with its arguments, is erased as the argument-less
     ones are: `Arena` is a class, `Arena::Create` its method, not a function `Arena` and a function `Create`."""
@@ -1233,6 +1246,36 @@ def test_a_bare_call_goes_to_its_classs_override_before_the_declaration(tmp_path
     calls = {(e["source"], e["target"]) for e in java["links"] if e["relation"] == "calls"}
     assert calls == {("src_circle_java_circle_twice", "src_circle_java_circle_area"),
                      ("src_use_java_use_use", "src_shape_java_abstract_shape_area")}
+
+
+def test_a_cpp_send_qualified_four_levels_deep_or_more_is_sent_as_a_shorter_one(tmp_path: Path):
+    """protobuf (T-0147): a leading `::` is a level of its own, so `::google::protobuf::Arena::DefaultConstruct<T>(a)`
+    is four deep, and it goes to `Arena.DefaultConstruct` as `Arena::DefaultConstruct` would; a namespace function so
+    called (`::google::protobuf::internal::TSanWrite`) is linked by its name alone, six levels deep too."""
+    project = Project(tmp_path, {
+        "src/arena.h": """\
+            class Arena final {
+             public:
+              template <typename T> static T* DefaultConstruct(Arena* a) { return nullptr; }
+            };
+            """,
+        "src/message.cc": """\
+            class Message { static int DefaultConstruct() { return 0; } };
+            void TSanWrite(int* p) {}
+            void Use() {
+              ::google::protobuf::Arena::DefaultConstruct<Foo>(a);
+              ::google::protobuf::internal::TSanWrite(p);
+              ::google::protobuf::internal::a::b::TSanWrite(p);
+            }
+            """,
+    })
+    cpp = generic.contribute(C, project)
+    calls = {(e["source"], e["target"]) for e in cpp["links"] if e["relation"] == "calls"}
+    assert calls == {("src_message_cc_use", "src_arena_h_arena_defaultconstruct"),
+                     ("src_message_cc_use", "src_message_cc_tsanwrite")}
+    assert {s["text"]: s["verdict"] for s in cpp["sites"]} == {
+        "::google::protobuf::Arena::DefaultConstruct": "ours?", "::google::protobuf::internal::TSanWrite": "ours?",
+        "::google::protobuf::internal::a::b::TSanWrite": "ours?"}
 
 
 def test_an_extension_in_another_file_joins_the_one_class_declared_under_its_name(tmp_path: Path):
