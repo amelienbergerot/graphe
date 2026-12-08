@@ -732,7 +732,7 @@ def test_a_swift_operator_and_subscript_are_methods():
 def test_a_swift_nested_function_is_no_member(tmp_path: Path):
     """T-0104, libsignal: its test's nested `check` is no member of `ChatServiceTests`, so `client.check()` and
     `ChatServiceTests.check()` still reach `Client.check` alone, and it overrides no protocol's `check`; a bare
-    `check()` is a candidate by name: beside `Client.check`, ambiguous."""
+    `check()` is a candidate by name, beside `Client.check`, and its file's (T-0148): the nested one."""
     project = Project(tmp_path / "nested", {
         "Sources/client.swift": """\
             protocol Checking {
@@ -756,11 +756,12 @@ def test_a_swift_nested_function_is_no_member(tmp_path: Path):
     links = {(e["source"], e["target"], e["relation"]) for e in swift["links"]}
     nested, client = "tests_t_swift_chatservicetests_check", "sources_client_swift_client_check"
     assert {(s, t) for s, t, r in links if r == "calls"} == {
-        (nested, client), ("tests_t_swift_chatservicetests_testit", client)}
+        (nested, client), ("tests_t_swift_chatservicetests_testit", client),
+        ("tests_t_swift_chatservicetests_testit", nested)}
     assert {(s, t) for s, t, r in links if r == "overrides"} == {
         (client, "sources_client_swift_abstract_checking_check")}
     assert {(s["text"], s["verdict"]) for s in swift["sites"]} == {
-        ("client.check", "ours?"), ("check", "ambiguous"), ("ChatServiceTests.check", "ours?")}
+        ("client.check", "ours?"), ("check", "ours?"), ("ChatServiceTests.check", "ours?")}
 
 
 def test_a_swift_defer_or_a_standard_function_libsignal_shadows_is_no_call():
@@ -1167,6 +1168,84 @@ def test_a_cpp_send_qualified_by_a_host_class_goes_to_its_method(tmp_path: Path)
     assert {s["text"]: s["verdict"] for s in cpp["sites"]} == {
         "Arena::Create": "ours?", "google::protobuf::Arena::Create": "ours?", "FeatureResolver::Create": "ours?",
         "internal::Create": "ambiguous", "absl::Lone": "ours?"}
+
+
+def test_a_bare_call_prefers_its_own_classs_function(tmp_path: Path):
+    """protobuf (T-0148): `TcParser`'s methods call `MutableField(..)`, their class's, though `Reflection` has one too;
+    a method of another class finds both and stays ambiguous, so does a function, `Reflection`'s in its file aside."""
+    project = Project(tmp_path, {
+        "src/parse.h": """\
+            class TcParser {
+              static int* MutableField(int* m) { return m; }
+              static void Parse(int* m) { MutableField(m); }
+            };
+            """,
+        "src/reflection.cc": """\
+            int* Reflection::MutableField(int* m) const { return m; }
+            void Free(int* m) { MutableField(m); }
+            """,
+        "src/use.cc": """\
+            void Other::Use(int* m) { MutableField(m); }
+            """,
+    })
+    cpp = generic.contribute(C, project)
+    calls = {(e["source"], e["target"]) for e in cpp["links"] if e["relation"] == "calls"}
+    assert calls == {("src_parse_h_tcparser_parse", "src_parse_h_tcparser_mutablefield")}
+    assert sorted(s["verdict"] for s in cpp["sites"]) == ["ambiguous", "ambiguous", "ours?"]
+
+
+def test_a_bare_call_prefers_its_own_files_function_after_its_class(tmp_path: Path):
+    """protobuf (T-0148): `map.cc` calls its own `AlignTo`, not `arena.h`'s; `Reflection`'s methods call its
+    `GetRepeatedPtrField` of their file, the `.cc`'s overload, not `message.h`'s. A method of another class of the file
+    is no candidate of its file's: `CommandLineInterfaceTest`'s `ExpectNoErrors()`, its base's, is no
+    `EncodeDecodeTest`'s; a gtest test is its suite's, its fixture's `Run` its file's."""
+    project = Project(tmp_path, {
+        "src/arena.h": """\
+            inline int AlignTo(int n) { return n; }
+            """,
+        "src/message.h": """\
+            class Reflection {
+              template <typename T> int GetRepeatedPtrField(int m) const { return m; }
+            };
+            """,
+        "src/map.cc": """\
+            static int AlignTo(int n) { return n; }
+            int Map::Size(int n) { return AlignTo(n); }
+            """,
+        "src/reflection.cc": """\
+            template <typename T> const T& Reflection::GetRepeatedPtrField(int m, int i) const { return m; }
+            int Reflection::Count(int m) const { return GetRepeatedPtrField<int>(m, 0); }
+            """,
+        "src/tester.h": """\
+            class CommandLineInterfaceTester { void ExpectNoErrors() {} void Run() {} };
+            """,
+        "src/cli_unittest.cc": """\
+            void EncodeDecodeTest::ExpectNoErrors() {}
+            void CommandLineInterfaceTest::Basic() { ExpectNoErrors(); }
+            void YieldsTest::Run() {}
+            TEST_F(YieldsTest, Passes) { Run(); }
+            """,
+    })
+    cpp = generic.contribute(C, project)
+    calls = {(e["source"], e["target"]) for e in cpp["links"] if e["relation"] == "calls"}
+    assert calls == {("src_map_cc_map_size", "src_map_cc_alignto"),
+                     ("src_reflection_cc_reflection_count", "src_reflection_cc_reflection_getrepeatedptrfield"),
+                     ("src_cli_unittest_cc_yieldstest_passes", "src_cli_unittest_cc_yieldstest_run")}
+
+
+def test_a_bare_call_goes_to_its_classs_override_before_the_declaration(tmp_path: Path):
+    """protobuf (T-0148): `readRawLittleEndian32()` in `ArrayDecoder` is its own, not the declaration its namesakes
+    override (T-0081), which a call from elsewhere still reaches."""
+    project = Project(tmp_path, {
+        "src/Shape.java": "abstract class Shape { abstract double area(); }\n",
+        "src/Circle.java": "class Circle extends Shape { double area() { return 1; } double twice() { return area(); } }\n",
+        "src/Square.java": "class Square extends Shape { double area() { return 2; } }\n",
+        "src/Use.java": "class Use { double use() { return area(); } }\n",
+    })
+    java = generic.contribute(JAVA, project)
+    calls = {(e["source"], e["target"]) for e in java["links"] if e["relation"] == "calls"}
+    assert calls == {("src_circle_java_circle_twice", "src_circle_java_circle_area"),
+                     ("src_use_java_use_use", "src_shape_java_abstract_shape_area")}
 
 
 def test_a_cpp_send_qualified_four_levels_deep_or_more_is_sent_as_a_shorter_one(tmp_path: Path):
