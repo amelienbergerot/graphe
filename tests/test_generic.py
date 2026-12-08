@@ -323,15 +323,91 @@ def test_a_cpp_constant_named_like_a_macro_is_kept_and_a_directive_is_blanked():
                     ("call", "b", 13, "Rtti"), ("call", "k", 16, "MY_SUITE.N")}
 
 
+def test_a_cpp_class_declared_with_an_attribute_macro_with_arguments_is_a_class():
+    """protobuf (T-0133): `PROTOBUF_ALIGNAS(8)`, a known attribute with its arguments, is erased as the argument-less
+    ones are: `Arena` is a class, `Arena::Create` its method, not a function `Arena` and a function `Create`."""
+    definitions, uses = _read(C, "src/arena.h", """\
+        class PROTOBUF_EXPORT PROTOBUF_ALIGNAS(8)
+        #ifdef __clang__
+            ABSL_ATTRIBUTE_WARN_UNUSED
+        #endif  // __clang__
+            Arena final {
+         public:
+          static Arena* Create() { return make(); }
+        };
+        """)
+    assert definitions == {("class", "Arena", 5), ("method", "Arena.Create", 7)}
+    assert uses == {("call", "make", 7, "Arena.Create")}
+
+
+def test_a_cpp_macro_statement_the_grammar_does_not_read_is_erased_and_the_tests_after_it_are_read():
+    """protobuf (T-0143): `EXPECT_BOOL_FIELD(bool, true, "true");` (a type for an argument) and `EXPECT_DEATH(X env({}),
+    ..);` (a declaration) opened an error node that took the tests after them. Erased, they are read; a macro statement
+    the grammar reads keeps its calls, a statement's next line is none, and the lines hold. A banner `//////` is read
+    in linear time."""
+    definitions, uses = _read(C, "src/text_format_unittest.cc", """\
+        TEST(TextFormatParserTest, ParseFieldValueFromString) {
+          EXPECT_FIELD(int32, Parse(1), "1");  // ///////////////////////////////////////////////////////////
+          upb_Array** arr_p =
+              UPB_PTR_AT(msg, GetOffset(data), upb_Array*);
+          // bool
+          EXPECT_BOOL_FIELD(bool, true, "true");
+          TEST_REPEATED(nested_enum, int,
+                        unittest::TestAllTypes::FOO);
+          EXPECT_DEATH(internal::ScopedGlobalConformanceEnvironment env(
+                           {/*runner=*/&runner}),
+                       "Exactly one");
+          Check();
+        }
+
+        TEST(TextFormatParserTest, InvalidToken) {
+          Expect();
+        }
+        """)
+    assert definitions == {("function", "TextFormatParserTest.ParseFieldValueFromString", 1),
+                           ("function", "TextFormatParserTest.InvalidToken", 15)}
+    test = "TextFormatParserTest.ParseFieldValueFromString"
+    assert uses == {("call", "EXPECT_FIELD", 2, test), ("call", "Parse", 2, test), ("call", "UPB_PTR_AT", 4, test),
+                    ("call", "GetOffset", 4, test), ("call", "Check", 12, test),
+                    ("call", "Expect", 16, "TextFormatParserTest.InvalidToken")}
+
+
+def test_cpp_macro_statements_after_an_include_are_erased_as_after_a_statement():
+    """protobuf (T-0143): `ABSL_FLAG(bool, ..);` after an `#include` and after `if (c)` is a statement too; the first
+    one kept, its error took the class after it."""
+    definitions, _ = _read(C, "src/analyze_profile_proto_main.cc", """\
+        #include "absl/flags/flag.h"
+        ABSL_FLAG(bool, all, false, "Print all fields");
+        ABSL_FLAG(std::string, message_filter, "", "Regex match for message name");
+        ABSL_FLAG(bool, analysis, false, "Print field analysis");
+        ABSL_FLAG(std::string, out_file, "", "If set, will write the output.");
+
+        namespace google::protobuf::compiler::tools {
+        class ErrorSink : public DescriptorPool::ErrorCollector {
+         public:
+          void RecordError() {
+            if (c)
+              EXPECT_BOOL_FIELD(bool, true, "true");
+            Record();
+          }
+        };
+        }  // namespace google::protobuf::compiler::tools
+        """)
+    assert definitions == {("class", "ErrorSink", 8), ("method", "ErrorSink.RecordError", 10)}
+
+
 @pytest.mark.parametrize(("line", "kept"), [
     # A constant, kept: each line by one rule of `_C_KEPT_AFTER` or of the names before which a constant stands.
     ("x = ns::A_B + 1;", {"A_B"}), ("#define A_B 1", {"A_B"}), ("#undef A_B", {"A_B"}), ("f(A_B + 1);", {"A_B"}),
     ("f(x,A_B + 1);", {"A_B"}), ("f(x, A_B + 1);", {"A_B"}), ("y=A_B + 1;", {"A_B"}), ("y = A_B + 1;", {"A_B"}),
     ("case A_B:", {"A_B"}), ("return A_B;", {"A_B"}), ("  A_B,", {"A_B"}), ("  A_B = 1,", {"A_B"}),
     ("f(x + A_B);", {"A_B"}),
-    # An attribute, erased; and a constant no rule covers (`==`); a macro with arguments is never erased.
+    # An attribute, erased; and a constant no rule covers (`==`); a macro with arguments is kept, but a known attribute
+    # (T-0133), erased with its arguments, and kept where its `#define` names it.
     ("if (x && A_B == y)", set()), ("class PROTOBUF_EXPORT Foo {", set()), ("~C() PROTOBUF_FINAL;", set()),
     ("T* PROTOBUF_NONNULL Make();", set()), ("f(A_B(1));", {"A_B"}),
+    ("class PROTOBUF_EXPORT PROTOBUF_ALIGNAS(alignof(T)) Foo {", set()),
+    ("#define PROTOBUF_ALIGNAS(n) alignas(n)", {"PROTOBUF_ALIGNAS"}),
 ])
 def test_cpp_erased_keeps_a_constant_and_blanks_an_attribute_macro(line: str, kept: set[str]):
     """protobuf (T-0115): a name made like a macro is a constant, kept, where only a constant stands."""
@@ -524,6 +600,35 @@ def test_a_php_function_its_classes_methods_and_top_level_calls():
                     ("reference", "Zone", 4, "route_zones"), ("send", "all", 4, "route_zones"),
                     ("reference", "Base", 5, "Zone"), ("reference", "I", 5, "Zone"), ("reference", "T", 5, "Zone"),
                     ("send", "__construct", 6, init), ("send", "make", 6, init), ("send", "go", 6, init)}
+
+
+def test_a_php_class_named_readonly_is_read():
+    """protobuf (T-0145): `class readonly` (a keyword since PHP 8.1, which the grammar rejects as a name) was skipped;
+    it is a class of that name, its method and uses read. `readonly class C` stays a class `C`."""
+    definitions, uses = _read(PHP, "Previous/readonly.php", """\
+        <?php
+        class readonly extends \\Google\\Message
+        {
+            public function __construct($data = NULL) { parent::__construct($data); }
+        }
+        readonly class Point {}
+        """)
+    assert definitions == {("class", "readonly", 2), ("method", "readonly.__construct", 4), ("class", "Point", 6)}
+    assert uses == {("reference", "Message", 2, "readonly"), ("send", "__construct", 4, "readonly.__construct")}
+
+
+def test_a_php_class_named_readonly_is_read_past_any_space_and_built_by_new():
+    """T-0145, review: `class  readonly` (two spaces, a newline) is the class too, and `new readonly()`, which the
+    grammar rejects as a name too, a reference to it; `new readonly class() {}` (an anonymous class) stays one."""
+    definitions, uses = _read(PHP, "a.php", """\
+        <?php
+        class
+          readonly {}
+        function make() { return new  readonly(); }
+        $x = new readonly class() {};
+        """)
+    assert definitions == {("class", "readonly", 3), ("function", "make", 4)}
+    assert uses == {("reference", "readonly", 4, "make")}
 
 
 def test_a_swift_type_its_methods_and_its_calls():
@@ -831,6 +936,31 @@ def test_a_gtest_test_is_a_function_named_by_its_suite_and_name(tmp_path: Path):
         ("src_s_test_cc_test_2d", "src_a_cc_helper"), ("src_s_test_cc_y_h", "src_a_cc_helper")]
 
 
+def test_the_gtest_macros_a_host_names_replace_the_pattern(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """T-0144: `[c] test_macros` of graphe.toml names the host's test macros, in place of the pattern: a wrapper named
+    otherwise (`MY_CASE`) is a test, a macro the pattern takes but the list leaves out (`MY_TEST`, `TEST`) is not."""
+    project = Project(tmp_path, {
+        "src/s_test.cc": """\
+            TEST_F(S, A) { helper(); }
+            MY_CASE(T, B) { helper(); }
+            MY_TEST(U, C) {}
+            TEST(V, D) {}
+            """,
+        "src/a.cc": "void helper() {}\n",
+    })
+    project.configuration = {"test_macros": ["TEST_F", "MY_CASE"]}
+    c = generic.contribute(C, project)
+    assert {(n["kind"], n["name"]) for n in c["nodes"] if n["kind"] != "file"} == {
+        ("function", "S.A"), ("function", "T.B"), ("function", "MY_TEST"), ("function", "TEST"),
+        ("function", "helper")}
+    # read over processes, the same contribution
+    monkeypatch.setattr(generic, "SPLIT_BYTES", 0)
+    assert generic.contribute(C, project) == c
+    project.configuration = {"test_macros": "MY_CASE"}
+    with pytest.raises(RuntimeError, match=r"\[c\] test_macros"):
+        generic.contribute(C, project)
+
+
 def test_a_kotlin_call_to_a_java_method_is_linked_and_the_reverse(tmp_path: Path):
     """libsignal (T-0042): its Kotlin calls its Java's `nativeHandle`; Java calls a Kotlin top-level function through
     its file class (`FooKt.fromKotlin()`). `Foo.java` and `Foo.kt` keep their own ids."""
@@ -860,27 +990,44 @@ def test_a_kotlin_call_to_a_java_method_is_linked_and_the_reverse(tmp_path: Path
         ("src_foo_java_foo_usekotlin", "src_foo_kt_fromkotlin", "calls")}
 
 
-def test_a_kotlin_standard_type_is_no_reference_to_a_java_class_of_its_name(tmp_path: Path):
-    """libsignal (T-0108): Kotlin's bare `ByteArray(32)` and `Pair(1, 2)` are the standard library's, not its Java
-    `zkgroup.internal.ByteArray`; Java's `new ByteArray()` is, and so are a Kotlin supertype (`DonationPermit.kt`'s) and
-    a qualified call, which name the type, and a call to a type the list lacks."""
+def test_a_kotlin_file_references_the_host_s_classes_it_sees_only(tmp_path: Path):
+    """libsignal (T-0108, T-0140): a Kotlin file sees a class of the host it imports (by its alias too), of its own
+    package (Java's too), of its file or of a star import's package; any other name is the standard library's or a library's, bare, qualified
+    (`kotlin.ByteArray(1)`, `Map.Entry`) or a supertype: its Java `zkgroup.internal.ByteArray` is no `ByteArray(32)`'s.
+    Java's `new ByteArray()` stays linked by name."""
     project = Project(tmp_path, {
-        "src/ByteArray.java": "class ByteArray {}\nclass Pair {}\nclass Other {}\n",
-        "src/Use.java": "class Use { void m() { new ByteArray(); } }\n",
+        "src/ByteArray.java": "package z.internal;\nclass ByteArray {}\nclass Exception {}\nclass Entry {}\n",
+        "src/Use.java": "package z.use;\nclass Use { void m() { new ByteArray(); } }\n",
+        "src/Pair.kt": "package z.kt\nclass Pair\nclass Outer {\n    class Inner\n}\nclass Same\n",
         "src/Use.kt": """\
+            package z.app
+
+            import z.kt.Pair;
+            import z.kt.Outer
+            import z.internal.ByteArray as SignalByteArray;
+
             fun k() {
                 ByteArray(32)
                 Pair(1, 2)
-                Other()
+                SignalByteArray(1)
+                Exception("e")
+                Outer.Inner()
+                Local()
             }
-            fun q() { a.b.ByteArray(1) }
-            class K : ByteArray()
+            fun q() { kotlin.ByteArray(1) }
+            fun p() { z.internal.ByteArray(1) }
+            class K : Exception(), Map.Entry<Int, Int>
+            class Local
             """,
+        "src/Same.kt": "package z.kt\nfun s() { Same() }\n",
+        "src/Star.kt": "package z.star\nimport z.kt.*\nfun t() { Pair(1, 2) }\n",
     })
     jvm = generic.contribute(JVM, project)
     assert {(e["source"], e["target"]) for e in jvm["links"] if e["relation"] == "references"} == {
-        ("src_use_java_use_m", "src_bytearray_java_bytearray"), ("src_use_kt_k", "src_bytearray_java_other"),
-        ("src_use_kt_q", "src_bytearray_java_bytearray"), ("src_use_kt_k_2", "src_bytearray_java_bytearray")}
+        ("src_use_java_use_m", "src_bytearray_java_bytearray"), ("src_use_kt_k", "src_pair_kt_pair"),
+        ("src_use_kt_k", "src_bytearray_java_bytearray"), ("src_use_kt_k", "src_pair_kt_outer_inner"),
+        ("src_use_kt_k", "src_use_kt_local"), ("src_use_kt_p", "src_bytearray_java_bytearray"),
+        ("src_same_kt_s", "src_pair_kt_same"), ("src_star_kt_t", "src_pair_kt_pair")}
 
 
 def test_two_nested_builders_of_one_file_are_two_nodes_and_a_call_both_define_is_ambiguous(tmp_path: Path):
@@ -974,6 +1121,39 @@ def test_a_qualifier_naming_a_host_class_narrows_the_candidates_to_its_methods(t
                      ("src_circle_java_circle_use", "src_square_java_square_create", "INFERRED"),
                      ("src_circle_java_circle_use", "src_board_kt_board_make", "INFERRED"),
                      ("src_board_kt_fill", "src_circle_java_circle_create", "INFERRED")}
+
+
+def test_a_cpp_send_qualified_by_a_host_class_goes_to_its_method(tmp_path: Path):
+    """protobuf (T-0133): `Arena::Create<T>(..)` names its class by its innermost scope, as Rust's `T::f()` (T-0080):
+    linked to `Arena.Create` though `FeatureResolver` defines a `Create` too. A namespace (`absl::`) is no class: the
+    name alone decides, as before."""
+    project = Project(tmp_path, {
+        "src/arena.h": """\
+            class PROTOBUF_EXPORT PROTOBUF_ALIGNAS(8) Arena final {
+             public:
+              template <typename T> static T* Create(Arena* a) { return nullptr; }
+            };
+            """,
+        "src/feature_resolver.cc": """\
+            class FeatureResolver { static int Create() { return 0; } };
+            void Use() {
+              Arena::Create<Foo>(a);
+              google::protobuf::Arena::Create<Foo>(a);
+              FeatureResolver::Create();
+              internal::Create();
+              absl::Lone();
+            }
+            void Lone() {}
+            """,
+    })
+    cpp = generic.contribute(C, project)
+    calls = {(e["source"], e["target"]) for e in cpp["links"] if e["relation"] == "calls"}
+    assert calls == {("src_feature_resolver_cc_use", "src_arena_h_arena_create"),
+                     ("src_feature_resolver_cc_use", "src_feature_resolver_cc_featureresolver_create"),
+                     ("src_feature_resolver_cc_use", "src_feature_resolver_cc_lone")}
+    assert {s["text"]: s["verdict"] for s in cpp["sites"]} == {
+        "Arena::Create": "ours?", "google::protobuf::Arena::Create": "ours?", "FeatureResolver::Create": "ours?",
+        "internal::Create": "ambiguous", "absl::Lone": "ours?"}
 
 
 def test_an_extension_in_another_file_joins_the_one_class_declared_under_its_name(tmp_path: Path):
@@ -1193,6 +1373,23 @@ def test_a_php_bare_call_is_linked_to_a_function_only_and_a_send_to_a_method_onl
     assert verdicts == {"count": "external", "$f->count": "ours?", "pack": "ours?", "$f->pack": "ours?"}
 
 
+def test_a_php_name_is_linked_whatever_its_case(tmp_path: Path):
+    """T-0145: PHP's function, method and class names are case-insensitive: `Lire()` calls `lire`, `$x->GetNom()`
+    `getNom`, `new carte` and `Carte::Creer()` reach `Carte`; a variable's case is no concern of the links."""
+    project = Project(tmp_path, {
+        "a.php": """\
+            <?php
+            class Carte { function getNom() {} static function creer() {} }
+            function lire() {}
+            function f($x) { Lire(); $x->GetNom(); new carte(); CARTE::Creer(); }
+            """,
+    })
+    php = generic.contribute(PHP, project)
+    links = {(e["target"], e["relation"]) for e in php["links"] if e["relation"] != "contains"}
+    assert links == {("a_php_lire", "calls"), ("a_php_carte_getnom", "calls"), ("a_php_carte", "references"),
+                     ("a_php_carte_creer", "calls")}
+
+
 def test_a_php_caught_type_is_a_reference_to_its_class(tmp_path: Path):
     """4cast: its 3 `catch (ErreurAmont $e)` were not among `ErreurAmont`'s users; a caught type, alone, qualified or
     in a union, is a reference by the last name, as `new C`."""
@@ -1243,7 +1440,8 @@ def test_a_php_case_is_an_action_owning_its_calls_an_empty_one_dispatching_to_th
                 case 'deux':
                 case 'deux': break;
                 case 'vide':
-                case "pas_une": break;
+                case "double": break;
+                case "pas$une": gz_lire(3); break;
                 case 'défi':
                 default: break;
             }
@@ -1253,11 +1451,11 @@ def test_a_php_case_is_an_action_owning_its_calls_an_empty_one_dispatching_to_th
     php = generic.contribute(PHP, project)
     actions = {n["id"]: (n["label"], n["name"]) for n in php["nodes"] if n["kind"] == "action"}
     f = "web_api_php"
-    # an empty case leads to the next case only (not past `case "x":`, `default:` or into the next switch); a case in
-    # an action's nested switch is none, its calls the action's
+    # an empty case leads to the next case only (not past `default:` or into the next switch); a case in an action's
+    # nested switch is none, its calls the action's; `case "x":` is one too (T-0145), not a string with a variable
     assert actions == {f"{f}_action_liste": ("liste", "liste"), f"{f}_action_relister": ("relister", "relister"),
                        f"{f}_action_noter": ("noter", "noter"), f"{f}_action_vide": ("vide", "vide"),
-                       f"{f}_action_deux": ("deux", "deux"),
+                       f"{f}_action_deux": ("deux", "deux"), f"{f}_action_double": ("double", "double"),
                        f"{f}_action_défi": ("défi", "défi"), f"{f}_action_apres": ("apres", "apres")}
     links = {(e["source"], e["target"], e["relation"], e["confidence"]) for e in php["links"]}
     assert (f, f"{f}_action_liste", "contains", "EXTRACTED") in links
@@ -1265,7 +1463,8 @@ def test_a_php_case_is_an_action_owning_its_calls_an_empty_one_dispatching_to_th
     assert {(s, t, r) for s, t, r, _ in links if r != "contains"} == {
         (f"{f}_gz_lire", f"{f}_gz_valider", "calls"), (f"{f}_gz_noter", f"{f}_gz_valider", "calls"),
         (f"{f}_action_liste", f"{f}_action_relister", "dispatches"), (f"{f}_action_relister", f"{f}_gz_lire", "calls"),
-        (f"{f}_action_noter", f"{f}_gz_noter", "calls"), (f"{f}_action_apres", f"{f}_gz_lire", "calls")}
+        (f"{f}_action_noter", f"{f}_gz_noter", "calls"), (f"{f}_action_vide", f"{f}_action_double", "dispatches"),
+        (f, f"{f}_gz_lire", "calls"), (f"{f}_action_apres", f"{f}_gz_lire", "calls")}
 
 
 def test_a_file_is_generated_when_its_leading_comments_carry_a_known_marker():

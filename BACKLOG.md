@@ -145,15 +145,15 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   linked to gitea's other `Success`, the others `external`). A newer grammar
   would avoid it. T-0127 closed `wontfix` (2026-12-08): reopen it when a
   `tree-sitter-go` newer than 0.25.0 is on PyPI.
-- **A Go send on an interface is linked by its name alone.** [T-0128] (gitea, sample
-  host, 2026-12-03, T-0119) T-0119 links a send by its receiver's type, but
-  an interface's method specs are no nodes (T-0031: each would make its
-  implementations' name ambiguous), so `x.m()` on a declared interface
-  stays by name: 697 sends on gitea, measured by classifying every send's
-  receiver (`ours?`, `ambiguous` or `common` as before). Making the specs
-  `abstract` nodes, as Java's (T-0081), would link them for sure to the
-  declaration; Go's implementations are implicit (a method set), so which
-  methods override it would be found by comparing method sets.
+- **A Go interface's embedded interfaces are not in the graph.** (gitea,
+  sample host, 2026-12-08, T-0128) Measuring T-0128, I looked for which
+  interfaces `RunStdError` and `gitcmd.Context` embed (why their
+  implementations overrode nothing at first): `graphe explain RunStdError`
+  lists its two specs, not `error`; I read `modules/git/gitcmd/error.go`.
+  A struct's embedded field is a `references` use, an interface's embedded
+  `type_elem` none. Read as a reference too, `explain` would show what a
+  host interface embeds (one outside the host, as a struct's, would stay
+  unshown).
 - **A method declared in another file than its class is contained by its
   file.** [T-0130] (libsignal and protobuf, sample hosts, 2026-11-28, T-0102) Measuring T-0102: a
   method by `@receiver` (Swift's `extension T`, Kotlin's `fun T.f()`, C++'s
@@ -194,22 +194,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   57624 -> 20009 of the Java sites (the sites 118387 -> 62041). Kept, they
   stay ambiguous: what is left
   is the host's choice.
-- **A C++ class declared with a macro that takes arguments is lost.** [T-0133]
-  (protobuf, sample host, 2026-11-19, T-0034; an `#ifdef` cut it too until
-  T-0115) `class PROTOBUF_EXPORT` / `#ifdef
-  __clang__` / `ABSL_ATTRIBUTE_WARN_UNUSED` / `#endif` / `Arena final {`:
-  the grammar reads neither the class nor its methods' owner, so
-  `Arena::Create` (310 calls) is linked to a function `Create`, and
-  `explain Arena` finds hpb's, upb's, PHP's and Ruby's `Arena` classes, not
-  `src/google/protobuf/arena.h`'s. The macros are erased
-  by a regex (`C.erased`, upper case with an underscore, no arguments): a
-  constant so named is erased in an expression too (765 files with an error
-  node, 557 without erasing), a macro with arguments is not. Erasing a
-  preprocessor branch, or the preprocessor's own pass, would read them.
-  T-0115 (2026-12-03): the `#ifdef` lines are blanked now and a constant is
-  kept (334 files with an error node), but `Arena` is still a function: the
-  declaration's `PROTOBUF_ALIGNAS(8)`, a macro with arguments, is not
-  erased. Erasing it, a known attribute with its arguments, would read it.
 - **A document's name loses its link when another language defines it too.** [T-0134]
   (protobuf, sample host, 2026-11-19, T-0034) The C/C++ definitions made 21
   `names` links of its documents (`cmake/README.md`, `docs/design/editions/*.md`) ambiguous (`has_presence`,
@@ -284,18 +268,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `ProtoAny.unpack` (3 links, 8 sites). Reading the receiver's type would
   drop it. Kotlin's standard types in the other direction are settled
   (T-0108, below).
-- **Kotlin's standard types are a hand-kept list, right or wrong by name
-  alone.** [T-0140] (libsignal and protobuf, sample hosts, 2026-12-02, T-0108) A
-  bare call to a standard type is no reference (`_KT_NOT_STANDARD`: the
-  arrays, `Pair`, `Triple`, `String`, `Char`, `Any`, `Regex`, the ranges).
-  The list errs both ways, unmeasured: none of these occurs on either host.
-  A standard name outside it (`Exception`, `IllegalStateException`,
-  `StringBuilder`, `ArrayList`, `HashMap`, `Result`, `Lazy`) is still
-  referenced when the host has a class of that name. A host's own Kotlin
-  class of a listed name (`Pair`) is no longer referenced by a bare
-  `Pair(..)`. And `kotlin.ByteArray(n)`, qualified, is still a reference.
-  Reading a Kotlin file's imports would settle all three: a name imported
-  from the host is the host's; otherwise it is the standard library's.
 - **A Kotlin extension function of one name on several types is
   ambiguous.** [T-0141] (libsignal, sample host, 2026-11-19, T-0038) Its 40
   `this.toFfiArgType()` (generated test code: `fun MyTestEnum.Unit.toFfiArgType()`
@@ -311,31 +283,15 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   other blind spot, the trailing comma, is settled (T-0109, below). T-0142
   closed `wontfix` (2026-12-08): reopen it when a `tree-sitter-kotlin`
   newer than 1.1.0 is on PyPI.
-- **34 of protobuf's gtest tests are behind a macro only a preprocessor
-  reads.** [T-0143] (protobuf, sample host, 2026-12-03, T-0115) Of its 4950 tests
-  (4876 gtest, 74 wrapped), 4916 are functions `Suite.Name`. 32 are in an
-  error node that opens at a macro whose argument is a type or a statement:
-  `text_format_unittest.cc`'s `EXPECT_BOOL_FIELD(bool, true, "true");` (28),
-  `conformance/test_environment_test.cc`'s `EXPECT_DEATH(.. env({}), ..)`
-  (3), `extension_set_unittest.cc`'s
-  `TEST_REPEATED_EXTENSIONS_SPACE_USED(int32, ..)` (1); 2 are written in a
-  `#define`'s body (`testing/protobuf_test_test.cc`). Their calls are their
-  file's or the enclosing definition's. Found by finding the ERROR node that
-  holds each unread test. Expanding the host's own macros, a preprocessor's
-  pass, would read them; erasing a statement-like macro call would read the
-  32.
-- **A gtest wrapper is known by its name alone.** [T-0144] (protobuf, sample host,
-  2026-12-02, T-0117) The C++ query takes an upper-case macro named `TEST`,
-  `TEST_F` or `TEST_P`, alone or after an underscore, for a test
-  `Suite.Name`. Two risks, neither seen on a sample host: a wrapper named
-  otherwise (`MY_CASE(S, N) { .. }`, a lower-case or CamelCase one, a
-  suffixed `PB_TEST_WITH_PARAM`) stays one function per file, as
-  `PB_TEST` was before T-0117; and a host's macro so named that defines no
-  test (`MY_TEST(A, B) { .. }` building something else) is taken for one, its
-  `A.B` a function no call reaches, as is the constructor of a class so
-  named (`struct FOO_TEST { FOO_TEST(A, B) {} };`). Found by reviewing T-0117's pattern, not
-  by a host. A list of the host's test macros in `graphe.toml`, beside or in
-  place of the pattern, would avoid both.
+- **A C++ bare call is ambiguous between its own class's or file's
+  function and a namesake elsewhere.** (protobuf, sample host, 2026-12-08,
+  T-0143) Once T-0143 read `generated_message_reflection.cc`'s
+  `Reflection::MutableField` and its file-local `AlignTo`, 5 calls of
+  `TcParser`'s methods to `MutableField` (its own) and 3 of `map.cc` to
+  `AlignTo` (its file's) became `ambiguous`, so did 3 calls of `Reflection`'s
+  methods to `GetRepeatedPtrField` (`message.h` and a specialization in the
+  `.cc`, one class). Found by reading the links T-0143 lost. Preferring the
+  caller's class, then its file, among the candidates would link them.
 - **Only its author can install the tool.** (All hosts, 2026-11-18, the
   user's request) The install depends on a local clone, an editable
   `uv tool install` and PowerShell (README); ADR 0001 says "for a single
@@ -361,12 +317,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   generic reader never links a call by name across languages (ADR 0003).
   Not a keyed link (the name is translated, not shared as a string); split
   from the entry above, none of the user's hosts has one.
-
-- **PHP's generic reader misses a few uses.** [T-0044, T-0045, T-0145] (4cast,
-  protobuf, 2026-11-20) PHP's names are case-insensitive, the links by the exact name. protobuf's
-  `php/tests/generated_previous/Previous/readonly.php` (`class readonly`, a
-  keyword since PHP 8.1) does not parse: skipped. A router's `case "x":` in
-  double quotes is no action. The `shortcut:`s of docs/readers.md's PHP.
 - **The skill reaches Claude Code alone, and only for the questions it names.**
   [T-0077] (graphe, the user's request, 2026-11-27) Widen when the skill is used, and
   ship it to the other agents (Codex, Cursor, Copilot, Gemini CLI): today a
@@ -412,10 +362,130 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Go's packages and receivers are read without an index since T-0118 and
   T-0119 (the Go reader, on tree-sitter): on gitea, 76588 sends and calls
   linked for sure, 2592 left by name.
+- **A C++ call qualified four levels deep is no use.** (protobuf, 2026-12-08)
+  Measuring T-0133: `::google::protobuf::Arena::DefaultConstruct<T>(a)`
+  gives no send nor call, where `google::protobuf::Arena::Create<T>(a)`
+  does: the C++ query spells a qualified name three levels deep, and a
+  leading `::` is a level of its own. About 2500 such calls on protobuf
+  (grep), most to namespace functions (`::google::protobuf::internal::
+  TSanWrite`, 1079); their callers lose them in `callers` and `affected`.
+  Found by reading the query, not the graph. A query that takes the
+  innermost `qualified_identifier` at any depth would read them.
 
 ## Settled
 
 Settled by tickets (2026-12-08):
+
+- **A gtest wrapper is known by its name alone.** [T-0144] (protobuf, sample host,
+  2026-12-02, T-0117) The C++ query takes an upper-case macro named `TEST`,
+  `TEST_F` or `TEST_P`, alone or after an underscore, for a test
+  `Suite.Name`. Two risks, neither seen on a sample host: a wrapper named
+  otherwise (`MY_CASE(S, N) { .. }`, a lower-case or CamelCase one, a
+  suffixed `PB_TEST_WITH_PARAM`) stays one function per file, as
+  `PB_TEST` was before T-0117; and a host's macro so named that defines no
+  test (`MY_TEST(A, B) { .. }` building something else) is taken for one, its
+  `A.B` a function no call reaches, as is the constructor of a class so
+  named (`struct FOO_TEST { FOO_TEST(A, B) {} };`). Found by reviewing T-0117's pattern, not
+  by a host. A list of the host's test macros in `graphe.toml`, beside or in
+  place of the pattern, would avoid both.
+  Since T-0144, `[c] test_macros` of `graphe.toml` names a host's test
+  macros in place of the pattern; without it, nothing changes. On
+  protobuf, its seven macros give the graph the pattern gives, gtest's five
+  alone T-0117's 10 functions `PB_TEST*` back.
+- **34 of protobuf's gtest tests are behind a macro only a preprocessor
+  reads.** [T-0143] (protobuf, sample host, 2026-12-03, T-0115) Of its 4950 tests
+  (4876 gtest, 74 wrapped), 4916 are functions `Suite.Name`. 32 are in an
+  error node that opens at a macro whose argument is a type or a statement:
+  `text_format_unittest.cc`'s `EXPECT_BOOL_FIELD(bool, true, "true");` (28),
+  `conformance/test_environment_test.cc`'s `EXPECT_DEATH(.. env({}), ..)`
+  (3), `extension_set_unittest.cc`'s
+  `TEST_REPEATED_EXTENSIONS_SPACE_USED(int32, ..)` (1); 2 are written in a
+  `#define`'s body (`testing/protobuf_test_test.cc`). Their calls are their
+  file's or the enclosing definition's. Found by finding the ERROR node that
+  holds each unread test. Expanding the host's own macros, a preprocessor's
+  pass, would read them; erasing a statement-like macro call would read the
+  32. Since T-0143, a file with an error node has its statement-like macro
+  calls (`NAME(..);` after a statement or an `#include`) that do not parse
+  alone in a body erased, lines kept: the 32 are read, with 18 definitions of
+  `generated_message_reflection.cc` a false function `HANDLE_TYPE` held; the
+  files with an error node 331 -> 318. The 2 in a `#define`'s body stay a
+  preprocessor's.
+- **A Go send on an interface is linked by its name alone.** [T-0128] (gitea, sample
+  host, 2026-12-03, T-0119) T-0119 links a send by its receiver's type, but
+  an interface's method specs are no nodes (T-0031: each would make its
+  implementations' name ambiguous), so `x.m()` on a declared interface
+  stays by name: 697 sends on gitea, measured by classifying every send's
+  receiver (`ours?`, `ambiguous` or `common` as before). Making the specs
+  `abstract` nodes, as Java's (T-0081), would link them for sure to the
+  declaration; Go's implementations are implicit (a method set), so which
+  methods override it would be found by comparing method sets.
+  Since T-0128, a spec is an `abstract` node and a send on an interface
+  goes to it, sure, through an embedded interface too; a type whose methods
+  (its own and promoted) hold an interface's method set overrides its specs.
+  On gitea, 502 specs, 1514 `overrides`; 5587 Go sites more `ours` (1949
+  from `ambiguous`, 1251 from `ours?`, 1209 from `common`, 1138 from
+  `external`), far more than the 697 direct receivers counted: most come
+  through an embedded interface (`db.GetEngine(ctx).ID` by `SQLSession`)
+  or a chain through a spec's result (`sec.Key(..).MustString`). `external`
+  74098 -> 75281: xorm's chains through `db.Engine`'s specs. Of the 579
+  `calls` pairs lost, all by name, 418 reached again through a spec their
+  method overrides, 159 false (xorm's `OrderBy`, `Exist`, `FindAndCount`,
+  `GetColumn` to gitea's functions of those names), 2 others false too.
+  Left: a spec settles no tie of a send by name, as T-0081's does.
+- **A C++ class declared with a macro that takes arguments is lost.** [T-0133]
+  (protobuf, sample host, 2026-11-19, T-0034; an `#ifdef` cut it too until
+  T-0115) `class PROTOBUF_EXPORT` / `#ifdef
+  __clang__` / `ABSL_ATTRIBUTE_WARN_UNUSED` / `#endif` / `Arena final {`:
+  the grammar reads neither the class nor its methods' owner, so
+  `Arena::Create` (310 calls) is linked to a function `Create`, and
+  `explain Arena` finds hpb's, upb's, PHP's and Ruby's `Arena` classes, not
+  `src/google/protobuf/arena.h`'s. The macros are erased
+  by a regex (`C.erased`, upper case with an underscore, no arguments): a
+  constant so named is erased in an expression too (765 files with an error
+  node, 557 without erasing), a macro with arguments is not. Erasing a
+  preprocessor branch, or the preprocessor's own pass, would read them.
+  T-0115 (2026-12-03): the `#ifdef` lines are blanked now and a constant is
+  kept (334 files with an error node), but `Arena` is still a function: the
+  declaration's `PROTOBUF_ALIGNAS(8)`, a macro with arguments, is not
+  erased. Erasing it, a known attribute with its arguments, would read it.
+  Since T-0133, `PROTOBUF_ALIGNAS(8)` is erased with its arguments and
+  `Arena` is a class (its 22 methods, 6 nested classes); a C++ send is
+  sent on its innermost scope, as Rust's and Java's (T-0080), so
+  `Arena::Create` (356 sites) reaches it: 2299 C/C++ sites more linked by
+  name, none lost. The "linked to a function `Create`" above was stale: at
+  7a0f4c9 the function `Create` and `FeatureResolver.Create` made it
+  `ambiguous`.
+- **Kotlin's standard types are a hand-kept list, right or wrong by name
+  alone.** [T-0140] (libsignal and protobuf, sample hosts, 2026-12-02, T-0108) A
+  bare call to a standard type is no reference (`_KT_NOT_STANDARD`: the
+  arrays, `Pair`, `Triple`, `String`, `Char`, `Any`, `Regex`, the ranges).
+  The list errs both ways, unmeasured: none of these occurs on either host.
+  A standard name outside it (`Exception`, `IllegalStateException`,
+  `StringBuilder`, `ArrayList`, `HashMap`, `Result`, `Lazy`) is still
+  referenced when the host has a class of that name. A host's own Kotlin
+  class of a listed name (`Pair`) is no longer referenced by a bare
+  `Pair(..)`. And `kotlin.ByteArray(n)`, qualified, is still a reference.
+  Reading a Kotlin file's imports would settle all three: a name imported
+  from the host is the host's; otherwise it is the standard library's.
+  Since T-0140, a Kotlin file references a class of the host it sees
+  only: imported (an alias by its original name), of its own package
+  (Java's too) or a star import's; `Outer.C` if `Outer` is seen, `a.b.C` if
+  a host's class. On libsignal, 2 `references` gained, its supertypes
+  `: SignalByteArray(..)` (`SvrKey`, `UsernameHash`), none lost; on
+  protobuf, 2 false ones lost, its supertypes `Collection<E>` and
+  `Map.Entry<K, V>` to its Java `FieldType.Collection` and
+  `SmallSortedMap.Entry`, none gained; nothing else changed.
+- **PHP's generic reader misses a few uses.** [T-0044, T-0045, T-0145] (4cast,
+  protobuf, 2026-11-20) PHP's names are case-insensitive, the links by the exact name. protobuf's
+  `php/tests/generated_previous/Previous/readonly.php` (`class readonly`, a
+  keyword since PHP 8.1) does not parse: skipped. A router's `case "x":` in
+  double quotes is no action. The `shortcut:`s of docs/readers.md's PHP.
+  Since T-0145, the names are linked whatever their case, `class readonly` is
+  parsed `renamed`, `case "x":` is an action, and the stale `shortcut:` of a
+  caught type (a reference since 964eca9) is gone. On protobuf, `readonly.php`
+  read (3 nodes, 3 links, none lost); the folding moved no site there nor on
+  Grid Zero, whose 8 actions are single-quoted: 4cast's gains, not a sample
+  host, are unmeasured.
 
 - **A Go receiver from an index, a `range` or a type assertion has no type.** [T-0129]
   (gitea, sample host, 2026-12-03, T-0119) `xs[i].m()`, `for _, r := range
