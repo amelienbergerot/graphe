@@ -30,7 +30,7 @@ The graph rebuilds itself when the code or the tool is newer than it: trust the 
 
 The readers: Python, GDScript, PHP, JavaScript/TypeScript/Svelte, Go, Rust, Java, C/C++, C#, Ruby, Swift, Kotlin..., and the Markdown documents (a document cites code between backticks, and other documents by identifier, `T-0012`). In a host whose code no reader takes yet, use grep and read the files. Outside the graph too: dynamic calls (`getattr`, stored callbacks), tests a host excludes, `.toml`, shaders - grep is the tool there.
 
-A new host: `graphe install` sets the git hooks that rebuild it and ignores its `graphe/` output folder. `graphe check` gives each contribution's coverage.
+A new host: `graphe install` sets the git hooks that rebuild it and ignores its `graphe/` output folder. `graphe check` gives each contribution's coverage. A local extension "not run: new or changed since `graphe trust`" waits for the user: `graphe trust` runs its code at each build, so leave it to them, who read it first.
 
 ## When the graph falls short
 

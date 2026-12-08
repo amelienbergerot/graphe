@@ -15,7 +15,9 @@
     graphe search PATTERN            by name, then by displayed texts, string
                                      literals (whole) and comments
     graphe install [--remove]        the git hooks that rebuild it
-    graphe hook                      Claude Code's hook (the plugin's): a line on the
+    graphe trust                     runs the local extensions graphe.toml
+                                     declares, as they are now (T-0154)
+    graphe hook                   Claude Code's hook (the plugin's): a line on the
                                      graph at a session's start; a grep for a node's
                                      name pointed to explain, held once a session when
                                      it looks for a definition ([hook] strict = false)
@@ -47,7 +49,9 @@ The contract (docs/contribution.md): readers and local extensions return a
 contribution through `contribute(project)`. Assembly runs the readers, then
 the core (core.py), then the extensions declared by `[[extensions]]`
 in graphe.toml, in their order. A `with_readers` extension comes in with the
-readers, before the core, and may take over their links.
+readers, before the core, and may take over their links. An extension runs once
+`graphe trust` approved its content (T-0154): a branch checked out does not run
+the code its graphe.toml names; a new or changed one is skipped and named.
 
 Files read (root.py): those git tracks, plus untracked files that
 are not ignored, each to the reader of its extension; `exclude`, in an
@@ -124,8 +128,9 @@ def _state(listed: set[str]) -> tuple[float, str]:
     # (0.17 s, measured); to take it if the check weighs in a query's time.
     patterns = graphe_root.excluded()
     paths = [os.path.join(ROOT, rel) for rel in listed if rel and not graphe_root.designates(rel, patterns)]
-    paths += [ROOT / CONFIGURATION, *(ROOT / e.get("path", "") for e in _declared_extensions()),
-              *Path(__file__).parent.glob("*.py")]
+    extensions = _declared_extensions()
+    paths += [ROOT / CONFIGURATION, *(ROOT / e.get("path", "") for e in extensions),
+              *Path(__file__).parent.glob("*.py"), *([_trust_file()] if extensions else [])]  # `graphe trust` (T-0154)
     newest, present = 0.0, []
     for path in paths:
         try:
@@ -155,13 +160,52 @@ def _declared_extensions() -> list[dict]:
     return graphe_root.configuration().get("extensions", [])
 
 
-def _extension(declaration: dict):
-    """The `contribute` function of a local extension; an extension not found stops the build."""
+def _trust_file() -> Path:
+    """Where `graphe trust` keeps the approved extensions: in the git common directory, out of the work tree and so
+    out of any branch, shared by the worktrees (T-0154)."""
+    r = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=ROOT, capture_output=True, text=True, check=True)
+    return (ROOT / r.stdout.strip()).resolve() / "graphe-trusted.json"
+
+
+def _trusted() -> dict[str, str]:
+    file = _trust_file()
+    return json.loads(file.read_bytes()) if file.is_file() else {}
+
+
+def _digest(file: Path) -> str:
+    return hashlib.sha256(file.read_bytes()).hexdigest()
+
+
+def trust() -> int:
+    """T-0154: approves the local extensions graphe.toml declares, as they are now: their path and their content's
+    hash. shortcut: the declared file only, not the modules it imports; to hash a folder if a host's extension
+    imports its own."""
+    approved = {}
+    for declaration in _declared_extensions():
+        rel = declaration.get("path", "")
+        if not rel or not (ROOT / rel).is_file():
+            raise RuntimeError(f"local extension {rel!r} not found ([[extensions]] path, {CONFIGURATION})")
+        approved[rel] = _digest(ROOT / rel)
+    _write(_trust_file(), json.dumps(approved, indent=1, sort_keys=True))
+    for rel, digest in approved.items():
+        print(f"  {rel}: trusted ({digest[:12]})")
+    if not approved:
+        print(f"  no local extension in {CONFIGURATION}: nothing trusted")
+    return 0
+
+
+def _extension(declaration: dict, trusted: dict[str, str]):
+    """The `contribute` function of a local extension, None when `graphe trust` did not approve its content (T-0154);
+    an extension not found stops the build."""
     rel = declaration.get("path", "")
     file = ROOT / rel
     if not rel or not file.is_file():
         raise RuntimeError(f"local extension {rel!r} not found ([[extensions]] path, {CONFIGURATION})")
-    spec = importlib.util.spec_from_file_location(f"graphe_extension_{file.stem}", file)
+    if trusted.get(rel) != _digest(file):
+        print(f"graphe: local extension {rel} is new or changed since `graphe trust`: not run; `graphe trust` runs "
+              "it, once you have read it", file=sys.stderr)
+        return None
+    spec =importlib.util.spec_from_file_location(f"graphe_extension_{file.stem}", file)
     if spec is None:
         raise RuntimeError(f"local extension {rel}: not a Python module")
     module = importlib.util.module_from_spec(spec)
@@ -244,17 +288,21 @@ def assemble(checking: bool = False, listed: set[str] | None = None) \
         readers = [(name, futures[name].result() if name in futures else run_reader(*arguments[name]))
                    for name in READERS]
     # T-0008: a `with_readers` extension comes in with them, before the core, and may take over their links.
-    with_, after = [], []
-    for declaration in _declared_extensions():
-        (with_ if declaration.get("with_readers") else after).append(declaration)
-    readers += [(d.get("path", ""), _extension(d)(Project(d, graph, checking, listed))) for d in with_]
+    with_, after, untrusted = [], [], {}
+    declarations = _declared_extensions()
+    trusted = _trusted() if declarations else {}
+    for declaration in declarations:
+        if not (contribute := _extension(declaration, trusted)):  # T-0154: skipped, and named with the skipped files
+            untrusted[declaration.get("path", "")] = "local extension not run: new or changed since `graphe trust`"
+            continue
+        (with_ if declaration.get("with_readers") else after).append((declaration, contribute))
+    readers += [(d.get("path", ""), contribute(Project(d, graph, checking, listed))) for d, contribute in with_]
     _take_over(readers)
     _insert(graph, readers, dangling)
     core.enrich(graph, ROOT, listed)
     contributions = list(readers)
-    for declaration in after:
-        contribution = (declaration.get("path", ""),
-                        _extension(declaration)(Project(declaration, graph, checking, listed)))
+    for declaration, contribute in after:
+        contribution = (declaration.get("path", ""), contribute(Project(declaration, graph, checking, listed)))
         if "takeovers" in contribution[1]:
             raise RuntimeError(f"{contribution[0]}: takeovers without with_readers = true ({CONFIGURATION})")
         _insert(graph, [contribution], dangling)
@@ -265,7 +313,8 @@ def assemble(checking: bool = False, listed: set[str] | None = None) \
     coverage = {who: dict(Counter(s["verdict"] for s in site_list if "verdict" in s).most_common())
                 for who, site_list in sites.items()}
     coverage["dangling"] = len(dangling)
-    skipped = dict(sorted((f, r) for _, c in contributions for f, r in c.get("skipped", {}).items()))
+    skipped = dict(sorted([*((f, r) for _, c in contributions for f, r in c.get("skipped", {}).items()),
+                           *untrusted.items()]))
     return _sorted(graph), coverage, dangling, sites, _generated(contributions), skipped
 
 
@@ -587,8 +636,8 @@ def report(graph: nx.DiGraph, data: dict, community_of: dict, names: dict,
               "types (the `ambiguous` ones);",
               "- files that no reader takes, and those that `exclude` removes (graphe.toml).", ""]
     if skipped := data.get("skipped"):  # T-0155
-        lines += ["## Skipped files", "", f"{len(skipped)} files a reader took but could not read: what they define "
-                  "is no node, and `explain` says so for a name they hold.", ""]
+        lines += ["## Skipped files", "", f"{len(skipped)} files a reader took but could not read, or local "
+                  "extensions not run: what they define is no node, and `explain` says so for a name they hold.", ""]
         lines += [f"- {n} {reason}" for reason, n in Counter(skipped.values()).most_common()]
         lines += ["", *(f"- `{f}`: {reason}" for f, reason in skipped.items()), ""]
     if generated:
@@ -1326,6 +1375,8 @@ def _command(arguments: list[str]) -> int:
         return hook()
     if command == "install":
         return install(remove="--remove" in rest)
+    if command == "trust" and not rest:
+        return trust()
     if command == "path" and len(positionals) == 2:
         return path(load(), *positionals, undirected="--undirected" in rest)
     if command == "explain" and len(positionals) == 1:
