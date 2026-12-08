@@ -59,18 +59,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   pull requests replayed from their parent), the runs per task, the cost.
   Triage (2026-12-08): `ready-for-human`, the tasks, agent, runs and
   budget being the user's choice.
-- **A file's definitions of one kind and name are one node: overloads, impl blocks.** [T-0157]
-  (graphe, a review the user passed on, 2026-12-08) ADR 0003's rule: Java's overloads,
-  Rust's `struct T` and its `impl`s are one node, its line the first one's.
-  T-0148 measured its cost on protobuf: 6 Java sites lost (a call to
-  another overload of the caller's class is a recursion on one node), 1 to
-  the wrong overload's declaration; `explain` and `affected` cannot tell
-  overloads apart. The review: a node per physical declaration, grouped
-  under their name. To weigh: the ids moved (a Contract section), how a
-  call picks an overload without types, the nodes added on guava.
-  Decided (triage, 2026-12-08, `ready-for-agent`): a node per declaration;
-  the design (ids, the pick among overloads, `explain` of a group) as an
-  ADR 0003 amendment first, then a Contract section and a minor bump.
 - **A Ruby bare call to a name the host defines at runtime goes to a namesake.** [T-0152] (rails
   and httparty, sample hosts, 2026-12-08, T-0151) Reading T-0151's links: an
   rspec `let(:encoding)` called bare goes to `Decompressor.encoding` (an
@@ -465,6 +453,25 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 Settled by tickets (2026-12-08):
 
+- **A file's definitions of one kind and name are one node: overloads, impl blocks.** [T-0157]
+  (graphe, a review the user passed on, 2026-12-08) ADR 0003's rule: Java's overloads,
+  Rust's `struct T` and its `impl`s are one node, its line the first one's.
+  T-0148 measured its cost on protobuf: 6 Java sites lost (a call to
+  another overload of the caller's class is a recursion on one node), 1 to
+  the wrong overload's declaration; `explain` and `affected` cannot tell
+  overloads apart. The review: a node per physical declaration, grouped
+  under their name. To weigh: the ids moved (a Contract section), how a
+  call picks an overload without types, the nodes added on guava.
+  Decided (triage, 2026-12-08, `ready-for-agent`): a node per declaration;
+  the design (ids, the pick among overloads, `explain` of a group) as an
+  ADR 0003 amendment first, then a Contract section and a minor bump.
+  Settled by T-0157 (2026-12-08, 80f1d68, the user's choice of a group and
+  its overloads): the node of a name stays, its id unchanged, and contains
+  a node `overload` per declaration; a call goes to the overload of its
+  arguments' count when one alone fits, else to the group; a call between
+  overloads of a group is drawn. Classes stay merged (Rust's `struct T`
+  and `impl T`). guava 8623 nodes more, protobuf 11036; no link lost on
+  the 26 hosts read as its group.
 - **A Ruby method a macro defines is no node, so a bare call to it goes to a namesake.** [T-0151] (rails and
   protobuf, sample hosts, 2026-12-08, T-0137) Reading T-0137's new links: a
   bare `coder` (`attr_reader :subtype, :coder`) goes to `YAMLColumn.coder`,
