@@ -569,24 +569,37 @@ def test_a_ruby_class_its_methods_and_its_explicit_calls():
                            ("class", "Protobuf.Any", 10), ("method", "Protobuf.Any.pack", 11),
                            ("method", "Protobuf.encode", 13), ("function", "top", 15)}
     init = "Protobuf.C.initialize"
+    # `x` and `y`, no local, are bare calls (T-0137)
     assert uses == {("reference", "B", 2, "Protobuf.C"), ("call", "b", 3, init), ("call", "d", 3, init),
-                    ("send", "c", 3, init), ("send", "f", 3, init), ("send", "new", 3, init),
-                    ("reference", "Bar", 3, init), ("send", "z", 7, "Protobuf.C.t"),
+                    ("call", "x", 3, init), ("send", "c", 3, init), ("send", "f", 3, init), ("send", "new", 3, init),
+                    ("reference", "Bar", 3, init), ("call", "y", 7, "Protobuf.C.t"), ("send", "z", 7, "Protobuf.C.t"),
                     ("send", "class_eval", 10, "Protobuf.Any")}
 
 
 def test_a_ruby_local_variable_is_no_call():
-    """T-0036: the upstream `tags.scm` takes a bare identifier for a call; it may be a variable. A bare method call
-    `e` is missed too (docs/readers.md)."""
+    """T-0036: the upstream `tags.scm` takes a bare identifier for a call; it may be a variable. T-0137: the grammar's
+    `locals.scm` tells them apart: a bare `e` is a call unless a parameter, an assignment before it in its scope (a
+    block sees its method's, a method no other's), a `rescue => e` or a `for` binds it."""
     _, uses = _read(RUBY, "lib/v.rb", """\
-        def m
+        def m(a, k: 1)
+          u
           v = 1
           v
           e
-          v.succ
+          v.succ + a + k
+          [1].each { |x| w = x; w; v }
+          w
+        rescue => err
+          err
         end
+        def n
+          v
+          for i in [1] do i end
+        end
+        def o=(value); end
         """)
-    assert uses == {("send", "succ", 5, "m")}
+    assert uses == {("call", "u", 2, "m"), ("call", "e", 5, "m"), ("send", "succ", 6, "m"), ("send", "each", 7, "m"),
+                    ("call", "w", 8, "m"), ("call", "v", 13, "n")}
 
 
 def test_a_php_function_its_classes_methods_and_top_level_calls():
@@ -1324,6 +1337,40 @@ def test_an_extension_in_another_file_joins_the_one_class_declared_under_its_nam
                           ("src_b_rs_main", "src_f_rs_t")}
 
 
+def test_a_member_defined_in_another_file_is_contained_by_its_one_class_too(tmp_path: Path):
+    """T-0130: C++'s `T::f` in a `.cc`, Swift's `extension T` in another file: their method is contained by its file and,
+    by name, by the class one file declares under its receiver's name; two classes of that name leave it its file's.
+    Kotlin's `fun T.f()` is no member: its file's only."""
+    project = Project(tmp_path, {
+        "src/arena.h": "class Arena {\n public:\n  void Reset();\n};\nclass Line {};\n",
+        "src/arena.cc": '#include "arena.h"\nvoid Arena::Reset() {}\nvoid Line::Length() {}\n',
+        "src/line.h": "class Line {};\n",
+    })
+    contains = {(e["source"], e["target"], e["confidence"]) for e in generic.contribute(C, project)["links"]
+                if e["relation"] == "contains"}
+    assert {c for c in contains if c[1] == "src_arena_cc_arena_reset"} == {
+        ("src_arena_cc", "src_arena_cc_arena_reset", "EXTRACTED"),
+        ("src_arena_h_arena", "src_arena_cc_arena_reset", "INFERRED")}
+    assert {c for c in contains if c[1] == "src_arena_cc_line_length"} == {
+        ("src_arena_cc", "src_arena_cc_line_length", "EXTRACTED")}
+    project = Project(tmp_path / "swift", {
+        "Sources/Channel.swift": "class Channel {\n  func close() {}\n}\n",
+        "Sources/Channel+Write.swift": "extension Channel {\n  func write() {}\n}\n",
+    })
+    contains = {(e["source"], e["target"], e["confidence"]) for e in generic.contribute(SWIFT, project)["links"]
+                if e["relation"] == "contains"}
+    assert {c for c in contains if c[1] == "sources_channel_write_swift_channel_write"} == {
+        ("sources_channel_write_swift", "sources_channel_write_swift_channel_write", "EXTRACTED"),
+        ("sources_channel_swift_channel", "sources_channel_write_swift_channel_write", "INFERRED")}
+    project = Project(tmp_path / "kotlin", {
+        "src/Path.kt": "class Path {\n  fun name() {}\n}\n",
+        "src/Paths.kt": "fun Path.parent() {}\n",
+    })
+    contains = {(e["source"], e["target"]) for e in generic.contribute(KOTLIN, project)["links"]
+                if e["relation"] == "contains"}
+    assert {c for c in contains if c[1] == "src_paths_kt_path_parent"} == {("src_paths_kt", "src_paths_kt_path_parent")}
+
+
 def test_an_abstract_method_an_interfaces_and_a_protocols_requirement_are_declarations():
     """T-0081: a method without a body is an `abstract` node (a native one is none: its body is in C or Rust); a base
     list is read for the class that inherits, an extension's (`extension B: P`) for its type."""
@@ -1614,3 +1661,10 @@ def test_a_file_is_generated_when_its_leading_comments_carry_a_known_marker():
     # the same text below the first code is no marker
     assert not generated(JVM, "A.java", ("package a;\n" + protoc + "class A {}\n").encode())
     assert not generated(RUST, "a.rs", b"// written by a person\nfn f() {}\n")
+    # T-0132: flatc's header, in each language it writes (flatbuffers' `tests/MyGame/Example/`)
+    flatc = b"automatically generated by the FlatBuffers compiler, do not modify\n"
+    assert generated(JVM, "Monster.java", b"// " + flatc + b"\npackage MyGame.Example;\nclass Monster {}\n")
+    assert generated(JVM, "Monster.kt", b"// " + flatc + b"\npackage MyGame.Example\nclass Monster\n")
+    assert generated(RUST, "monster_generated.rs", b"// " + flatc + b"\n// @generated\nfn f() {}\n")
+    assert generated(SWIFT, "monster_generated.swift", b"// " + flatc + b"\n// swiftlint:disable all\nstruct M {}\n")
+    assert not generated(JVM, "A.java", b"package a;\n// " + flatc + b"class A {}\n")
