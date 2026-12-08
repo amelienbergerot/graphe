@@ -323,15 +323,35 @@ def test_a_cpp_constant_named_like_a_macro_is_kept_and_a_directive_is_blanked():
                     ("call", "b", 13, "Rtti"), ("call", "k", 16, "MY_SUITE.N")}
 
 
+def test_a_cpp_class_declared_with_an_attribute_macro_with_arguments_is_a_class():
+    """protobuf (T-0133): `PROTOBUF_ALIGNAS(8)`, a known attribute with its arguments, is erased as the argument-less
+    ones are: `Arena` is a class, `Arena::Create` its method, not a function `Arena` and a function `Create`."""
+    definitions, uses = _read(C, "src/arena.h", """\
+        class PROTOBUF_EXPORT PROTOBUF_ALIGNAS(8)
+        #ifdef __clang__
+            ABSL_ATTRIBUTE_WARN_UNUSED
+        #endif  // __clang__
+            Arena final {
+         public:
+          static Arena* Create() { return make(); }
+        };
+        """)
+    assert definitions == {("class", "Arena", 5), ("method", "Arena.Create", 7)}
+    assert uses == {("call", "make", 7, "Arena.Create")}
+
+
 @pytest.mark.parametrize(("line", "kept"), [
     # A constant, kept: each line by one rule of `_C_KEPT_AFTER` or of the names before which a constant stands.
     ("x = ns::A_B + 1;", {"A_B"}), ("#define A_B 1", {"A_B"}), ("#undef A_B", {"A_B"}), ("f(A_B + 1);", {"A_B"}),
     ("f(x,A_B + 1);", {"A_B"}), ("f(x, A_B + 1);", {"A_B"}), ("y=A_B + 1;", {"A_B"}), ("y = A_B + 1;", {"A_B"}),
     ("case A_B:", {"A_B"}), ("return A_B;", {"A_B"}), ("  A_B,", {"A_B"}), ("  A_B = 1,", {"A_B"}),
     ("f(x + A_B);", {"A_B"}),
-    # An attribute, erased; and a constant no rule covers (`==`); a macro with arguments is never erased.
+    # An attribute, erased; and a constant no rule covers (`==`); a macro with arguments is kept, but a known attribute
+    # (T-0133), erased with its arguments, and kept where its `#define` names it.
     ("if (x && A_B == y)", set()), ("class PROTOBUF_EXPORT Foo {", set()), ("~C() PROTOBUF_FINAL;", set()),
     ("T* PROTOBUF_NONNULL Make();", set()), ("f(A_B(1));", {"A_B"}),
+    ("class PROTOBUF_EXPORT PROTOBUF_ALIGNAS(alignof(T)) Foo {", set()),
+    ("#define PROTOBUF_ALIGNAS(n) alignas(n)", {"PROTOBUF_ALIGNAS"}),
 ])
 def test_cpp_erased_keeps_a_constant_and_blanks_an_attribute_macro(line: str, kept: set[str]):
     """protobuf (T-0115): a name made like a macro is a constant, kept, where only a constant stands."""
@@ -974,6 +994,39 @@ def test_a_qualifier_naming_a_host_class_narrows_the_candidates_to_its_methods(t
                      ("src_circle_java_circle_use", "src_square_java_square_create", "INFERRED"),
                      ("src_circle_java_circle_use", "src_board_kt_board_make", "INFERRED"),
                      ("src_board_kt_fill", "src_circle_java_circle_create", "INFERRED")}
+
+
+def test_a_cpp_send_qualified_by_a_host_class_goes_to_its_method(tmp_path: Path):
+    """protobuf (T-0133): `Arena::Create<T>(..)` names its class by its innermost scope, as Rust's `T::f()` (T-0080):
+    linked to `Arena.Create` though `FeatureResolver` defines a `Create` too. A namespace (`absl::`) is no class: the
+    name alone decides, as before."""
+    project = Project(tmp_path, {
+        "src/arena.h": """\
+            class PROTOBUF_EXPORT PROTOBUF_ALIGNAS(8) Arena final {
+             public:
+              template <typename T> static T* Create(Arena* a) { return nullptr; }
+            };
+            """,
+        "src/feature_resolver.cc": """\
+            class FeatureResolver { static int Create() { return 0; } };
+            void Use() {
+              Arena::Create<Foo>(a);
+              google::protobuf::Arena::Create<Foo>(a);
+              FeatureResolver::Create();
+              internal::Create();
+              absl::Lone();
+            }
+            void Lone() {}
+            """,
+    })
+    cpp = generic.contribute(C, project)
+    calls = {(e["source"], e["target"]) for e in cpp["links"] if e["relation"] == "calls"}
+    assert calls == {("src_feature_resolver_cc_use", "src_arena_h_arena_create"),
+                     ("src_feature_resolver_cc_use", "src_feature_resolver_cc_featureresolver_create"),
+                     ("src_feature_resolver_cc_use", "src_feature_resolver_cc_lone")}
+    assert {s["text"]: s["verdict"] for s in cpp["sites"]} == {
+        "Arena::Create": "ours?", "google::protobuf::Arena::Create": "ours?", "FeatureResolver::Create": "ours?",
+        "internal::Create": "ambiguous", "absl::Lone": "ours?"}
 
 
 def test_an_extension_in_another_file_joins_the_one_class_declared_under_its_name(tmp_path: Path):

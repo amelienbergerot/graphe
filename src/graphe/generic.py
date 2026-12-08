@@ -565,12 +565,14 @@ _CPP_FUNCTION = ("(function_declarator declarator: [(identifier) @name (field_id
                  f"(destructor_name) @name (operator_name) @name {_CPP_QUALIFIED.format(n=_CPP_SCOPED)}])")
 _CPP_TYPE = "(type_identifier) @name (template_type name: (type_identifier) @name)"
 _CPP_CALL = "(identifier) @name (template_function name: (identifier) @name)"
+# `a::C::f()` is sent on its innermost scope, `C` (T-0133), as Rust's `T::f()` (T-0080)
+_CPP_SENT = f"(qualified_identifier scope: (_)? @qualifier name: [{_CPP_CALL}])"
 CPP_QUERY = _C_DEFINITIONS.format(
     declarator=_C_DECLARATOR.format(f=_CPP_FUNCTION, ref=f" (reference_declarator {_CPP_FUNCTION})"),
     type=f"[{_CPP_TYPE}]", call=f"[{_CPP_CALL}]",
     field="[(field_identifier) @name (template_method name: (field_identifier) @name)]") + f"""
 (class_specifier name: [{_CPP_TYPE}] body: (_)) @class
-(call_expression function: (qualified_identifier name: [{_CPP_QUALIFIED.format(n=_CPP_CALL)}])) @send
+(call_expression function: [{_CPP_QUALIFIED.format(n=_CPP_SENT)}]) @send
 (new_expression type: [{_CPP_QUALIFIED.format(n=_CPP_TYPE)}]) @reference
 (base_class_clause [{_CPP_QUALIFIED.format(n=_CPP_TYPE)}]) @reference
 ; gtest's `TEST_F(Suite, Name) {{..}}`, which parses as a function `TEST_F`: the function `Suite.Name` (T-0105), and
@@ -589,9 +591,14 @@ _CPP = tree_sitter.Language(tree_sitter_cpp.language())
 # `#undef` names, and a constant before `,`, `=` (not `==`) or `)`; each measured on protobuf, the files with an error
 # node and the definitions it gives back. The spaces are literal: `=  A_B` (two) is erased.
 _C_KEPT_AFTER = (b"::", b"#define ", b"#undef ", b"(", b",", b", ", b"=", b"= ", b"case ", b"return ")
+# The attribute macros erased with their arguments (T-0133): protobuf's `class PROTOBUF_EXPORT PROTOBUF_ALIGNAS(8)` /
+# `Arena final {` read as a function `Arena`. shortcut: one name, its arguments on one line, one nesting level; to add
+# a host's other ones (`UPB_ALIGN_AS(8)`, `ABSL_GUARDED_BY(mu)`) if it loses a class or a function to one.
+_C_ATTRIBUTES = rb"PROTOBUF_ALIGNAS"
 _C_ERASED = re.compile(rb"(?m)^[ \t]*#[ \t]*(?:if|ifdef|ifndef|elif|elifdef|elifndef|else|endif)\b.*$|\b"
                        + b"".join(b"(?<!" + re.escape(a) + b")" for a in _C_KEPT_AFTER)
-                       + rb"[A-Z][A-Z0-9]*_[A-Z0-9_]*[A-Z0-9]\b(?!\s*\()(?![ \t]*(?:,|=(?!=)|\)))")
+                       + rb"(?:(?:" + _C_ATTRIBUTES + rb")[ \t]*\((?:[^()\n]|\([^()\n]*\))*\)"
+                       + rb"|[A-Z][A-Z0-9]*_[A-Z0-9_]*[A-Z0-9]\b(?!\s*\()(?![ \t]*(?:,|=(?!=)|\))))")
 # C and C++ are one family (T-0034): a C++ call to a C function is linked. A `.h` is read as C++, which reads C.
 C = Language("c", {".c": (_C, C_QUERY), **dict.fromkeys((".h", ".cpp", ".cc", ".cxx", ".hpp"), (_CPP, CPP_QUERY))},
               # The common names: the standard library's (and absl's `Status::message`) that one function of
@@ -617,7 +624,7 @@ C = Language("c", {".c": (_C, C_QUERY), **dict.fromkeys((".h", ".cpp", ".cc", ".
               # with an error node 765 -> 334, functions and methods 30761 -> 31133, its gtest tests read as
               # `Suite.Name` 4742 -> 4844 of 4876. shortcut: a constant elsewhere (`x * FOO_BAR;`, `c ? A_B : C_D`,
               # `=  A_B`), a class so named (`struct MY_POINT {`), an attribute before `)` or `,` are taken for the
-              # other, a macro with arguments (`PROTOBUF_ALIGNAS(8)`) is not erased, a directive continued by `\`
+              # other, a macro with arguments is not erased but `_C_ATTRIBUTES`, a directive continued by `\`
               # keeps its next lines, and a definition in each branch of an `#if` is two; to tell them apart if a
               # host loses code.
               tolerant=True, erased=_C_ERASED)
