@@ -74,7 +74,10 @@ class Language(NamedTuple):
     common: frozenset[str]  # method names never linked from a send
     tolerant: bool = False  # a file that does not parse is read, not skipped (C's macros, C#, Swift, Rust)
     erased: re.Pattern[bytes] | None = None  # what it matches is blanked before parsing (one line, columns kept)
+    # a name the grammar takes for a keyword (PHP's `class readonly`, T-0145): parsed as `_`s, read as itself
+    renamed: re.Pattern[bytes] | None = None
     apart: bool = False  # a call is linked to a function only, a send to a method only (PHP)
+    folded: bool = False  # its function, method and class names are linked whatever their case (PHP, T-0145)
     # T-0112: the text around a macro's arguments (its query's `@tokens`) that makes them an expression to parse again
     wrapped: tuple[bytes, bytes] = (b"", b"")
     templates: frozenset[str] = frozenset()  # the macros whose arguments are code to generate: not parsed again
@@ -339,12 +342,16 @@ RUBY = Language("ruby", {".rb": (tree_sitter.Language(tree_sitter_ruby.language(
 # (`language_php`), so a page's text holds no call. A class, an interface, a trait
 # and an enum are a class, a namespace none; a method without a body (an interface's, abstract) is not captured,
 # where Java's is `@abstract` (T-0081). `x->m()`, `x?->m()` and `X::m()` (`self::`, `parent::`) are sends; `new C`, `extends`, `implements`, a
-# trait's `use` and a caught type (`catch (A | B $e)`) references by the last name. shortcut: PHP's function and method names are case-insensitive, the
-# links by the exact name; to fold the case if a host calls `Foo()` for `foo()`. shortcut: a call through a variable
+# trait's `use` and a caught type (`catch (A | B $e)`) references by the last name. A function's, a method's and a
+# class's names are case-insensitive, so linked `folded` (T-0145). shortcut: no namespace read, two names differing by
+# their case only in two namespaces are one, ambiguous; to read the namespaces if a host's calls suffer.
+# shortcut: a call through a variable
 # (`$f()`, `$x->$m()`) is none, and an anonymous class at a file's top is no class, its methods functions; to capture
-# them if a host's `explain` needs them. A `case 'x':` outside any function is an action (an entry point's
-# `switch ($action)`: Grid Zero's 8), on one line or not. shortcut: only a single-quoted word is, as the PHP reader's
-# (`case "x":`, a constant, `default:` are none); to take them if a host's router uses them.
+# them if a host's `explain` needs them. A `case 'x':` or `case "x":` (T-0145) outside any function is an action (an
+# entry point's `switch ($action)`: Grid Zero's 8), on one line or not. shortcut: a word only (a constant, `default:`,
+# `"a$b"` are none); to take a constant if a host's router uses them. `class readonly` (a keyword since PHP 8.1, which
+# grammar 0.25.2 rejects as a name: protobuf's `Previous/readonly.php`) is parsed `renamed` (T-0145). shortcut: that
+# name only; to add another keyword when a host's file is skipped for one.
 _PHP_NAME = "[(name) @name (qualified_name (name) @name .)]"
 PHP_QUERY = f"""
 [(class_declaration name: (name) @name) (interface_declaration name: (name) @name)
@@ -356,14 +363,15 @@ PHP_QUERY = f"""
  (scoped_call_expression name: (name) @name)] @send
 [(object_creation_expression {_PHP_NAME}) (base_clause {_PHP_NAME}) (class_interface_clause {_PHP_NAME})
  (use_declaration {_PHP_NAME}) (catch_clause type: (type_list (named_type {_PHP_NAME})))] @reference
-(case_statement value: (string (string_content) @name) (#match? @name "^\\\\w+$")) @action
+(case_statement value: [(string (string_content) @name) (encapsed_string . (string_content) @name .)]
+ (#match? @name "^\\\\w+$")) @action
 """
 
 # `apart`: on protobuf, 219 bare calls to PHP's built-ins (`count()` 185, `substr()` 19, `pack()`) went to its
 # methods of that name. No common name: every send linked by a standard name on protobuf is to one of its own methods
 # (`$any->pack`, `getFile`), PHP's library being functions (T-0044, `check`).
 PHP = Language("php", {".php": (tree_sitter.Language(tree_sitter_php.language_php()), PHP_QUERY)}, frozenset(),
-               apart=True)
+               apart=True, folded=True, renamed=re.compile(rb"(?i)(?<=\bclass\s)readonly\b"))
 
 
 # Swift (T-0037): the upstream `tags.scm` captures no call. A class, a struct, an enum and an actor are one
@@ -640,6 +648,8 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
     original = source
     if language.erased:
         source = language.erased.sub(lambda m: b" " * len(m[0]), source)
+    if language.renamed:
+        source = language.renamed.sub(lambda m: b"_" * len(m[0]), source)
     parser = tree_sitter.Parser(grammar)
     root = parser.parse(source).root_node
     # shortcut: unless the language is `tolerant`, one error node skips the whole file (protobuf: 3 Kotlin files,
@@ -705,7 +715,9 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
             in sorted(found.values(), key=lambda f: (f[0], -f[1], f[2] in USES)):
         while stack and stack[-1][0] <= start:
             stack.pop()
-        name, line = name_node.text.decode("utf-8", "replace"), name_node.start_point[0] + 1 + rows
+        # from the text before `renamed` (`readonly`, not `________`): every length kept, the offsets hold
+        name = original[name_node.start_byte + delta:name_node.end_byte + delta].decode("utf-8", "replace")
+        line = name_node.start_point[0] + 1 + rows
         if suite is not None:
             name = f"{suite.text.decode('utf-8', 'replace')}.{name}"
         if role in SCOPES:  # its path, and the name an import gives: its alias, its last name, or `*`
@@ -875,6 +887,7 @@ def contribute(language: Language, project) -> dict:
     methods: dict[tuple[str, str], list[str]] = defaultdict(list)  # (bare class name, bare name) -> method ids
     declared = set()  # the bare names of the classes the host declares, not only extends (std's `HashMap`)
     rels = [path.relative_to(project.root).as_posix() for path in paths]
+    fold = str.lower if language.folded else str  # the key of a name in the tables above (T-0145)
     # T-0092 (ADR 0005): the files read over processes, the linking below on their results in their order, so the graph
     # is the same. A worker finds the language by its reader's name (a generic language is named as its reader): a
     # language that is not its reader's (a test's) is read here.
@@ -927,13 +940,13 @@ def contribute(language: Language, project) -> dict:
             # gtest test (`S.A`) is no call's, nor the core's, which reaches a function by its label (T-0116).
             if d.kind != "action" and not (d.kind == "class" and d.outside):
                 bare = d.name if d.kind == "function" else d.name.rsplit(".", 1)[-1]
-                (classes if d.kind == "class" else callables)[bare].append(held[d])
+                (classes if d.kind == "class" else callables)[fold(bare)].append(held[d])
             if d.kind == "class" and not d.extension and not d.outside:  # Java's anonymous `Runnable` is no host's
-                declared.add(d.name.rsplit(".", 1)[-1])
+                declared.add(fold(d.name.rsplit(".", 1)[-1]))
             cls = d.name.rsplit(".", 1)[0] if d.kind in ("method", "abstract") else None
             # an anonymous `Retriever`'s `get` is no `Retriever.get()` (T-0103), a nested `check` no `C.check()` (T-0104)
             if cls and cls not in anonymous and not d.local:
-                methods[tuple(d.name.rsplit(".", 2)[-2:])].append(held[d])
+                methods[tuple(map(fold, d.name.rsplit(".", 2)[-2:]))].append(held[d])
             # a method's class holds it when it is defined in the same file (a receiver's type, Kotlin's, may be in another one); the
             # class its file's extension joined holds it too, by name (T-0102)
             link(in_file.get(cls, fid), held[d], "contains", rel, d.line)
@@ -970,7 +983,8 @@ def contribute(language: Language, project) -> dict:
             if d.kind == "method" and not d.local:
                 cls, name = d.name.rsplit(".", 1)
                 for targets in [abstracts.get(d.name, [])] + [
-                        [t for t in methods.get((base, name), []) if t in declarations] for base in sorted(bases[cls])]:
+                        [t for t in methods.get((fold(base), fold(name)), []) if t in declarations]
+                        for base in sorted(bases[cls])]:
                     if len(targets) == 1 and targets[0] not in overrides[i]:
                         overrides[i].add(targets[0])
                         link(i, targets[0], "overrides", rel, d.line, sure=False)
@@ -983,14 +997,15 @@ def contribute(language: Language, project) -> dict:
                 continue
             if u.kind in SCOPES:
                 continue
-            ours = (classes if u.kind == "reference" else callables).get(u.name, [])
+            ours = (classes if u.kind == "reference" else callables).get(fold(u.name), [])
             # T-0080: `T::f()`, `C.f()` sent on a class of the host: only its methods `f` are candidates, a common
             # name too, still by name (the class is found by its name, no import read); none, the name alone decides
             # as before (a static method `C` inherits).
             # shortcut: no imports, so a library's type named like a declared one is taken for it (std's `Duration`,
             # libsignal's own `struct Duration`: about 42 of 50 `Duration::from_millis`), a variable so named too; to
             # read Rust's `use` and Java's `import` if a host's `callers` suffer.
-            named = methods.get((u.qualifier, u.name), []) if u.qualifier in declared else []
+            qualifier = fold(u.qualifier or "")
+            named = methods.get((qualifier, fold(u.name)), []) if qualifier in declared else []
             if u.kind != "reference":
                 if language.apart:
                     ours = [t for t in ours if (t in functions) == (u.kind == "call")]
