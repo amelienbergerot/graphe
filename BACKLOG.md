@@ -145,15 +145,15 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   linked to gitea's other `Success`, the others `external`). A newer grammar
   would avoid it. T-0127 closed `wontfix` (2026-12-08): reopen it when a
   `tree-sitter-go` newer than 0.25.0 is on PyPI.
-- **A Go send on an interface is linked by its name alone.** [T-0128] (gitea, sample
-  host, 2026-12-03, T-0119) T-0119 links a send by its receiver's type, but
-  an interface's method specs are no nodes (T-0031: each would make its
-  implementations' name ambiguous), so `x.m()` on a declared interface
-  stays by name: 697 sends on gitea, measured by classifying every send's
-  receiver (`ours?`, `ambiguous` or `common` as before). Making the specs
-  `abstract` nodes, as Java's (T-0081), would link them for sure to the
-  declaration; Go's implementations are implicit (a method set), so which
-  methods override it would be found by comparing method sets.
+- **A Go interface's embedded interfaces are not in the graph.** (gitea,
+  sample host, 2026-12-08, T-0128) Measuring T-0128, I looked for which
+  interfaces `RunStdError` and `gitcmd.Context` embed (why their
+  implementations overrode nothing at first): `graphe explain RunStdError`
+  lists its two specs, not `error`; I read `modules/git/gitcmd/error.go`.
+  A struct's embedded field is a `references` use, an interface's embedded
+  `type_elem` none. Read as a reference too, `explain` would show what a
+  host interface embeds (one outside the host, as a struct's, would stay
+  unshown).
 - **A method declared in another file than its class is contained by its
   file.** [T-0130] (libsignal and protobuf, sample hosts, 2026-11-28, T-0102) Measuring T-0102: a
   method by `@receiver` (Swift's `extension T`, Kotlin's `fun T.f()`, C++'s
@@ -406,6 +406,28 @@ Settled by tickets (2026-12-08):
   `generated_message_reflection.cc` a false function `HANDLE_TYPE` held; the
   files with an error node 331 -> 318. The 2 in a `#define`'s body stay a
   preprocessor's.
+- **A Go send on an interface is linked by its name alone.** [T-0128] (gitea, sample
+  host, 2026-12-03, T-0119) T-0119 links a send by its receiver's type, but
+  an interface's method specs are no nodes (T-0031: each would make its
+  implementations' name ambiguous), so `x.m()` on a declared interface
+  stays by name: 697 sends on gitea, measured by classifying every send's
+  receiver (`ours?`, `ambiguous` or `common` as before). Making the specs
+  `abstract` nodes, as Java's (T-0081), would link them for sure to the
+  declaration; Go's implementations are implicit (a method set), so which
+  methods override it would be found by comparing method sets.
+  Since T-0128, a spec is an `abstract` node and a send on an interface
+  goes to it, sure, through an embedded interface too; a type whose methods
+  (its own and promoted) hold an interface's method set overrides its specs.
+  On gitea, 502 specs, 1514 `overrides`; 5587 Go sites more `ours` (1949
+  from `ambiguous`, 1251 from `ours?`, 1209 from `common`, 1138 from
+  `external`), far more than the 697 direct receivers counted: most come
+  through an embedded interface (`db.GetEngine(ctx).ID` by `SQLSession`)
+  or a chain through a spec's result (`sec.Key(..).MustString`). `external`
+  74098 -> 75281: xorm's chains through `db.Engine`'s specs. Of the 579
+  `calls` pairs lost, all by name, 418 reached again through a spec their
+  method overrides, 159 false (xorm's `OrderBy`, `Exist`, `FindAndCount`,
+  `GetColumn` to gitea's functions of those names), 2 others false too.
+  Left: a spec settles no tie of a send by name, as T-0081's does.
 - **A C++ class declared with a macro that takes arguments is lost.** [T-0133]
   (protobuf, sample host, 2026-11-19, T-0034; an `#ifdef` cut it too until
   T-0115) `class PROTOBUF_EXPORT` / `#ifdef
