@@ -8,6 +8,10 @@ A tool that reads a repository's code and draws a graph from it (what calls what
 A repository that the graph reads and where its results are stored.
 _Avoid_: target project, client, consumer
 
+**Sample host**:
+A public host project, pinned at a commit, against which a reader's change is measured before it lands.
+_Avoid_: test repo, benchmark, fixture
+
 **Core**:
 What the tool does for any host project, without knowing anything about it.
 _Avoid_: kernel, engine

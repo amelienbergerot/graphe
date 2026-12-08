@@ -10,7 +10,7 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 ## Open
 
-- **Too few hosts measure the readers: four public ones, all large.** (All
+- **Too few hosts measure the readers: four public ones, all large.** [T-0146] (All
   hosts, the user's request, 2026-12-03) A direction: test graphe on more
   projects, of every size and every language. The public sample hosts
   (`docs/sample-hosts.md`) are four large repositories: Django (7104
@@ -25,10 +25,13 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
     classes), not from code written by hand;
   - JavaScript and TypeScript are measured on two front ends (gitea's,
     libsignal's), Svelte and Vue on none of the sample hosts.
-  To weigh: a host written by hand per language, at three sizes (about 50,
-  500 and 5000 files), each pinned to a commit in `docs/sample-hosts.md`;
-  a script that clones and builds them all, and diffs each graph against
-  the last one, so that a reader's change is measured on every host.
+  To do (T-0146, 2026-12-08): hosts of varied sizes (about 50, 500 and
+  5000 files), written by hand or generated, so that each language is
+  measured where it is a major one, each pinned to a commit in
+  `docs/sample-hosts.md`; a script that clones and builds them all, and
+  diffs each graph against the last one, so that a reader's change is
+  measured on every host. Eleven tickets wait on it (`needs-info`, blocked
+  by T-0146): T-0120, T-0130, T-0131, T-0132, T-0134 to T-0139, T-0141.
 - **How right the graph is, nobody measures: neither its false links nor
   its missed ones.** (All hosts, the user's request, 2026-12-07) A
   direction: a benchmark that gives, per reader and per relation (`calls`,
@@ -140,7 +143,8 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   lost in their error node: their calls are their file's, their callers
   not linked to them (`f.Error` is `common`, `Info` `ambiguous`, `Success`
   linked to gitea's other `Success`, the others `external`). A newer grammar
-  would avoid it.
+  would avoid it. T-0127 closed `wontfix` (2026-12-08): reopen it when a
+  `tree-sitter-go` newer than 0.25.0 is on PyPI.
 - **A Go send on an interface is linked by its name alone.** [T-0128] (gitea, sample
   host, 2026-12-03, T-0119) T-0119 links a send by its receiver's type, but
   an interface's method specs are no nodes (T-0031: each would make its
@@ -310,7 +314,9 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   protobuf's 23 Kotlin files are skipped and named at each build. Being
   `tolerant` would turn a test class's methods into functions (the error
   node holds the whole class); a newer grammar, when one is published. Its
-  other blind spot, the trailing comma, is settled (T-0109, below).
+  other blind spot, the trailing comma, is settled (T-0109, below). T-0142
+  closed `wontfix` (2026-12-08): reopen it when a `tree-sitter-kotlin`
+  newer than 1.1.0 is on PyPI.
 - **34 of protobuf's gtest tests are behind a macro only a preprocessor
   reads.** [T-0143] (protobuf, sample host, 2026-12-03, T-0115) Of its 4950 tests
   (4876 gtest, 74 wrapped), 4916 are functions `Suite.Name`. 32 are in an
