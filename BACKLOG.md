@@ -367,7 +367,7 @@ Settled by tickets (2026-12-08):
   TSanWrite`, 1079); their callers lose them in `callers` and `affected`.
   Found by reading the query, not the graph. A query that takes the
   innermost `qualified_identifier` at any depth would read them.
-  Since T-0147, the C++ query spells 8 levels: on protobuf, C/C++ `calls`
+  Since T-0147, the C++ query spells 8 levels (7 for a type): on protobuf, C/C++ `calls`
   pairs 27348 -> 29913 (2565 gained, none lost, 2932 sites; `TSanWrite`
   1079, `TSanRead` 331), and 15 deep base classes and `new` referenced.
 - **A Go interface's embedded interfaces are not in the graph.** [T-0149] (gitea,
