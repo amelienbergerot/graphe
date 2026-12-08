@@ -345,12 +345,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   generic reader never links a call by name across languages (ADR 0003).
   Not a keyed link (the name is translated, not shared as a string); split
   from the entry above, none of the user's hosts has one.
-
-- **PHP's generic reader misses a few uses.** [T-0044, T-0045, T-0145] (4cast,
-  protobuf, 2026-11-20) PHP's names are case-insensitive, the links by the exact name. protobuf's
-  `php/tests/generated_previous/Previous/readonly.php` (`class readonly`, a
-  keyword since PHP 8.1) does not parse: skipped. A router's `case "x":` in
-  double quotes is no action. The `shortcut:`s of docs/readers.md's PHP.
 - **The skill reaches Claude Code alone, and only for the questions it names.**
   [T-0077] (graphe, the user's request, 2026-11-27) Widen when the skill is used, and
   ship it to the other agents (Codex, Cursor, Copilot, Gemini CLI): today a
@@ -424,6 +418,18 @@ Settled by tickets (2026-12-08):
   name, none lost. The "linked to a function `Create`" above was stale: at
   7a0f4c9 the function `Create` and `FeatureResolver.Create` made it
   `ambiguous`.
+- **PHP's generic reader misses a few uses.** [T-0044, T-0045, T-0145] (4cast,
+  protobuf, 2026-11-20) PHP's names are case-insensitive, the links by the exact name. protobuf's
+  `php/tests/generated_previous/Previous/readonly.php` (`class readonly`, a
+  keyword since PHP 8.1) does not parse: skipped. A router's `case "x":` in
+  double quotes is no action. The `shortcut:`s of docs/readers.md's PHP.
+  Since T-0145, the names are linked whatever their case, `class readonly` is
+  parsed `renamed`, `case "x":` is an action, and the stale `shortcut:` of a
+  caught type (a reference since 964eca9) is gone. On protobuf, `readonly.php`
+  read (3 nodes, 3 links, none lost); the folding moved no site there nor on
+  Grid Zero, whose 8 actions are single-quoted: 4cast's gains, not a sample
+  host, are unmeasured.
+
 - **A Go receiver from an index, a `range` or a type assertion has no type.** [T-0129]
   (gitea, sample host, 2026-12-03, T-0119) `xs[i].m()`, `for _, r := range
   repos { r.m() }` and `x.(T).m()` stay by name: 2068 sends on gitea (713
