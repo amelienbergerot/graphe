@@ -12,7 +12,8 @@ per `type` declaration, one node per kind and name in a file. Its links are reso
 - a send `x.m()` by its receiver's type (T-0119): declared (a parameter, a receiver, `var x T`, `T{}`), a call's
   result, a field, a package variable, and their chains; `m` on that type or promoted from an embedded field,
   `EXTRACTED`; a type outside the host (`t.Run()` on a `testing.T`, `err.Error()`) is `external`; a field of function
-  type called (`s.handler()`) is `local`;
+  type called (`s.handler()`) is `local`; a slice's, a map's or a channel's element, by an index, a `range` or a type
+  assertion (`xs[i]`, `for _, r := range repos`, `x.(*T)`, T-0129);
 - any other send (an interface's, a receiver of unknown type) by the name alone over the host's functions and methods
   (`INFERRED`), as the generic reader did.
 
@@ -60,6 +61,8 @@ OUTSIDE, FUNC, ABSTRACT = ("outside",), ("func",), ("abstract",)  # ABSTRACT: an
 BUILTIN_TYPES = frozenset({
     "error", "any", "comparable", "bool", "byte", "rune", "string", "int", "int8", "int16", "int32", "int64", "uint",
     "uint8", "uint16", "uint32", "uint64", "uintptr", "float32", "float64", "complex64", "complex128"})
+# T-0129: the types that hold elements, and what each is
+CONTAINERS = {"slice_type": "slice", "array_type": "slice", "map_type": "map", "channel_type": "chan"}
 # The nodes a local name's scope ends with (T-0119): a block, a statement whose header declares (`if x := ..`), a case,
 # a function; a function type's parameters (`cb func(user U)`) declare nothing the body sees.
 SCOPES = {"source_file", "function_declaration", "method_declaration", "func_literal", "function_type", "block",
@@ -87,11 +90,13 @@ class Use(NamedTuple):
     receiver: tuple | None = None  # a send's receiver as an expression (`_expression`), None if unknown
 
 
-# T-0119: a type as a file writes it: (`pkg` or None, `T`) for `T`, `*pkg.T`, `T[K]`; ("func",) for a function type.
+# T-0119: a type as a file writes it: (`pkg` or None, `T`) for `T`, `*pkg.T`, `T[K]`; ("func",) for a function type;
+# ("of", "slice" | "map" | "chan", key or None, element) for `[]T`, `[n]T`, `map[K]T`, `chan T` (T-0129).
 # An expression, from a worker to the parent (no tree node pickles, ADR 0005): ("type", type) for `T{}`, a declared
-# variable or a conversion; ("name", x) for a name its function does not declare (a package, a package variable, a
-# function); ("field", expression, f) for `e.f`; ("call", callee, i) for the i-th result of a call to `F` (a name) or to
-# `e.m` (a field).
+# variable, a conversion or a type assertion; ("name", x) for a name its function does not declare (a package, a
+# package variable, a function); ("field", expression, f) for `e.f`; ("call", callee, i) for the i-th result of a call
+# to `F` (a name) or to `e.m` (a field); ("index", expression) for `e[k]`; ("range", expression, i) for the i-th name
+# a `range e` declares.
 class File(NamedTuple):
     definitions: list[Definition]
     uses: list[Use]
@@ -104,6 +109,7 @@ class File(NamedTuple):
     embedded: dict[str, list[tuple]]  # a struct -> its embedded fields' types
     results: dict[str, list[tuple | None]]  # a function `F` or a method `T.m` -> its results' types
     variables: dict[str, tuple | None]  # a package variable -> its expression (its type, or its value's)
+    underlying: dict[str, tuple]  # a declared slice, map or channel type (`type Repos []*Repo`) -> its container type
 
 
 def _text(node: tree_sitter.Node) -> str:
@@ -138,11 +144,14 @@ def _type_name(t: tree_sitter.Node | None) -> tuple[str | None, tree_sitter.Node
 
 
 def _type(t: tree_sitter.Node | None) -> tuple | None:
-    """A type as a file writes it (above); None for another (a slice, a map, an interface literal)."""
+    """A type as a file writes it (above); None for another (an interface literal, a struct literal)."""
     while t is not None and t.type in ("pointer_type", "parenthesized_type"):
         t = t.named_children[0] if t.named_children else None
     if t is not None and t.type == "function_type":
         return FUNC
+    if t is not None and (of := CONTAINERS.get(t.type)):
+        return ("of", of, _type(t.child_by_field_name("key")) if of == "map" else None,
+                _type(t.child_by_field_name("element" if of == "slice" else "value")))
     if t is not None and t.type == "generic_type":
         t = t.child_by_field_name("type")
     if t is not None and t.type == "qualified_type":
@@ -172,7 +181,7 @@ def read(file: str, source: bytes) -> File:
     # declaration, or its function's start for a parameter, to its scope's end. Its uses are checked once all are known.
     # Each with what it declares: ("type", type node), ("value", value node, the result's index), or None (`range`).
     names: dict[str, list[tuple[int, int, tuple | None]]] = defaultdict(list)
-    kinds, fields, embedded, results = {}, defaultdict(dict), defaultdict(list), {}
+    kinds, fields, embedded, results, underlying = {}, defaultdict(dict), defaultdict(list), {}, {}
     sends: list[tuple[int, tree_sitter.Node]] = []  # a send's index in `uses`, its receiver's node
     package_variables: list[tuple[str, tuple | None]] = []
     # The nodes the reader reads, selected by the query (in C: a walk of every node in Python took twice the generic
@@ -211,6 +220,8 @@ def read(file: str, source: bytes) -> File:
                 t = node.child_by_field_name("type")
                 kinds[whole] = {"struct_type": "struct", "interface_type": "interface", "function_type": "func"}.get(
                     t.type if t is not None else "", "other")
+                if (u := _type(t)) and u[0] == "of":
+                    underlying[whole] = u
                 for f in (c for part in (t.named_children if kinds[whole] == "struct" else ())
                           for c in part.named_children if c.type == "field_declaration"):
                     typed, named = _type(f.child_by_field_name("type")), f.children_by_field_name("name")
@@ -237,7 +248,8 @@ def read(file: str, source: bytes) -> File:
             for i, n in enumerate(declared):
                 # a variable takes its declared type, else its value: its own, or the i-th result of the one call
                 what = ("type", typed) if typed is not None else ("value", values[i], 0) if len(values) == len(declared) \
-                    else ("value", values[0], i) if len(values) == 1 else None
+                    else ("value", values[0], i) if len(values) == 1 else \
+                    ("range", node.child_by_field_name("right"), i) if kind == "range_clause" else None
                 if scope.type == "source_file":  # a package's own names are no local ones, its variables are typed
                     if kind == "var_spec":
                         package_variables.append((_text(n), what))
@@ -284,10 +296,14 @@ def read(file: str, source: bytes) -> File:
         if what[0] == "type":
             return ("type", t) if (t := _type(what[1])) is not None else None
         e = expression(what[1], depth + 1)
+        if what[0] == "range":
+            return ("range", e, what[2]) if e is not None else None
         return e if not what[2] else ("call", e[1], what[2]) if e is not None and e[0] == "call" else None
 
     def expression(node: tree_sitter.Node | None, depth: int = 0) -> tuple | None:
-        """T-0119: an expression's form (above), whose type the parent tells; None for another (an index, `<-ch`)."""
+        """T-0119: an expression's form (above), whose type the parent tells; None for another (`<-ch`).
+        shortcut: a channel's receive `<-ch` and a type switch's case are untyped; to read them if a host's sends
+        suffer."""
         if node is None or depth > 12:  # shortcut: a chain of more than 12 steps is unknown; to raise if one is
             return None
         kind = node.type
@@ -302,8 +318,12 @@ def read(file: str, source: bytes) -> File:
             # a local variable's call is its value's (`fn := pkg.F; fn()`), when that is a name or a field
             called = expression(node.child_by_field_name("function"), depth + 1)
             return ("call", called, 0) if called is not None and called[0] in ("name", "field") else None
-        if kind in ("composite_literal", "type_conversion_expression"):
+        if kind in ("composite_literal", "type_conversion_expression", "type_assertion_expression"):
             return ("type", t) if (t := _type(node.child_by_field_name("type"))) is not None else None
+        if kind == "index_expression":  # T-0129
+            return ("index", e) if (e := expression(node.child_by_field_name("operand"), depth + 1)) else None
+        if kind == "slice_expression":  # `xs[1:]` is of `xs`'s type
+            return expression(node.child_by_field_name("operand"), depth + 1)
         if kind == "unary_expression" and _text(node.child_by_field_name("operator")) in ("&", "*"):
             return expression(node.child_by_field_name("operand"), depth + 1)
         if kind == "parenthesized_expression" and node.named_children:
@@ -321,7 +341,7 @@ def read(file: str, source: bytes) -> File:
     scoped = [u._replace(on=None) if u.kind == "send" and local(u.on, at) else
               u._replace(local=True) if u.kind == "call" and local(u.name, at) else u for u, at in uses]
     return File(list(definitions.values()), scoped, _marked(root, source), package, imports, aliases, kinds,
-                dict(fields), dict(embedded), results, variables)
+                dict(fields), dict(embedded), results, variables, underlying)
 
 
 def _read_file(root: Path, rel: str) -> File:
@@ -436,7 +456,8 @@ def contribute(project) -> dict:
                 aliased[_folder(rel), f.package, name] = (*package, target)
 
     # T-0119: a receiver's type. A type is ("host", folder, clause, name), OUTSIDE (a package outside the host, a
-    # built-in type: `error`), FUNC, or None (unknown: a type parameter, a slice); a name may be ("package", folder and
+    # built-in type: `error`), FUNC, ("of", ..) with its key and element so known (T-0129), or None (unknown: a type
+    # parameter, an interface literal); a name may be ("package", folder and
     # clause, or None outside). Each file's own types are read against its imports, by its index in `files`.
     contexts = [(_folder(rel), f.package, scope) for (rel, _, f, _), scope in zip(files, scopes, strict=True)]
     kinds: dict[tuple[str, str, str], str] = {}
@@ -444,12 +465,15 @@ def contribute(project) -> dict:
     embedded: dict[tuple[str, str, str], tuple[int, list]] = {}
     results: dict[tuple[str, str, str], tuple[int, list]] = {}  # (folder, clause, `F` or `T.m`) -> its results
     variables: dict[tuple[str, str, str], tuple[int, tuple | None]] = {}
+    underlying: dict[tuple[str, str, str], tuple[int, tuple]] = {}
     methods: dict[tuple[str, str, str], list[str]] = defaultdict(list)  # (folder, clause, `T.m`) -> ids
     for fi, ((_, _, f, held), (folder, clause, _)) in enumerate(zip(files, contexts, strict=True)):
         for name, kind in f.kinds.items():
             kinds[folder, clause, name] = kind
             fields[folder, clause, name] = (fi, f.fields.get(name, {}))
             embedded[folder, clause, name] = (fi, f.embedded.get(name, []))
+            if name in f.underlying:
+                underlying[folder, clause, name] = (fi, f.underlying[name])
         results.update({(folder, clause, name): (fi, types) for name, types in f.results.items()})
         variables.update({(folder, clause, name): (fi, e) for name, e in f.variables.items()})
         for d, i in held.items():
@@ -472,6 +496,8 @@ def contribute(project) -> dict:
         """A type as file `fi` writes it, as the host knows it."""
         if t is None or t in (FUNC, ABSTRACT):
             return t
+        if t[0] == "of":
+            return ("of", t[1], typed(t[2], fi), typed(t[3], fi))
         folder, clause, scope = contexts[fi]
         on, name = t
         # shortcut: a type parameter named as one of its package's types (`T`) is taken for it, and a type outside
@@ -567,6 +593,13 @@ def contribute(project) -> dict:
                     t = OUTSIDE if found == OUTSIDE else None
             if returned:
                 t = typed(returned[1][i], returned[0]) if i < len(returned[1]) else None
+        elif e[0] in ("index", "range"):  # T-0129: an element, or a map's key (`for k := range m`)
+            base = type_of(e[1], fi, depth + 1)
+            if base and base[0] == "host" and base[1:] in underlying:  # `type Repos []*Repo`
+                base = typed(underlying[base[1:]][1], underlying[base[1:]][0])
+            if base and base[0] == "of":
+                of, key, element = base[1:]
+                t = element if e[0] == "index" or of == "chan" or e[2] == 1 else key if of == "map" else None
         memo[fi, e] = t
         return t
 
