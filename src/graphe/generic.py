@@ -18,6 +18,8 @@ T-0103), no reference's target nor a qualifier's class. `@abstract` (T-0081): a 
 requirement. `@base` on a `@reference`: a base list's, its heir the `@receiver` (Swift's `extension B: P`), or else the class that holds it.
 `@suite` on a `@function` (T-0105): a name its `@name` is qualified by, gtest's `TEST_F(S, A)` the function `S.A`, no
 other capture of its node's; no call reaches it, a function being reached by its whole name.
+`@package` and `@import` (T-0140), their `@name` a path: a file's package (Java's, Kotlin's) and an import (`a.b.C`,
+`a.b.C as D`, `a.b.*`); a file whose query captures `@import` references only the host's classes it sees (`_seen`).
 `@local` on a `@function` (T-0104): one in a function (Swift's nested `func`), no member, so no send's candidate, no
 `C.f()`'s, overriding nothing; a bare call reaches it by name.
 
@@ -103,6 +105,7 @@ class Use(NamedTuple):
 
 DEFINITIONS = ("function", "method", "class", "action", "abstract")
 USES = ("call", "send", "reference")
+SCOPES = ("package", "import")  # T-0140: a file's package and imports, uses of no owner that link nothing
 # T-0092: a language's files are read over 8 processes from 4 MB, as their parse weighs more than their count. On an
 # idle machine, a host of a language's first k files, the split off then on (medians of five to seven): 8 workers
 # started from the build's process cost about 0.55 s; Go broke even between 2.94 and 4.58 MB (800 and 1200 of gitea's
@@ -216,6 +219,7 @@ JAVA_QUERY = """
   (type_identifier) @name
   (scoped_type_identifier (type_identifier) @name .)
   (generic_type [(type_identifier) @name (scoped_type_identifier (type_identifier) @name .)])])) @reference @base
+(package_declaration [(identifier) (scoped_identifier)] @name) @package
 """
 
 # The common names: the JDK's (and JRuby's `newString`) that one method of protobuf would collect from every
@@ -480,14 +484,8 @@ _KT_SPECIFIER = ("(delegation_specifier {t})", "(delegation_specifier (construct
 _KT_SPECIFIERS = tuple(s.format(t=_KT_TYPE) for s in _KT_SPECIFIER)
 # an anonymous object's functions where its first supertype names it a class: not `object : () -> Unit`
 _KT_NAMED = " ".join(s.format(t=_KT_LAST.format(c="supertype")) for s in _KT_SPECIFIER)
-# The standard library's types a bare call builds, never a reference to the host's: libsignal's `ByteArray(32)` went to
-# its Java `zkgroup.internal.ByteArray` (19 links, T-0108). In the Kotlin query, so Java's `new ByteArray()` stays
-# linked; a qualified call (`a.b.ByteArray(n)`) and a supertype name their type, and stay linked too. `#not-match?`, as
-# `#not-any-of?` filters nothing in py-tree-sitter 0.26.1. shortcut: a hand-kept list, a host's own Kotlin `Pair` no
-# longer referenced by `Pair(..)`, and `kotlin.ByteArray(n)` still referenced; to extend the list, or to read the
-# imports, if a host's `callers` of a class show a standard type or miss its own.
-_KT_NOT_STANDARD = ("(#not-match? @name \"^((Byte|Short|Int|Long|Float|Double|Boolean|Char|UByte|UShort|UInt|ULong)?"
-                    "Array|Pair|Triple|String|Char|Any|Regex|(Int|Long|Char|UInt|ULong)Range)$\")")
+# A Kotlin file's `@package` and `@import`s tell its references to the host's classes from the standard library's
+# (T-0140, `_seen`): libsignal's `ByteArray(32)` is no reference to its Java `zkgroup.internal.ByteArray` (T-0108).
 KOTLIN_QUERY = f"""
 [(class_declaration name: (identifier) @name) (object_declaration name: (identifier) @name)] @class
 (source_file {_KT_FUNCTION} @function)
@@ -498,7 +496,9 @@ KOTLIN_QUERY = f"""
 (function_declaration {_KT_RECEIVER} . name: (identifier) @name (function_body)) @function
 (function_declaration (nullable_type {_KT_RECEIVER}) . name: (identifier) @name (function_body)) @function
 (call_expression (identifier) @name (#not-match? @name "^[A-Z]")) @call
-(call_expression (identifier) @name (#match? @name "^[A-Z]") {_KT_NOT_STANDARD}) @reference
+(call_expression (identifier) @name (#match? @name "^[A-Z]")) @reference
+(package_header (qualified_identifier) @name) @package
+(import (qualified_identifier) @name) @import
 (call_expression (navigation_expression . (_) @qualifier (identifier) @name .) (#not-match? @name "^[A-Z]")) @send
 (call_expression (navigation_expression (identifier) @name .) (#match? @name "^[A-Z]")) @reference
 """ + "".join(
@@ -535,7 +535,8 @@ KOTLIN = Language("kotlin", {".kt": (tree_sitter.Language(tree_sitter_kotlin.lan
 # `,` before `>`, its files unchanged). Not `tolerant`, as each was. shortcut: Java's
 # `start`, `of` and `remove` silence 16 of libsignal's Kotlin sends to its own; out, Java's `List.of` would be linked to
 # Kotlin's `BadgeVisibility.of` (35 sends) and 501 of protobuf's sends made ambiguous; to give each grammar its own list
-# if a host's Kotlin loses more. Kotlin's standard types are no reference (`_KT_NOT_STANDARD`, T-0108). shortcut: a Java
+# if a host's Kotlin loses more. Kotlin's standard types are no reference (T-0108, by its imports since T-0140; a
+# Java file's references are still by name, its `import` unread, its package read for Kotlin's). shortcut: a Java
 # send to a library is linked to a Kotlin definition so named (protobuf's generated `Any.unpack(X.class)` to its Kotlin
 # `ProtoAny.unpack`, 3 links, 8 sites; Kotlin's `"s".toByteArray()` would be to a host's single Java `toByteArray`); to
 # read the receiver's type (BACKLOG.md), if a host's `callers` suffer.
@@ -669,7 +670,7 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
                 if depth < 3 and captures["name"][0].text.decode("utf-8", "replace") not in language.templates:
                     reparse(captures["tokens"][0], shift, depth)
                 continue
-            role = next(r for r in DEFINITIONS + USES if r in captures)
+            role = next(r for r in DEFINITIONS + USES + SCOPES if r in captures)
             if depth and role not in USES:  # a macro's arguments: their uses only, not the wrapper around them
                 continue
             node, name = captures[role][0], captures["name"][0]
@@ -719,6 +720,12 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
         line = name_node.start_point[0] + 1 + rows
         if suite is not None:
             name = f"{suite.text.decode('utf-8', 'replace')}.{name}"
+        if role in SCOPES:  # its path, and the name an import gives: its alias, its last name, or `*` (a `;` may follow)
+            rest = source[name_node.end_byte:end].decode("utf-8", "replace")
+            alias = re.search(r"\bas\s+(\w+)", rest)
+            uses.append(Use(role, "*" if "*" in rest else alias[1] if alias else name.rsplit(".", 1)[-1],
+                            line, None, re.sub(r"\s+", "", name)))
+            continue
         if role in USES:
             used = source[start:name_node.end_byte + delta].decode("utf-8", "replace")
             # a path of names only, its generic arguments dropped (`Vec::<u8>`); `f().g`, `new C().g` have none
@@ -728,7 +735,9 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
             # an extension's base list is its type's (`extension B: P`, the `@receiver`), else its class's
             heir = (receiver.text.decode("utf-8", "replace") if receiver is not None else
                     owner.name if owner and owner.kind == "class" else None) if base else None
-            uses.append(Use(role, name, line, owner, re.sub(r"\s+", "", used)[:60], last[1] if last else None, heir))
+            used = re.sub(r"\s+", "", used)  # a reference's whole path, which T-0140 reads (`a.b.C`), else 60 characters
+            uses.append(Use(role, name, line, owner, used if role == "reference" else used[:60],
+                            last[1] if last else None, heir))
             continue
         if role == "action" and stack:
             continue  # a function's own `switch`, or one nested in an action: no entry point's, its calls stay there
@@ -819,6 +828,36 @@ def _read_file(language: Language, root: Path, rel: str) -> tuple[list[Definitio
         return None
 
 
+def _seen(uses: list[Use], named_in: dict[str, set[str]], paths: set[str]) -> list[Use]:
+    """T-0140: the uses of a file whose query reads its imports (Kotlin's), its references to the host's classes it sees
+    only, as Kotlin resolves a name; an alias by the name it imports. A bare `C` is seen imported from a class of the host
+    (its whole path, `import a.b.Outer.Inner`), else declared in the file's package, its file's or another's, Java's too;
+    `Outer.C` if `Outer` is seen; `a.b.C`, a path of lower-case names, if it is a host's class. Any other is the standard
+    library's or a library's (`ByteArray(32)`, `Exception()`, `kotlin.ByteArray(n)`, `: Map.Entry<K, V>`): no reference.
+    shortcut: a star import (none on the sample hosts) sees its package's classes by their bare name, a nested one too
+    (as its own package's do), a nested class of a supertype is unseen in its heir, and `x.Inner()` (an inner class on
+    an instance) is taken for a package's; to read them if a host's `callers` of a class miss its own.
+    shortcut: a seen name is still linked by its name over the family, not to the class its import designates; to
+    narrow it to that class if a host's references of a name two packages declare stay ambiguous."""
+    package = next((u.text for u in uses if u.kind == "package"), "")
+    imported = {u.name: u.text for u in uses if u.kind == "import" and u.name != "*"}
+    visible = named_in[package].union(*(named_in[u.text] for u in uses if u.kind == "import" and u.name == "*"))
+
+    def seen(name: str) -> bool:
+        return imported[name] in paths if name in imported else name in visible
+
+    kept = []
+    for u in uses:
+        if u.kind == "reference":
+            first, dot, _ = u.text.partition(".")
+            if not (seen(first) if first[:1].isupper() else u.text in paths):
+                continue
+            if not dot and u.name in imported:
+                u = u._replace(name=imported[u.name].rsplit(".", 1)[-1])
+        kept.append(u)
+    return kept
+
+
 def contribute(language: Language, project) -> dict:
     """The contribution of one language (docs/contribution.md): only its own definitions are linked. A host without
     its files contributes nothing, not even an empty coverage."""
@@ -877,6 +916,15 @@ def contribute(language: Language, project) -> dict:
                for d in definitions if not (d.extension and not d.outside and declaring[d.name] == 1)}
         read_files.append((rel, fid, definitions, own, uses))
     declaration = {d.name: i for *_, own, _ in read_files for d, i in own.items() if d.kind == "class" and not d.extension}
+    # T-0140: the classes of each package, by their bare name and by their whole path (`a.b.Outer.Inner`)
+    named_in: dict[str, set[str]] = defaultdict(set)
+    paths = set()
+    for _, _, definitions, _, uses in read_files:
+        package = next((u.text for u in uses if u.kind == "package"), "")
+        for d in definitions:
+            if d.kind == "class" and not d.outside:
+                named_in[package].add(d.name.rsplit(".", 1)[-1])
+                paths.add(f"{package}.{d.name}" if package else d.name)
     also: dict[str, list[str]] = defaultdict(list)  # a class's id -> the `file:Lline` of each extension it joined
     for rel, fid, definitions, own, uses in read_files:
         held = {d: own.get(d) or declaration[d.name] for d in definitions}
@@ -905,7 +953,7 @@ def contribute(language: Language, project) -> dict:
             link(in_file.get(cls, fid), held[d], "contains", rel, d.line)
             if cls in joined:
                 link(declaration[cls], held[d], "contains", rel, d.line, sure=False)
-        files.append((rel, fid, held, uses))
+        files.append((rel, fid, held, _seen(uses, named_in, paths) if "@import" in _grammar(language, rel)[1] else uses))
     for n in nodes:
         if n["id"] in also:
             n["also"] = also[n["id"]]
@@ -947,6 +995,8 @@ def contribute(language: Language, project) -> dict:
             owner = held[u.owner] if u.owner else fid
             if u.kind == "dispatches":
                 link(owner, actions[u.name], "dispatches", rel, u.line)
+                continue
+            if u.kind in SCOPES:
                 continue
             ours = (classes if u.kind == "reference" else callables).get(fold(u.name), [])
             # T-0080: `T::f()`, `C.f()` sent on a class of the host: only its methods `f` are candidates, a common
