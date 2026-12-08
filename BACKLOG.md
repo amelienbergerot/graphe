@@ -163,6 +163,15 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   file the graph could have pointed into, nor the moment an agent plans a
   change (`affected` before an edit). To weigh: the other tools a hook can
   precede, and a short context the graph gives at a session's start.
+- **The hook points to the nodes of a name, not to where a word is used.**
+  (graphe, 2026-12-08, T-0155) Looking for how a contribution's
+  `generated` key reaches REPORT.md, a grep for `generated` was held:
+  the hook named `explain` on go.py's field `File.generated` and on a
+  test's local, neither the answer. `graphe search generated` would have
+  given it (`cli._generated`, the string `"generated"` in each
+  `contribute`); found by grepping once the hold passed. When a name
+  held is also a string literal or a dict key of the graph, the hook could
+  name `graphe search` beside `explain`.
 
 - **Windows Defender at times rescans a host's sources: 10 to 16 s a build.**
   (Django, sample host, 2026-11-29, T-0111) In 4 of 27 timed builds, the
