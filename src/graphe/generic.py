@@ -720,9 +720,10 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
         line = name_node.start_point[0] + 1 + rows
         if suite is not None:
             name = f"{suite.text.decode('utf-8', 'replace')}.{name}"
-        if role in SCOPES:  # its path, and the name an import gives: its alias, its last name, or `*`
+        if role in SCOPES:  # its path, and the name an import gives: its alias, its last name, or `*` (a `;` may follow)
             rest = source[name_node.end_byte:end].decode("utf-8", "replace")
-            uses.append(Use(role, "*" if "*" in rest else rest.split()[-1] if rest.strip() else name.rsplit(".", 1)[-1],
+            alias = re.search(r"\bas\s+(\w+)", rest)
+            uses.append(Use(role, "*" if "*" in rest else alias[1] if alias else name.rsplit(".", 1)[-1],
                             line, None, re.sub(r"\s+", "", name)))
             continue
         if role in USES:

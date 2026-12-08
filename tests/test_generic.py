@@ -887,9 +887,9 @@ def test_a_kotlin_file_references_the_host_s_classes_it_sees_only(tmp_path: Path
         "src/Use.kt": """\
             package z.app
 
-            import z.kt.Pair
+            import z.kt.Pair;
             import z.kt.Outer
-            import z.internal.ByteArray as SignalByteArray
+            import z.internal.ByteArray as SignalByteArray;
 
             fun k() {
                 ByteArray(32)
