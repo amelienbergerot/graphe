@@ -10,21 +10,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 ## Open
 
-- **A stale graph is taken for fresh after a rename, a deletion or a file with an old time.** [T-0153]
-  (graphe, a review the user passed on, 2026-12-08) `load()` rebuilds when the newest
-  listed file's mtime is past `graphe.json`'s. Reproduced in a scratch
-  repository: after `mv a.py b.py` (a rename keeps the mtime) `explain f`
-  still answers `a.py`; after `rm old.py`, `old.py`; a new file copied
-  with its old time (`cp -p`) is "no node". An agent renames mid-session;
-  the hooks catch up at a commit only. By construction, not reproduced: a
-  file edited during a build, after its reader read it, is older than the
-  graph. To weigh: the build's listing (or its hash) kept in `graphe.json`
-  and compared with the query's (the file nodes cover the files with a
-  reader only); the graph stamped with the build's start time. The write is
-  atomic already (`_write`), but no lock keeps two builds apart.
-  Decided (triage, 2026-12-08, `ready-for-agent`): the listing's hash in
-  `graphe.json`, and the graph stamped with the build's start time; a
-  content change keeping its mtime and the lock stay out.
 - **Checking out a branch runs the Python its graphe.toml declares.** [T-0154]
   (graphe, a review the user passed on, 2026-12-08) The review saw a risk for a CI on
   outside contributions. Closer: `graphe install`'s hooks build on
@@ -39,16 +24,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   its path and hash approved by `graphe trust` alone, kept under the git
   common directory; an unapproved one skipped and named on stderr and in
   REPORT.md. The hash covers the declared file, not what it imports.
-- **A file a reader skips is named on stderr only.** [T-0155] (graphe, a review the user passed on, 2026-12-08)
-  ktor's 84 Kotlin files skipped,
-  guava's 13 Java, okio's 5, moshi's 2: none in REPORT.md (checked on
-  ktor) nor `graphe.json`; the hooks' builds send stderr to `/dev/null`; a
-  `tolerant` language names nothing; `explain` answers "no node" without
-  saying the file was skipped. To weigh: the skipped files and their reason
-  in `graphe.json` and REPORT.md, `explain` telling a name found in a
-  skipped file.
-  Decided (triage, 2026-12-08, `ready-for-agent`): the first two; the
-  error nodes of a `tolerant` language not counted yet.
 - **Whether the graph makes an agent's work better is not measured.** [T-0156]
   (graphe, a review the user passed on, 2026-12-08) README compares one `explain` with
   one grep; `scripts/agent_usage.py` (T-0123) counts how agents consult
@@ -456,6 +431,43 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 Settled by tickets (2026-12-08):
 
+- **A file a reader skips is named on stderr only.** [T-0155] (graphe, a review the user passed on, 2026-12-08)
+  ktor's 84 Kotlin files skipped,
+  guava's 13 Java, okio's 5, moshi's 2: none in REPORT.md (checked on
+  ktor) nor `graphe.json`; the hooks' builds send stderr to `/dev/null`; a
+  `tolerant` language names nothing; `explain` answers "no node" without
+  saying the file was skipped. To weigh: the skipped files and their reason
+  in `graphe.json` and REPORT.md, `explain` telling a name found in a
+  skipped file.
+  Decided (triage, 2026-12-08, `ready-for-agent`): the first two; the
+  error nodes of a `tolerant` language not counted yet.
+  Settled by T-0155 (2026-12-08, cf78d50): a contribution's `skipped` (the
+  generic and Python readers), kept in `graphe.json`, listed in REPORT.md
+  and `graphe check`; `explain` of a name with no node names the skipped
+  files that hold it (okio's `ForwardingFileSystemTest`). Not yet: the
+  files with an error node of a `tolerant` language; a Go file that does
+  not parse is still named nowhere (go.py's shortcut).
+- **A stale graph is taken for fresh after a rename, a deletion or a file with an old time.** [T-0153]
+  (graphe, a review the user passed on, 2026-12-08) `load()` rebuilds when the newest
+  listed file's mtime is past `graphe.json`'s. Reproduced in a scratch
+  repository: after `mv a.py b.py` (a rename keeps the mtime) `explain f`
+  still answers `a.py`; after `rm old.py`, `old.py`; a new file copied
+  with its old time (`cp -p`) is "no node". An agent renames mid-session;
+  the hooks catch up at a commit only. By construction, not reproduced: a
+  file edited during a build, after its reader read it, is older than the
+  graph. To weigh: the build's listing (or its hash) kept in `graphe.json`
+  and compared with the query's (the file nodes cover the files with a
+  reader only); the graph stamped with the build's start time. The write is
+  atomic already (`_write`), but no lock keeps two builds apart.
+  Decided (triage, 2026-12-08, `ready-for-agent`): the listing's hash in
+  `graphe.json`, and the graph stamped with the build's start time; a
+  content change keeping its mtime and the lock stay out.
+  Settled by T-0153 (2026-12-08, cf78d50): the build keeps a hash of the
+  paths it read in `graphe.json` (`listing`), which a query compares with
+  its own, and the graph takes the time of the build's start. A rename, a
+  deletion and a copy with an old time rebuild; a query right after a
+  build does not (ktor checked). Left out: a content change that keeps its
+  mtime, and two builds at once (no lock).
 - **A Ruby method a macro defines is no node, so a bare call to it goes to a namesake.** [T-0151] (rails and
   protobuf, sample hosts, 2026-12-08, T-0137) Reading T-0137's new links: a
   bare `coder` (`attr_reader :subtype, :coder`) goes to `YAMLColumn.coder`,
