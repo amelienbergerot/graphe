@@ -34,7 +34,8 @@ language's `tests` takes its macro (`[c] test_macros` of graphe.toml, T-0144), n
   qualifier names a class of the host: then its candidates are that class's methods of the name only, linked by
   name when one is left (T-0080). A method `overrides` the abstract of its name in its class or a direct base
   (INFERRED); a declaration settles a tie only: several definitions that all override it, or none, link the call to
-  it (T-0081).
+  it (T-0081). A bare call prefers, before that tie, the candidates of its caller's class, then those of its caller's
+  file it can reach: its functions, the methods of the caller's class or of one enclosing it (T-0148).
   Each call or send is a site: `ours?`, `ambiguous`, `common` or `external` (no definition of that name);
 - a language's files are read over processes from `SPLIT_BYTES` (T-0092, ADR 0005), the linking on their results
   in their order;
@@ -553,10 +554,11 @@ JVM = Language("java", {**JAVA.grammars, **KOTLIN.grammars}, JAVA.common | KOTLI
 
 # C and C++ (T-0034): the upstream `tags.scm` capture no call. A query pattern sees direct children only, so the
 # forms a name takes are spelled out: wrapped in pointers or a reference (`char** f()`, `T& C::m()`), qualified up
-# to three scopes (`ns::C::m`), the class the innermost scope (`C<T>::m` too). A prototype (`int f(int);`, a method
-# declared in its class) and a declaration without a body (`class C;`, `= default`) are not captured: each would make
-# a name ambiguous between the `.h` and the file that defines it. shortcut: a scope is taken for a class, so
-# `void internal::Helper() {}` is the method `internal.Helper`; to tell a namespace from a class if a host needs it.
+# to 8 levels (`::ns::C::m`, `_CPP_QUALIFIED`), the class the innermost scope (`C<T>::m` too). A prototype
+# (`int f(int);`, a method declared in its class) and a declaration without a body (`class C;`, `= default`) are not
+# captured: each would make a name ambiguous between the `.h` and the file that defines it. shortcut: a scope is taken
+# for a class, so `void internal::Helper() {}` is the method `internal.Helper`; to tell a namespace from a class if a
+# host needs it.
 _C_DECLARATOR = ("[{f} (pointer_declarator declarator: {f}) (pointer_declarator declarator: (pointer_declarator "
                  "declarator: {f})){ref}]")
 _C_DEFINITIONS = """
@@ -574,8 +576,10 @@ C_QUERY = _C_DEFINITIONS.format(declarator=_C_DECLARATOR.format(f=_C_FUNCTION, r
                                 call="(identifier) @name", field="(field_identifier) @name")
 # The forms are listed flat: py-tree-sitter 0.26.1 drops a match whose alternation holds a captured alternation
 # (`[[(identifier) (field_identifier)] @name (qualified_identifier)]` misses `int a() {}` in a class).
-_CPP_QUALIFIED = ("{n} (qualified_identifier name: [{n}]) "
-                  "(qualified_identifier name: (qualified_identifier name: [{n}]))")
+# A query has no descendant: each depth is spelled out (T-0147), a leading `::` a level of its own. shortcut: `{n}`
+# under 7 `qualified_identifier` at most, protobuf's deepest call 6 levels (`::google::protobuf::internal::a::b::f`);
+# to add levels if a host's go deeper.
+_CPP_QUALIFIED = "{n} " + " ".join("(qualified_identifier name: " * k + "[{n}]" + ")" * k for k in range(1, 8))
 _CPP_SCOPED = ("(qualified_identifier scope: [(namespace_identifier) @receiver (template_type name: (type_identifier) "
                "@receiver)] name: [(identifier) @name (destructor_name) @name (operator_name) @name])")
 _CPP_FUNCTION = ("(function_declarator declarator: [(identifier) @name (field_identifier) @name "
@@ -865,6 +869,11 @@ def _read_file(language: Language, root: Path, rel: str) -> tuple[list[Definitio
         return None
 
 
+def _class_name(whole: str) -> str:
+    """The class a member's whole name is in: `Outer.Inner` of `Outer.Inner.m`."""
+    return whole.rsplit(".", 1)[0]
+
+
 def _imports(language: Language, file: str) -> bool:
     """T-0140: whether the query of a file captures `@import` (Kotlin's, not Java's): its references are `_seen`."""
     query = _query(*_grammar(language, file))
@@ -993,7 +1002,7 @@ def contribute(language: Language, project) -> dict:
                 (classes if d.kind == "class" else callables)[fold(bare)].append(held[d])
             if d.kind == "class" and not d.extension and not d.outside:  # Java's anonymous `Runnable` is no host's
                 declared.add(fold(d.name.rsplit(".", 1)[-1]))
-            cls = d.name.rsplit(".", 1)[0] if d.kind in ("method", "abstract") else None
+            cls = _class_name(d.name) if d.kind in ("method", "abstract") else None
             # an anonymous `Retriever`'s `get` is no `Retriever.get()` (T-0103), a nested `check` no `C.check()` (T-0104)
             if cls and cls not in anonymous and not d.local:
                 methods[tuple(map(fold, d.name.rsplit(".", 2)[-2:]))].append(held[d])
@@ -1008,8 +1017,23 @@ def contribute(language: Language, project) -> dict:
             n["also"] = also[n["id"]]
     functions ={n["id"] for n in nodes if n["kind"] == "function"}
     # T-0104: a nested function is no member, no send's candidate. shortcut: a bare call reaches it by name from
-    # anywhere, its scope unread; to read the enclosing function's if a host's nested names make its calls ambiguous.
+    # anywhere, its scope unread, preferred in its file only (T-0148); to read the enclosing function's if a host's
+    # nested names make its calls ambiguous.
     local_ids = {i for *_, held, _ in files for d, i in held.items() if d.local}
+    # T-0148: a method's id -> its class's whole name, a nested function's too (`class_of`), a member's only
+    # (`member_of`); a node's id -> its file
+    class_of = {i: fold(_class_name(d.name)) for *_, held, _ in files for d, i in held.items()
+                if d.kind in ("method", "abstract")}
+    member_of = {i: c for i, c in class_of.items() if i not in local_ids}
+    file_of = {n["id"]: n["source_file"] for n in nodes}
+
+    def caller_class(caller: Definition | None) -> str | None:
+        """T-0148: the class a bare call is made in, folded: a class's body its class, a method's its class, a gtest
+        test's (`S.A`) its suite; None in a file's body, an action's or a function's."""
+        if caller is None or caller.kind == "action" or caller.kind != "class" and "." not in caller.name:
+            return None
+        return fold(caller.name if caller.kind == "class" else _class_name(caller.name))
+
     declarations = {n["id"] for n in nodes if n["kind"] == "abstract"}
     # T-0081: a method overrides the declaration of its name in its class (Swift's protocol extension) or in a class
     # its base list names, when there is one: its class by its whole name (its bases gathered from all its files,
@@ -1062,6 +1086,17 @@ def contribute(language: Language, project) -> dict:
                 if u.kind == "send":
                     ours = [t for t in ours if t not in local_ids]
                 ours = named or ours
+                # T-0148: a bare call prefers its caller's class (a method's, a gtest test's suite, a class's own body),
+                # then its caller's file's functions and the methods of its class or of a class enclosing it, each when
+                # it leaves one. It runs before T-0081's tie below, so it may move a call T-0081 linked to a declaration.
+                # shortcut: its class's methods by name, a Rust `impl`'s too, though a Rust bare call reaches no
+                # method (a closure parameter `context()`); to tell the methods a bare call can reach if a host's
+                # suffer.
+                if u.kind == "call":
+                    caller_cls = caller_class(u.owner)
+                    ours = [t for t in ours if caller_cls and member_of.get(t) == caller_cls] or ours
+                    ours = [t for t in ours if file_of[t] == rel and (t not in class_of or caller_cls and (
+                        caller_cls == class_of[t] or caller_cls.startswith(class_of[t] + ".")))] or ours
                 # T-0081: a declaration settles a tie only: several definitions that all override it, or none
                 concrete = [t for t in ours if t not in declarations]
                 shared = [t for t in ours if t in declarations and all(t in overrides[c] for c in concrete)]

@@ -145,15 +145,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   linked to gitea's other `Success`, the others `external`). A newer grammar
   would avoid it. T-0127 closed `wontfix` (2026-12-08): reopen it when a
   `tree-sitter-go` newer than 0.25.0 is on PyPI.
-- **A Go interface's embedded interfaces are not in the graph.** (gitea,
-  sample host, 2026-12-08, T-0128) Measuring T-0128, I looked for which
-  interfaces `RunStdError` and `gitcmd.Context` embed (why their
-  implementations overrode nothing at first): `graphe explain RunStdError`
-  lists its two specs, not `error`; I read `modules/git/gitcmd/error.go`.
-  A struct's embedded field is a `references` use, an interface's embedded
-  `type_elem` none. Read as a reference too, `explain` would show what a
-  host interface embeds (one outside the host, as a struct's, would stay
-  unshown).
 - **A method declared in another file than its class is contained by its
   file.** [T-0130] (libsignal and protobuf, sample hosts, 2026-11-28, T-0102) Measuring T-0102: a
   method by `@receiver` (Swift's `extension T`, Kotlin's `fun T.f()`, C++'s
@@ -283,15 +274,17 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   other blind spot, the trailing comma, is settled (T-0109, below). T-0142
   closed `wontfix` (2026-12-08): reopen it when a `tree-sitter-kotlin`
   newer than 1.1.0 is on PyPI.
-- **A C++ bare call is ambiguous between its own class's or file's
-  function and a namesake elsewhere.** (protobuf, sample host, 2026-12-08,
-  T-0143) Once T-0143 read `generated_message_reflection.cc`'s
-  `Reflection::MutableField` and its file-local `AlignTo`, 5 calls of
-  `TcParser`'s methods to `MutableField` (its own) and 3 of `map.cc` to
-  `AlignTo` (its file's) became `ambiguous`, so did 3 calls of `Reflection`'s
-  methods to `GetRepeatedPtrField` (`message.h` and a specialization in the
-  `.cc`, one class). Found by reading the links T-0143 lost. Preferring the
-  caller's class, then its file, among the candidates would link them.
+- **A Rust bare call is linked to a method, which it never reaches.**
+  (libsignal and protobuf, sample hosts, 2026-12-08, T-0148) Reading the
+  links T-0148 gained: a closure parameter `context()` went to its `impl`'s
+  `context` (libsignal's `Result.with_context`), 1 of 452 sites; T-0148's
+  first version also sent std's `drop(x)` to a file's `impl Drop`'s `drop`
+  (2) and a closure `run(..)` to the file's `Event.run` (3), which a single
+  candidate still does by the name alone. Rust is not `apart` (PHP's: a
+  bare call to a function only) because a `fn` nested in a method is
+  captured as the `impl`'s method, and a bare call reaches it (17 right
+  links of the 452). Capturing a nested `fn` as `@local` (Swift's, T-0104),
+  then making Rust `apart`, would leave the methods to the sends.
 - **Only its author can install the tool.** (All hosts, 2026-11-18, the
   user's request) The install depends on a local clone, an editable
   `uv tool install` and PowerShell (README); ADR 0001 says "for a single
@@ -362,7 +355,29 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Go's packages and receivers are read without an index since T-0118 and
   T-0119 (the Go reader, on tree-sitter): on gitea, 76588 sends and calls
   linked for sure, 2592 left by name.
-- **A C++ call qualified four levels deep is no use.** (protobuf, 2026-12-08)
+
+## Settled
+
+Settled by tickets (2026-12-08):
+
+- **Go's promoted methods are merged three ways.** [T-0150] (gitea, sample
+  host, 2026-12-08, T-0128's review) `member` (5 levels, level by level),
+  `method_set` (depth over 4 gives None) and `implementing` (memoised,
+  depth first, no depth cap) each walked a type's embedded fields their own
+  way; `implementing`'s `shortcut:` said it: `T{A; B}` kept `A`'s embedded
+  `C.m` over `B.m` where Go takes `B.m`, and two methods of one name at one
+  depth were not left out. Found by the review of PR #187, not on a host.
+  Since T-0150, one walk (`embedding`), level by level as Go's selector
+  rule, serves all three: the shallowest wins, two at one depth leave the
+  name out, a field hides a method, no depth cap (a type already reached
+  is not walked again); an embedded interface gives its whole method set
+  at its depth, a union, its own embedded interfaces' included (a send
+  too, since the review), and nothing deeper than an embedded type
+  outside the host is taken; it gives `implementing` its names without
+  ids, so no spec overrides another. On gitea, nodes,
+  links and sites identical, no `overrides` nor `calls` gained or lost:
+  its embeddings never reached the cases that differ.
+- **A C++ call qualified four levels deep is no use.** [T-0147] (protobuf, 2026-12-08)
   Measuring T-0133: `::google::protobuf::Arena::DefaultConstruct<T>(a)`
   gives no send nor call, where `google::protobuf::Arena::Create<T>(a)`
   does: the C++ query spells a qualified name three levels deep, and a
@@ -371,11 +386,40 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   TSanWrite`, 1079); their callers lose them in `callers` and `affected`.
   Found by reading the query, not the graph. A query that takes the
   innermost `qualified_identifier` at any depth would read them.
-
-## Settled
-
-Settled by tickets (2026-12-08):
-
+  Since T-0147, the C++ query spells 8 levels (7 for a type): on protobuf, C/C++ `calls`
+  pairs 27348 -> 29913 (2565 gained, none lost, 2932 sites; `TSanWrite`
+  1079, `TSanRead` 331), and 15 deep base classes and `new` referenced.
+- **A C++ bare call is ambiguous between its own class's or file's
+  function and a namesake elsewhere.** [T-0148] (protobuf, sample host, 2026-12-08,
+  T-0143) Once T-0143 read `generated_message_reflection.cc`'s
+  `Reflection::MutableField` and its file-local `AlignTo`, 5 calls of
+  `TcParser`'s methods to `MutableField` (its own) and 3 of `map.cc` to
+  `AlignTo` (its file's) became `ambiguous`, so did 3 calls of `Reflection`'s
+  methods to `GetRepeatedPtrField` (`message.h` and a specialization in the
+  `.cc`, one class). Found by reading the links T-0143 lost. Preferring the
+  caller's class, then its file, among the candidates would link them.
+  Since T-0148, a bare call of every generic language prefers its caller's
+  class, then what it can reach in its caller's file (its functions, the
+  methods of its class or of an enclosing one): the 11 linked; on
+  protobuf, 26975 `calls` pairs gained (C/C++ 18166 sites, Java 15641, C#
+  433), 201 lost (Java's declarations left for the caller's class's
+  override); on libsignal, 390 gained (Rust 443 sites), 2 lost; each
+  language's read by hand or sampled (ADR 0003).
+- **A Go interface's embedded interfaces are not in the graph.** [T-0149] (gitea,
+  sample host, 2026-12-08, T-0128) Measuring T-0128, I looked for which
+  interfaces `RunStdError` and `gitcmd.Context` embed (why their
+  implementations overrode nothing at first): `graphe explain RunStdError`
+  lists its two specs, not `error`; I read `modules/git/gitcmd/error.go`.
+  A struct's embedded field is a `references` use, an interface's embedded
+  `type_elem` none. Read as a reference too, `explain` would show what a
+  host interface embeds (one outside the host, as a struct's, would stay
+  unshown).
+  Since T-0149, an interface's embedded type is a `references` use: on
+  gitea, 73 read, 37 `references` links gained (`Logger` to `BaseLogger`
+  and `LevelLogger`, `GothProvider` to `Provider`, the auth sources'
+  `assert_interface_test.go` to `auth_model.Config`), none lost; the 36
+  outside the host (`io.Reader`, `context.Context`, `error`) unshown, so
+  `RunStdError` and `gitcmd.Context`, which embed only such, show none.
 - **A gtest wrapper is known by its name alone.** [T-0144] (protobuf, sample host,
   2026-12-02, T-0117) The C++ query takes an upper-case macro named `TEST`,
   `TEST_F` or `TEST_P`, alone or after an underscore, for a test
