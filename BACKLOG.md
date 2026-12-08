@@ -370,8 +370,11 @@ Settled by tickets (2026-12-08):
   Since T-0150, one walk (`embedding`), level by level as Go's selector
   rule, serves all three: the shallowest wins, two at one depth leave the
   name out, a field hides a method, no depth cap (a type already reached
-  is not walked again); an embedded interface still gives `implementing`
-  its names without ids, so no spec overrides another. On gitea, nodes,
+  is not walked again); an embedded interface gives its whole method set
+  at its depth, a union, its own embedded interfaces' included (a send
+  too, since the review), and nothing deeper than an embedded type
+  outside the host is taken; it gives `implementing` its names without
+  ids, so no spec overrides another. On gitea, nodes,
   links and sites identical, no `overrides` nor `calls` gained or lost:
   its embeddings never reached the cases that differ.
 - **A C++ call qualified four levels deep is no use.** [T-0147] (protobuf, 2026-12-08)

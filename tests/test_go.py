@@ -621,3 +621,89 @@ def test_a_go_types_promoted_methods_follow_gos_selector_rule(tmp_path: Path):
     assert overrides == {("a_a_go_near_load", "a_a_go_abstract_both_load"),
                          ("a_a_go_shallow_save", "a_a_go_abstract_both_save"),
                          ("a_a_go_wide_save", "a_a_go_abstract_both_save")}
+
+
+def test_a_go_type_outside_the_host_shadows_the_deeper_methods(tmp_path: Path):
+    """T-0150: a type outside the host embedded at a depth may hold any name, so a host method deeper is shadowed, as a
+    send's (`member`): `Buffered` takes `Write` from `bytes.Buffer` at depth 1, not `Sink.Write` at depth 2, and
+    implements no `Writer`; `Plain`, without it, takes `Sink.Write`."""
+    project = Project(tmp_path, {
+        "go.mod": "module example.com/m\n",
+        "a/a.go": """\
+            package a
+
+            import "bytes"
+
+            type Writer interface {
+            \tWrite(p []byte) (int, error)
+            \tClose()
+            }
+
+            type Sink struct{}
+
+            func (s Sink) Write(p []byte) (int, error) { return 0, nil }
+
+            type Wrapped struct{ Sink }
+
+            type Buffered struct {
+            \tbytes.Buffer
+            \tWrapped
+            }
+
+            func (b Buffered) Close() {}
+
+            type Plain struct{ Wrapped }
+
+            func (p Plain) Close() {}
+            """,
+    })
+    graph = go.contribute(project)
+    overrides = {(e["source"], e["target"]) for e in graph["links"] if e["relation"] == "overrides"}
+    assert overrides == {("a_a_go_sink_write", "a_a_go_abstract_writer_write"),
+                         ("a_a_go_plain_close", "a_a_go_abstract_writer_close")}
+
+
+def test_a_go_send_takes_an_embedded_interfaces_method_set_at_its_depth(tmp_path: Path):
+    """T-0150: an embedded interface's methods, its own embedded interfaces' too, are at its depth, a union, as Go's
+    selector rule: `Tied{Single; Near}` has `Single`'s `Refill` (from `Refilling`) and `Near.Refill` at one depth, so
+    `t.Refill()` is left to the name alone (`ours?`, not `ours`); `Joined{Refilling; Reloading}`'s `Refill` is one name,
+    `j.Refill()` its two specs; `Lone{Single}` promotes `Refilling.Refill`."""
+    project = Project(tmp_path, {
+        "go.mod": "module example.com/m\n",
+        "a/a.go": """\
+            package a
+
+            type Refilling interface{ Refill() }
+
+            type Reloading interface{ Refill() }
+
+            type Single interface{ Refilling }
+
+            type Joined interface {
+            \tRefilling
+            \tReloading
+            }
+
+            type Near struct{}
+
+            func (n Near) Refill() {}
+
+            type Tied struct {
+            \tSingle
+            \tNear
+            }
+
+            type Lone struct{ Single }
+
+            func use(t Tied, j Joined, l Lone) {
+            \tt.Refill()
+            \tj.Refill()
+            \tl.Refill()
+            }
+            """,
+    })
+    graph = go.contribute(project)
+    calls = {(e["target"], e["source_location"]) for e in graph["links"] if e["relation"] == "calls"}
+    sites = {(s["line"], s["verdict"]) for s in graph["sites"]}
+    assert calls == {("a_a_go_near_refill", "L26"), ("a_a_go_abstract_refilling_refill", "L28")}
+    assert sites == {(26, "ours?"), (27, "ambiguous"), (28, "ours")}
