@@ -1159,7 +1159,7 @@ def test_a_cpp_send_qualified_by_a_host_class_goes_to_its_method(tmp_path: Path)
 
 def test_a_bare_call_prefers_its_own_classs_function(tmp_path: Path):
     """protobuf (T-0148): `TcParser`'s methods call `MutableField(..)`, their class's, though `Reflection` has one too;
-    a function of no class, or of another class, finds both and stays ambiguous."""
+    a method of another class finds both and stays ambiguous, so does a function, `Reflection`'s in its file aside."""
     project = Project(tmp_path, {
         "src/parse.h": """\
             class TcParser {
@@ -1169,10 +1169,10 @@ def test_a_bare_call_prefers_its_own_classs_function(tmp_path: Path):
             """,
         "src/reflection.cc": """\
             int* Reflection::MutableField(int* m) const { return m; }
+            void Free(int* m) { MutableField(m); }
             """,
         "src/use.cc": """\
             void Other::Use(int* m) { MutableField(m); }
-            void Free(int* m) { MutableField(m); }
             """,
     })
     cpp = generic.contribute(C, project)
@@ -1183,7 +1183,9 @@ def test_a_bare_call_prefers_its_own_classs_function(tmp_path: Path):
 
 def test_a_bare_call_prefers_its_own_files_function_after_its_class(tmp_path: Path):
     """protobuf (T-0148): `map.cc` calls its own `AlignTo`, not `arena.h`'s; `Reflection`'s methods call its
-    `GetRepeatedPtrField` of their file, the `.cc`'s overload, not `message.h`'s."""
+    `GetRepeatedPtrField` of their file, the `.cc`'s overload, not `message.h`'s. A method of another class of the file
+    is no candidate of its file's: `CommandLineInterfaceTest`'s `ExpectNoErrors()`, its base's, is no
+    `EncodeDecodeTest`'s; a gtest test is its suite's, its fixture's `Run` its file's."""
     project = Project(tmp_path, {
         "src/arena.h": """\
             inline int AlignTo(int n) { return n; }
@@ -1201,11 +1203,36 @@ def test_a_bare_call_prefers_its_own_files_function_after_its_class(tmp_path: Pa
             template <typename T> const T& Reflection::GetRepeatedPtrField(int m, int i) const { return m; }
             int Reflection::Count(int m) const { return GetRepeatedPtrField<int>(m, 0); }
             """,
+        "src/tester.h": """\
+            class CommandLineInterfaceTester { void ExpectNoErrors() {} void Run() {} };
+            """,
+        "src/cli_unittest.cc": """\
+            void EncodeDecodeTest::ExpectNoErrors() {}
+            void CommandLineInterfaceTest::Basic() { ExpectNoErrors(); }
+            void YieldsTest::Run() {}
+            TEST_F(YieldsTest, Passes) { Run(); }
+            """,
     })
     cpp = generic.contribute(C, project)
     calls = {(e["source"], e["target"]) for e in cpp["links"] if e["relation"] == "calls"}
     assert calls == {("src_map_cc_map_size", "src_map_cc_alignto"),
-                     ("src_reflection_cc_reflection_count", "src_reflection_cc_reflection_getrepeatedptrfield")}
+                     ("src_reflection_cc_reflection_count", "src_reflection_cc_reflection_getrepeatedptrfield"),
+                     ("src_cli_unittest_cc_yieldstest_passes", "src_cli_unittest_cc_yieldstest_run")}
+
+
+def test_a_bare_call_goes_to_its_classs_override_before_the_declaration(tmp_path: Path):
+    """protobuf (T-0148): `readRawLittleEndian32()` in `ArrayDecoder` is its own, not the declaration its namesakes
+    override (T-0081), which a call from elsewhere still reaches."""
+    project = Project(tmp_path, {
+        "src/Shape.java": "abstract class Shape { abstract double area(); }\n",
+        "src/Circle.java": "class Circle extends Shape { double area() { return 1; } double twice() { return area(); } }\n",
+        "src/Square.java": "class Square extends Shape { double area() { return 2; } }\n",
+        "src/Use.java": "class Use { double use() { return area(); } }\n",
+    })
+    java = generic.contribute(JAVA, project)
+    calls = {(e["source"], e["target"]) for e in java["links"] if e["relation"] == "calls"}
+    assert calls == {("src_circle_java_circle_twice", "src_circle_java_circle_area"),
+                     ("src_use_java_use_use", "src_shape_java_abstract_shape_area")}
 
 
 def test_an_extension_in_another_file_joins_the_one_class_declared_under_its_name(tmp_path: Path):
