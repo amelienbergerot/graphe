@@ -51,7 +51,7 @@ Amended by T-0130 (2026-12-08): a piece of data, `members`: in a language that s
 
 Amended by T-0132 (2026-12-08): `GENERATED` knows FlatBuffers' flatc header (T-0079's data); the exclusion of a generated file stays the host's `exclude`, the reader naming it only.
 
-Amended by T-0137 (2026-12-08): a piece of data, `locals`, a locals query (the grammar's `locals.scm`, Ruby's with four patterns of ours), and a fifth capability written once in `read()` (`_free`): a `@local.reference` no `@local.definition` before it binds, in its `@local.scope` or one it inherits from, and that is no other capture's `@name`, is a `@call`. The tree-sitter convention, so any grammar's `locals.scm` serves; only Ruby sets it, its bare `b` a method call or a variable by the grammar alone. Measured: rails 6614 `calls` pairs gained, none lost, about 80% right on 28 read (the rest a reader `attr_reader` defines, linked by name); the other hosts identical but protobuf's Ruby, 78 gained.
+Amended by T-0137 (2026-12-08): a piece of data, `locals`, a locals query (the grammar's `locals.scm`, Ruby's with four patterns of ours), and a fifth capability written once in `read()` (`_free`): a `@local.reference` no `@local.definition` before it binds, in its `@local.scope` or one it inherits from, and that is no other capture's `@name`, is a `@call`. The tree-sitter convention, so any grammar's `locals.scm` serves; only Ruby sets it, its bare `b` a method call or a variable by the grammar alone. Measured: rails 6614 `calls` pairs gained, none lost, about 80% right on 28 read (the rest a method a macro defines, `attr_reader` or `class_attribute`, linked by name); the other hosts identical but protobuf's Ruby, 78 gained.
 
 ## Options set aside
 

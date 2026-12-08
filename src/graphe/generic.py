@@ -341,9 +341,9 @@ RUBY_QUERY = f"""
 # T-0137: a bare `b` is a call unless it is a local variable, told by the grammar's `locals.scm`, with what it leaves
 # out: a `def self.m`, a class's and a module's body are scopes of their own, a `rescue => e` and a `for` bind.
 # shortcut: a pattern's binding (`in {x:}`, `in [a, b]`) is a call; to bind it if a host's sites show them.
-# shortcut: an `attr_reader`, a `cattr_reader`, a `define_method` define no method, so a bare call to one goes by name
-# to a `def` of that name elsewhere (rails: 5 of 20 sampled, `coder` to `YAMLColumn.coder`); to capture them if a
-# host's links show it.
+# shortcut: a method a macro defines (`attr*`, `cattr_reader`, `class_attribute`, `define_method`) is none, so a bare
+# call to it goes by name to a `def` of that name elsewhere (rails: 5 of 20 sampled, `coder` to `YAMLColumn.coder`;
+# protobuf's `attr :type`); to capture them if a host's links show it (BACKLOG.md).
 _RB_LOCALS = tree_sitter_ruby.LOCALS_QUERY + """
 ((singleton_method) @local.scope (#set! local.scope-inherits false))
 ([(class) (module) (singleton_class)] @local.scope (#set! local.scope-inherits false))

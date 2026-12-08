@@ -10,6 +10,19 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 ## Open
 
+- **A Ruby method a macro defines is no node, so a bare call to it goes to a namesake.** (rails and
+  protobuf, sample hosts, 2026-12-08, T-0137) Reading T-0137's new links: a
+  bare `coder` (`attr_reader :subtype, :coder`) goes to `YAMLColumn.coder`,
+  `events` (`cattr_reader`) to a controller's, `day` (`%w(.. day ..).each
+  do |method| define_method`) to `TimeWithZone.day`, `destination_root`
+  (`class_attribute`) and `base_class` (`attr_reader`) to a test's;
+  protobuf's `type` (`attr :name, .., :type`) to `FieldDescriptor.type`:
+  6 of 28 read, found by grepping each name's file by hand. Of rails's
+  6614 gained links, 1802 go across class and file, where these lie (with
+  right ones through an included module: `perform_enqueued_jobs`). A
+  method per symbol of `attr_reader`, `attr_writer`, `attr_accessor`,
+  `attr`, `cattr_*`, `mattr_*`, `class_attribute` would name them; or a
+  bare call linked only within its class and file (T-0148's narrowing).
 - **How right the graph is, nobody measures: neither its false links nor
   its missed ones.** (All hosts, the user's request, 2026-12-07) A
   direction: a benchmark that gives, per reader and per relation (`calls`,
@@ -436,8 +449,8 @@ Settled by tickets (2026-12-08):
   `locals.scm` and four patterns of ours: a bare name no local binds is a
   call. `calls` gained, none lost: rails 6614 (its Ruby sites 323917 ->
   348335), faker 187, httparty 131, protobuf 78; 28 read, 22 right, the
-  6 others a reader `attr_reader`, `cattr_reader` or `define_method`
-  defines, linked by name to a `def` elsewhere (readers.md). The class
+  6 others a method a macro defines (`attr*`, `class_attribute`,
+  `define_method`), linked by name to a `def` elsewhere (Open). The class
   reopened in several files stays a shortcut of readers.md.
 - **Too few hosts measure the readers: four public ones, all large.** [T-0146] (All
   hosts, the user's request, 2026-12-03) A direction: test graphe on more
