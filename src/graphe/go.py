@@ -71,7 +71,7 @@ SCOPES = {"source_file", "function_declaration", "method_declaration", "func_lit
           "if_statement", "for_statement", "expression_switch_statement", "type_switch_statement", "select_statement",
           "expression_case", "type_case", "default_case", "communication_case", "method_elem"}
 READ = ("package_clause", "import_spec", "type_alias", "function_declaration", "method_declaration", "type_spec",
-        "call_expression", "type_conversion_expression", "composite_literal", "field_declaration", *DECLARING)
+        "call_expression", "type_conversion_expression", "composite_literal", "field_declaration", "type_elem", *DECLARING)
 QUERY = tree_sitter.Query(GRAMMAR, "[" + " ".join(f"({t})" for t in READ) + "] @node")
 
 
@@ -82,7 +82,7 @@ class Definition(NamedTuple):
 
 
 class Use(NamedTuple):
-    kind: str  # call (`F()`), send (`x.F()`), reference (`T{}`, an embedded field)
+    kind: str  # call (`F()`), send (`x.F()`), reference (`T{}`, an embedded field or interface)
     name: str
     line: int
     owner: Definition | None  # None: the file
@@ -282,8 +282,10 @@ def read(file: str, source: bytes) -> File:
         elif kind == "composite_literal":
             on, t = _type_name(node.child_by_field_name("type"))
             used = ("reference", t, on) if t is not None else None
-        elif kind == "field_declaration" and node.child_by_field_name("name") is None:  # an embedded field
-            t = node.child_by_field_name("type")
+        elif kind == "field_declaration" and node.child_by_field_name("name") is None or \
+                kind == "type_elem" and node.parent.type == "interface_type" and len(node.named_children) == 1:
+            # an embedded field, an embedded interface (T-0149; a type argument `[int]` is a `type_elem` too)
+            t = node.child_by_field_name("type") if kind == "field_declaration" else node.named_children[0]
             if t is not None and t.type == "pointer_type":
                 t = t.named_children[0] if t.named_children else None
             on, t = _type_name(t) if t is not None and t.type != "generic_type" else (None, None)

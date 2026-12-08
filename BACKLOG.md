@@ -145,15 +145,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   linked to gitea's other `Success`, the others `external`). A newer grammar
   would avoid it. T-0127 closed `wontfix` (2026-12-08): reopen it when a
   `tree-sitter-go` newer than 0.25.0 is on PyPI.
-- **A Go interface's embedded interfaces are not in the graph.** (gitea,
-  sample host, 2026-12-08, T-0128) Measuring T-0128, I looked for which
-  interfaces `RunStdError` and `gitcmd.Context` embed (why their
-  implementations overrode nothing at first): `graphe explain RunStdError`
-  lists its two specs, not `error`; I read `modules/git/gitcmd/error.go`.
-  A struct's embedded field is a `references` use, an interface's embedded
-  `type_elem` none. Read as a reference too, `explain` would show what a
-  host interface embeds (one outside the host, as a struct's, would stay
-  unshown).
 - **A method declared in another file than its class is contained by its
   file.** [T-0130] (libsignal and protobuf, sample hosts, 2026-11-28, T-0102) Measuring T-0102: a
   method by `@receiver` (Swift's `extension T`, Kotlin's `fun T.f()`, C++'s
@@ -379,6 +370,21 @@ Settled by tickets (2026-12-08):
   Since T-0147, the C++ query spells 8 levels: on protobuf, C/C++ `calls`
   pairs 27348 -> 29913 (2565 gained, none lost, 2932 sites; `TSanWrite`
   1079, `TSanRead` 331), and 15 deep base classes and `new` referenced.
+- **A Go interface's embedded interfaces are not in the graph.** [T-0149] (gitea,
+  sample host, 2026-12-08, T-0128) Measuring T-0128, I looked for which
+  interfaces `RunStdError` and `gitcmd.Context` embed (why their
+  implementations overrode nothing at first): `graphe explain RunStdError`
+  lists its two specs, not `error`; I read `modules/git/gitcmd/error.go`.
+  A struct's embedded field is a `references` use, an interface's embedded
+  `type_elem` none. Read as a reference too, `explain` would show what a
+  host interface embeds (one outside the host, as a struct's, would stay
+  unshown).
+  Since T-0149, an interface's embedded type is a `references` use: on
+  gitea, 73 read, 37 `references` links gained (`Logger` to `BaseLogger`
+  and `LevelLogger`, `GothProvider` to `Provider`, the auth sources'
+  `assert_interface_test.go` to `auth_model.Config`), none lost; the 36
+  outside the host (`io.Reader`, `context.Context`, `error`) unshown, so
+  `RunStdError` and `gitcmd.Context`, which embed only such, show none.
 - **A gtest wrapper is known by its name alone.** [T-0144] (protobuf, sample host,
   2026-12-02, T-0117) The C++ query takes an upper-case macro named `TEST`,
   `TEST_F` or `TEST_P`, alone or after an underscore, for a test
