@@ -617,6 +617,20 @@ def test_a_php_class_named_readonly_is_read():
     assert uses == {("reference", "Message", 2, "readonly"), ("send", "__construct", 4, "readonly.__construct")}
 
 
+def test_a_php_class_named_readonly_is_read_past_any_space_and_built_by_new():
+    """T-0145, review: `class  readonly` (two spaces, a newline) is the class too, and `new readonly()`, which the
+    grammar rejects as a name too, a reference to it; `new readonly class() {}` (an anonymous class) stays one."""
+    definitions, uses = _read(PHP, "a.php", """\
+        <?php
+        class
+          readonly {}
+        function make() { return new  readonly(); }
+        $x = new readonly class() {};
+        """)
+    assert definitions == {("class", "readonly", 3), ("function", "make", 4)}
+    assert uses == {("reference", "readonly", 4, "make")}
+
+
 def test_a_swift_type_its_methods_and_its_calls():
     """libsignal (T-0037): a class, a struct, an enum, an actor and a protocol are classes; `init` is the method
     `C.init`, a computed property `p` the method `C.p`; `b()` is a call, `x.c()`, `y?.z()` and `.make()` are sends; a call to a capitalised name, `C(..)`,

@@ -76,13 +76,15 @@ class Language(NamedTuple):
     common: frozenset[str]  # method names never linked from a send
     tolerant: bool = False  # a file that does not parse is read, not skipped (C's macros, C#, Swift, Rust)
     erased: re.Pattern[bytes] | None = None  # what it matches is blanked before parsing (one line, columns kept)
-    # T-0143: what it matches is blanked, its lines kept, when the file and it alone in a C body do not parse
+    # T-0143: what it matches is blanked, its lines kept, when the file and it alone in `wrapped` do not parse (C's)
     unread: re.Pattern[bytes] | None = None
-    # a name the grammar takes for a keyword (PHP's `class readonly`, T-0145): parsed as `_`s, read as itself
+    # a name the grammar takes for a keyword (PHP's `class readonly`, T-0145): what it matches but spaces is parsed as
+    # `_`s, read as itself
     renamed: re.Pattern[bytes] | None = None
     apart: bool = False  # a call is linked to a function only, a send to a method only (PHP)
     folded: bool = False  # its function, method and class names are linked whatever their case (PHP, T-0145)
-    # T-0112: the text around a macro's arguments (its query's `@tokens`) that makes them an expression to parse again
+    # the text around a piece of code that puts it in a function's body, to parse it again: a macro's arguments (its
+    # query's `@tokens`) as an expression (Rust's, T-0112), an `unread` match as a statement (C's, T-0143)
     wrapped: tuple[bytes, bytes] = (b"", b"")
     templates: frozenset[str] = frozenset()  # the macros whose arguments are code to generate: not parsed again
     # the macros whose `@suite` capture is a test (gtest's, T-0105), `@_test`; `test_macros` of graphe.toml (T-0144)
@@ -345,19 +347,19 @@ RUBY = Language("ruby", {".rb": (tree_sitter.Language(tree_sitter_ruby.language(
 
 
 # PHP (T-0044), the `php` reader in place of the PHP reader by patterns since T-0045. The grammar with its HTML
-# (`language_php`), so a page's text holds no call. A class, an interface, a trait
-# and an enum are a class, a namespace none; a method without a body (an interface's, abstract) is not captured,
-# where Java's is `@abstract` (T-0081). `x->m()`, `x?->m()` and `X::m()` (`self::`, `parent::`) are sends; `new C`, `extends`, `implements`, a
-# trait's `use` and a caught type (`catch (A | B $e)`) references by the last name. A function's, a method's and a
-# class's names are case-insensitive, so linked `folded` (T-0145). shortcut: no namespace read, two names differing by
-# their case only in two namespaces are one, ambiguous; to read the namespaces if a host's calls suffer.
-# shortcut: a call through a variable
-# (`$f()`, `$x->$m()`) is none, and an anonymous class at a file's top is no class, its methods functions; to capture
-# them if a host's `explain` needs them. A `case 'x':` or `case "x":` (T-0145) outside any function is an action (an
-# entry point's `switch ($action)`: Grid Zero's 8), on one line or not. shortcut: a word only (a constant, `default:`,
-# `"a$b"` are none); to take a constant if a host's router uses them. `class readonly` (a keyword since PHP 8.1, which
-# grammar 0.25.2 rejects as a name: protobuf's `Previous/readonly.php`) is parsed `renamed` (T-0145). shortcut: that
-# name only; to add another keyword when a host's file is skipped for one.
+# (`language_php`), so a page's text holds no call. A class, an interface, a trait and an enum are a class, a namespace
+# none; a method without a body (an interface's, abstract) is not captured, where Java's is `@abstract` (T-0081).
+# `x->m()`, `x?->m()` and `X::m()` (`self::`, `parent::`) are sends; `new C`, `extends`, `implements`, a trait's `use`
+# and a caught type (`catch (A | B $e)`) references by the last name. A function's, a method's and a class's names are
+# case-insensitive, so linked `folded` (T-0145). shortcut: no namespace read, two names differing by their case only in
+# two namespaces are one, ambiguous; to read the namespaces if a host's calls suffer. shortcut: a call through a
+# variable (`$f()`, `$x->$m()`) is none, and an anonymous class at a file's top is no class, its methods functions; to
+# capture them if a host's `explain` needs them. A `case 'x':` or `case "x":` (T-0145) outside any function is an
+# action (an entry point's `switch ($action)`: Grid Zero's 8), on one line or not. shortcut: a word only (a constant,
+# `default:`, `"a$b"` are none); to take a constant if a host's router uses them. `class readonly` and `new readonly()`
+# (a keyword since PHP 8.1, which grammar 0.25.2 rejects as a name there: protobuf's `Previous/readonly.php`) are
+# parsed `renamed` (T-0145), not `new readonly class() {}` (an anonymous class); `extends readonly`, `readonly::f()`
+# parse as they are. shortcut: that name only; to add another keyword when a host's file is skipped for one.
 _PHP_NAME = "[(name) @name (qualified_name (name) @name .)]"
 PHP_QUERY = f"""
 [(class_declaration name: (name) @name) (interface_declaration name: (name) @name)
@@ -377,7 +379,7 @@ PHP_QUERY = f"""
 # methods of that name. No common name: every send linked by a standard name on protobuf is to one of its own methods
 # (`$any->pack`, `getFile`), PHP's library being functions (T-0044, `check`).
 PHP = Language("php", {".php": (tree_sitter.Language(tree_sitter_php.language_php()), PHP_QUERY)}, frozenset(),
-               apart=True, folded=True, renamed=re.compile(rb"(?i)(?<=\bclass\s)readonly\b"))
+               apart=True, folded=True, renamed=re.compile(rb"(?i)(?<=\bclass)\s+readonly\b|(?<=\bnew)\s+readonly\b(?!\s+class\b)"))
 
 
 # Swift (T-0037): the upstream `tags.scm` captures no call. A class, a struct, an enum and an actor are one
@@ -654,7 +656,7 @@ C = Language("c", {".c": (_C, C_QUERY), **dict.fromkeys((".h", ".cpp", ".cc", ".
               # other, a macro with arguments is not erased but `_C_ATTRIBUTES`, a directive continued by `\`
               # keeps its next lines, and a definition in each branch of an `#if` is two; to tell them apart if a
               # host loses code.
-              tolerant=True, erased=_C_ERASED, unread=_C_STATEMENT, tests=_C_TESTS)
+              tolerant=True, erased=_C_ERASED, unread=_C_STATEMENT, wrapped=(b"void f() {", b"}"), tests=_C_TESTS)
 
 
 @functools.cache
@@ -674,12 +676,13 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
     if language.erased:
         source = language.erased.sub(lambda m: b" " * len(m[0]), source)
     if language.renamed:
-        source = language.renamed.sub(lambda m: b"_" * len(m[0]), source)
+        source = language.renamed.sub(lambda m: re.sub(rb"\S", b"_", m[0]), source)
     parser = tree_sitter.Parser(grammar)
     root = parser.parse(source).root_node
     if root.has_error and language.unread:
+        before, after = language.wrapped
         source = language.unread.sub(
-            lambda m: re.sub(rb"[^\n]", b" ", m[0]) if parser.parse(b"void f() {" + m[0] + b"}").root_node.has_error
+            lambda m: re.sub(rb"[^\n]", b" ", m[0]) if parser.parse(before + m[0] + after).root_node.has_error
             else m[0], source)
         root = parser.parse(source).root_node
     # shortcut: unless the language is `tolerant`, one error node skips the whole file (protobuf: 3 Kotlin files,
@@ -862,6 +865,12 @@ def _read_file(language: Language, root: Path, rel: str) -> tuple[list[Definitio
         return None
 
 
+def _imports(language: Language, file: str) -> bool:
+    """T-0140: whether the query of a file captures `@import` (Kotlin's, not Java's): its references are `_seen`."""
+    query = _query(*_grammar(language, file))
+    return any(query.capture_name(i) == "import" for i in range(query.capture_count))
+
+
 def _seen(uses: list[Use], named_in: dict[str, set[str]], paths: set[str]) -> list[Use]:
     """T-0140: the uses of a file whose query reads its imports (Kotlin's), its references to the host's classes it sees
     only, as Kotlin resolves a name; an alias by the name it imports. A bare `C` is seen imported from a class of the host
@@ -922,7 +931,7 @@ def contribute(language: Language, project) -> dict:
     methods: dict[tuple[str, str], list[str]] = defaultdict(list)  # (bare class name, bare name) -> method ids
     declared = set()  # the bare names of the classes the host declares, not only extends (std's `HashMap`)
     rels = [path.relative_to(project.root).as_posix() for path in paths]
-    fold = str.lower if language.folded else str  # the key of a name in the tables above (T-0145)
+    fold = str.lower if language.folded else str  # the key of a name in every table of names (T-0145)
     # T-0092 (ADR 0005): the files read over processes, the linking below on their results in their order, so the graph
     # is the same. A worker finds the language by its reader's name (a generic language is named as its reader): a
     # language that is not its reader's (a test's) is read here.
@@ -942,7 +951,7 @@ def contribute(language: Language, project) -> dict:
     # and by their file. One `@outside` (`impl<T> Tr for T`, `impl Tr for std::time::Duration`) stays its file's class.
     # shortcut: declared in several files (libsignal's 26 `Error`s) or in none, it stays its file's class too, no
     # import telling which `Error` it extends; to read Rust's `use` if a host's `T { .. }` suffer.
-    declaring = Counter(d.name for r in results if r for d in r[0] if d.kind == "class" and not d.extension)
+    declaring = Counter(fold(d.name) for r in results if r for d in r[0] if d.kind == "class" and not d.extension)
     for rel, result in zip(rels, results, strict=True):
         if result is None:
             print(f"graphe: {rel} does not parse ({language.name}): skipped", file=sys.stderr)
@@ -953,9 +962,9 @@ def contribute(language: Language, project) -> dict:
         fid = node(_id(rel), rel.rsplit("/", 1)[-1], "file", rel, 1, rel)
         own = {d: node(f"{fid}_{d.kind}_{_id(d.name)}" if d.kind in ("action", "abstract") else f"{fid}_{_id(d.name)}",
                        d.name if d.kind in ("class", "action") else f"{d.name}()", d.kind, rel, d.line, d.name)
-               for d in definitions if not (d.extension and not d.outside and declaring[d.name] == 1)}
+               for d in definitions if not (d.extension and not d.outside and declaring[fold(d.name)] == 1)}
         read_files.append((rel, fid, definitions, own, uses))
-    declaration = {d.name: i for *_, own, _ in read_files for d, i in own.items() if d.kind == "class" and not d.extension}
+    declaration = {fold(d.name): i for *_, own, _ in read_files for d, i in own.items() if d.kind == "class" and not d.extension}
     # T-0140: the classes of each package, by their bare name and by their whole path (`a.b.Outer.Inner`)
     named_in: dict[str, set[str]] = defaultdict(set)
     paths = set()
@@ -967,7 +976,7 @@ def contribute(language: Language, project) -> dict:
                 paths.add(f"{package}.{d.name}" if package else d.name)
     also: dict[str, list[str]] = defaultdict(list)  # a class's id -> the `file:Lline` of each extension it joined
     for rel, fid, definitions, own, uses in read_files:
-        held = {d: own.get(d) or declaration[d.name] for d in definitions}
+        held = {d: own.get(d) or declaration[fold(d.name)] for d in definitions}
         in_file = {d.name: i for d, i in own.items() if d.kind == "class"}
         joined = {d.name for d in definitions if d not in own}
         anonymous = {d.name for d in definitions if d.kind == "class" and d.outside and not d.extension}
@@ -992,8 +1001,8 @@ def contribute(language: Language, project) -> dict:
             # class its file's extension joined holds it too, by name (T-0102)
             link(in_file.get(cls, fid), held[d], "contains", rel, d.line)
             if cls in joined:
-                link(declaration[cls], held[d], "contains", rel, d.line, sure=False)
-        files.append((rel, fid, held, _seen(uses, named_in, paths) if "@import" in _grammar(language, rel)[1] else uses))
+                link(declaration[fold(cls)], held[d], "contains", rel, d.line, sure=False)
+        files.append((rel, fid, held, _seen(uses, named_in, paths) if _imports(language, rel) else uses))
     for n in nodes:
         if n["id"] in also:
             n["also"] = also[n["id"]]
@@ -1013,19 +1022,19 @@ def contribute(language: Language, project) -> dict:
     for *_, uses in files:
         for u in uses:
             if u.heir:
-                bases[u.heir].add(u.name)
+                bases[fold(u.heir)].add(fold(u.name))
     abstracts: dict[str, list[str]] = defaultdict(list)  # a declaration's whole name -> its ids
     for n in nodes:
         if n["id"] in declarations:
-            abstracts[n["name"]].append(n["id"])
+            abstracts[fold(n["name"])].append(n["id"])
     overrides: dict[str, set[str]] = defaultdict(set)  # a method's id -> the declarations it overrides
     for rel, _, held, _ in files:
         for d, i in held.items():
             if d.kind == "method" and not d.local:
                 cls, name = d.name.rsplit(".", 1)
-                for targets in [abstracts.get(d.name, [])] + [
-                        [t for t in methods.get((fold(base), fold(name)), []) if t in declarations]
-                        for base in sorted(bases[cls])]:
+                for targets in [abstracts.get(fold(d.name), [])] + [
+                        [t for t in methods.get((base, fold(name)), []) if t in declarations]
+                        for base in sorted(bases[fold(cls)])]:
                     if len(targets) == 1 and targets[0] not in overrides[i]:
                         overrides[i].add(targets[0])
                         link(i, targets[0], "overrides", rel, d.line, sure=False)

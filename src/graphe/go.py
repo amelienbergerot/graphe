@@ -478,9 +478,9 @@ def contribute(project) -> dict:
     underlying: dict[tuple[str, str, str], tuple[int, tuple]] = {}
     methods: dict[tuple[str, str, str], list[str]] = defaultdict(list)  # (folder, clause, `T.m`) -> ids
     # T-0128: (folder, clause, `T`) -> its methods' or its specs' ids by name; a method's id -> its file and line
-    own: dict[tuple[str, str, str], dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    declared_methods: dict[tuple[str, str, str], dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
     specs: dict[tuple[str, str, str], dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
-    where: dict[str, tuple[str, int]] = {}
+    method_place: dict[str, tuple[str, int]] = {}
     for fi, ((rel, _, f, held), (folder, clause, _)) in enumerate(zip(files, contexts, strict=True)):
         for name, kind in f.kinds.items():
             kinds[folder, clause, name] = kind
@@ -494,8 +494,8 @@ def contribute(project) -> dict:
             if d.kind in ("method", "abstract"):  # a send on an interface goes to its spec (T-0128)
                 methods[folder, clause, d.name].append(i)
                 cls, name = d.name.rsplit(".", 1)
-                (own if d.kind == "method" else specs)[folder, clause, cls][name].append(i)
-                where[i] = (rel, d.line)
+                (declared_methods if d.kind == "method" else specs)[folder, clause, cls][name].append(i)
+                method_place[i] = (rel, d.line)
 
     def alias_end(key: tuple[str, str, str]) -> tuple[str, str, str]:
         """The type an alias names: an alias of an alias followed; a cycle stops.
@@ -639,7 +639,7 @@ def contribute(project) -> dict:
             names |= more
         return names
 
-    promoting: dict[tuple[str, str, str], dict[str, list[str]]] = {}
+    implemented: dict[tuple[str, str, str], dict[str, list[str]]] = {}  # `implementing`'s memo, by type
 
     def implementing(key: tuple[str, str, str]) -> dict[str, list[str]]:
         """A type's methods by name, pointer or value receiver alike: its own, and those promoted from its embedded host
@@ -647,9 +647,9 @@ def contribute(project) -> dict:
         field's whole set before the next field's, so `T{A; B}` keeps `A`'s embedded `C.m` over `B.m` where Go takes
         `B.m`, and two at one depth are not left out as Go's; to merge level by level, as `member`, if a host's
         `overrides` mislead."""
-        if key in promoting:
-            return promoting[key]
-        promoting[key] = found = dict(own.get(key, {}))  # a type embedding itself stops
+        if key in implemented:
+            return implemented[key]
+        implemented[key] = found = dict(declared_methods.get(key, {}))  # a type embedding itself stops
         fi, bases = embedded.get(key, (0, []))
         for t in (typed(b, fi) for b in bases):
             if t and t[0] == "host":
@@ -676,7 +676,7 @@ def contribute(project) -> dict:
                 for i in types[t][name] if len(targets) == 1 else ():
                     if (i, targets[0]) not in overridden:  # a promoted method, once for all its types
                         overridden.add((i, targets[0]))
-                        link(i, targets[0], "overrides", *where[i], False)
+                        link(i, targets[0], "overrides", *method_place[i], False)
 
     for fi, ((rel, fid, f, held), scope) in enumerate(zip(files, scopes, strict=True)):
         folder = _folder(rel)
