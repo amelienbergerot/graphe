@@ -576,6 +576,28 @@ def test_a_ruby_class_its_methods_and_its_explicit_calls():
                     ("send", "class_eval", 10, "Protobuf.Any")}
 
 
+def test_a_ruby_method_a_macro_defines_is_a_method():
+    """T-0151: a symbol of `attr_reader`, `attr`, `cattr_reader`, `class_attribute`, `define_method`, `delegate` defines
+    the method of its name; a writer (`attr_writer`), a `to:` and a name computed at runtime define none."""
+    definitions, uses = _read(RUBY, "lib/s.rb", """\
+        class S
+          attr_reader :subtype, :coder
+          private attr :type
+          cattr_reader :events
+          class_attribute :root, default: nil
+          define_method(:day) { }
+          delegate :size, to: :list
+          attr_writer :w
+          %w(a b).each { |m| define_method(m) { } }
+          def load; coder; end
+        end
+        """)
+    assert definitions == {("class", "S", 1), ("method", "S.subtype", 2), ("method", "S.coder", 2),
+                           ("method", "S.type", 3), ("method", "S.events", 4), ("method", "S.root", 5),
+                           ("method", "S.day", 6), ("method", "S.size", 7), ("method", "S.load", 10)}
+    assert ("call", "coder", 10, "S.load") in uses
+
+
 def test_a_ruby_local_variable_is_no_call():
     """T-0036: the upstream `tags.scm` takes a bare identifier for a call; it may be a variable. T-0137: the grammar's
     `locals.scm` tells them apart: a bare `e` is a call unless a parameter, an assignment before it in its scope (a

@@ -14,6 +14,8 @@ A file FlatBuffers' flatc generated is named generated, in every language it wri
 
 A Ruby bare `b` that no local variable binds is a call, told by the grammar's `locals.scm`: rails 6614 `calls` more (T-0137).
 
+A Ruby method that `attr_reader :x`, `attr_accessor`, `cattr_*`, `mattr_*`, `class_attribute`, `define_method(:x)` or rails' `delegate :x, to:` defines is a node, and a bare call to it goes to its class's: rails 2733 methods more (T-0151).
+
 ## 0.10.0
 
 The Go reader merges a type's promoted methods by one walk of its embedded fields, level by level as Go's selector rule, shared by a send's resolution and the method sets an interface's `overrides` compare: a method at a shallower depth wins (`T{A; B}` takes `B.m` over `A`'s embedded `C.m`), two at one depth leave the name out, a field hides a method of its name, an embedded interface's methods (its own embedded interfaces' too, a union) are at its depth, nothing deeper than an embedded type outside the host is taken (it may hold any name), and the 4 levels of embedding are no limit any more; an embedded interface still gives its names, no `overrides` from a spec. On gitea, nodes, links and sites identical: no `overrides` nor `calls` gained or lost; protobuf's Go unchanged; Django, libsignal and Grid Zero have none (T-0150).

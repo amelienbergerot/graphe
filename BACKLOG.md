@@ -10,19 +10,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 ## Open
 
-- **A Ruby method a macro defines is no node, so a bare call to it goes to a namesake.** (rails and
-  protobuf, sample hosts, 2026-12-08, T-0137) Reading T-0137's new links: a
-  bare `coder` (`attr_reader :subtype, :coder`) goes to `YAMLColumn.coder`,
-  `events` (`cattr_reader`) to a controller's, `day` (`%w(.. day ..).each
-  do |method| define_method`) to `TimeWithZone.day`, `destination_root`
-  (`class_attribute`) and `base_class` (`attr_reader`) to a test's;
-  protobuf's `type` (`attr :name, .., :type`) to `FieldDescriptor.type`:
-  6 of 28 read, found by grepping each name's file by hand. Of rails's
-  6614 gained links, 1802 go across class and file, where these lie (with
-  right ones through an included module: `perform_enqueued_jobs`). A
-  method per symbol of `attr_reader`, `attr_writer`, `attr_accessor`,
-  `attr`, `cattr_*`, `mattr_*`, `class_attribute` would name them; or a
-  bare call linked only within its class and file (T-0148's narrowing).
 - **How right the graph is, nobody measures: neither its false links nor
   its missed ones.** (All hosts, the user's request, 2026-12-07) A
   direction: a benchmark that gives, per reader and per relation (`calls`,
@@ -380,6 +367,25 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 Settled by tickets (2026-12-08):
 
+- **A Ruby method a macro defines is no node, so a bare call to it goes to a namesake.** [T-0151] (rails and
+  protobuf, sample hosts, 2026-12-08, T-0137) Reading T-0137's new links: a
+  bare `coder` (`attr_reader :subtype, :coder`) goes to `YAMLColumn.coder`,
+  `events` (`cattr_reader`) to a controller's, `day` (`%w(.. day ..).each
+  do |method| define_method`) to `TimeWithZone.day`, `destination_root`
+  (`class_attribute`) and `base_class` (`attr_reader`) to a test's;
+  protobuf's `type` (`attr :name, .., :type`) to `FieldDescriptor.type`:
+  6 of 28 read, found by grepping each name's file by hand. Of rails's
+  6614 gained links, 1802 go across class and file, where these lie (with
+  right ones through an included module: `perform_enqueued_jobs`). A
+  method per symbol of `attr_reader`, `attr_writer`, `attr_accessor`,
+  `attr`, `cattr_*`, `mattr_*`, `class_attribute` would name them; or a
+  bare call linked only within its class and file (T-0148's narrowing).
+  Settled by T-0151 (2026-12-08, the user's choice of the third option):
+  a method per symbol of these macros and `define_method(:x)`, rails'
+  `delegate`. `coder`, `events`, `type` go to their class's,
+  `destination_root`, `base_class` ambiguous, `day` (a name computed at
+  runtime) still to `TimeWithZone.day`. rails `calls` +6145 -4092; read,
+  15 of 18 gained right, 13 of 18 lost wrong before (readers.md).
 - **A method declared in another file than its class is contained by its
   file.** [T-0130] (libsignal and protobuf, sample hosts, 2026-11-28, T-0102) Measuring T-0102: a
   method by `@receiver` (Swift's `extension T`, Kotlin's `fun T.f()`, C++'s
