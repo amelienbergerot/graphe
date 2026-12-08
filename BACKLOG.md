@@ -194,22 +194,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   57624 -> 20009 of the Java sites (the sites 118387 -> 62041). Kept, they
   stay ambiguous: what is left
   is the host's choice.
-- **A C++ class declared with a macro that takes arguments is lost.** [T-0133]
-  (protobuf, sample host, 2026-11-19, T-0034; an `#ifdef` cut it too until
-  T-0115) `class PROTOBUF_EXPORT` / `#ifdef
-  __clang__` / `ABSL_ATTRIBUTE_WARN_UNUSED` / `#endif` / `Arena final {`:
-  the grammar reads neither the class nor its methods' owner, so
-  `Arena::Create` (310 calls) is linked to a function `Create`, and
-  `explain Arena` finds hpb's, upb's, PHP's and Ruby's `Arena` classes, not
-  `src/google/protobuf/arena.h`'s. The macros are erased
-  by a regex (`C.erased`, upper case with an underscore, no arguments): a
-  constant so named is erased in an expression too (765 files with an error
-  node, 557 without erasing), a macro with arguments is not. Erasing a
-  preprocessor branch, or the preprocessor's own pass, would read them.
-  T-0115 (2026-12-03): the `#ifdef` lines are blanked now and a constant is
-  kept (334 files with an error node), but `Arena` is still a function: the
-  declaration's `PROTOBUF_ALIGNAS(8)`, a macro with arguments, is not
-  erased. Erasing it, a known attribute with its arguments, would read it.
 - **A document's name loses its link when another language defines it too.** [T-0134]
   (protobuf, sample host, 2026-11-19, T-0034) The C/C++ definitions made 21
   `names` links of its documents (`cmake/README.md`, `docs/design/editions/*.md`) ambiguous (`has_presence`,
@@ -394,11 +378,43 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Go's packages and receivers are read without an index since T-0118 and
   T-0119 (the Go reader, on tree-sitter): on gitea, 76588 sends and calls
   linked for sure, 2592 left by name.
+- **A C++ call qualified four levels deep is no use.** (protobuf, 2026-12-08)
+  Measuring T-0133: `::google::protobuf::Arena::DefaultConstruct<T>(a)`
+  gives no send nor call, where `google::protobuf::Arena::Create<T>(a)`
+  does: the C++ query spells a qualified name three levels deep, and a
+  leading `::` is a level of its own. About 2500 such calls on protobuf
+  (grep), most to namespace functions (`::google::protobuf::internal::
+  TSanWrite`, 1079); their callers lose them in `callers` and `affected`.
+  Found by reading the query, not the graph. A query that takes the
+  innermost `qualified_identifier` at any depth would read them.
 
 ## Settled
 
 Settled by tickets (2026-12-08):
 
+- **A C++ class declared with a macro that takes arguments is lost.** [T-0133]
+  (protobuf, sample host, 2026-11-19, T-0034; an `#ifdef` cut it too until
+  T-0115) `class PROTOBUF_EXPORT` / `#ifdef
+  __clang__` / `ABSL_ATTRIBUTE_WARN_UNUSED` / `#endif` / `Arena final {`:
+  the grammar reads neither the class nor its methods' owner, so
+  `Arena::Create` (310 calls) is linked to a function `Create`, and
+  `explain Arena` finds hpb's, upb's, PHP's and Ruby's `Arena` classes, not
+  `src/google/protobuf/arena.h`'s. The macros are erased
+  by a regex (`C.erased`, upper case with an underscore, no arguments): a
+  constant so named is erased in an expression too (765 files with an error
+  node, 557 without erasing), a macro with arguments is not. Erasing a
+  preprocessor branch, or the preprocessor's own pass, would read them.
+  T-0115 (2026-12-03): the `#ifdef` lines are blanked now and a constant is
+  kept (334 files with an error node), but `Arena` is still a function: the
+  declaration's `PROTOBUF_ALIGNAS(8)`, a macro with arguments, is not
+  erased. Erasing it, a known attribute with its arguments, would read it.
+  Since T-0133, `PROTOBUF_ALIGNAS(8)` is erased with its arguments and
+  `Arena` is a class (its 22 methods, 6 nested classes); a C++ send is
+  sent on its innermost scope, as Rust's and Java's (T-0080), so
+  `Arena::Create` (356 sites) reaches it: 2299 C/C++ sites more linked by
+  name, none lost. The "linked to a function `Create`" above was stale: at
+  7a0f4c9 the function `Create` and `FeatureResolver.Create` made it
+  `ambiguous`.
 - **Kotlin's standard types are a hand-kept list, right or wrong by name
   alone.** [T-0140] (libsignal and protobuf, sample hosts, 2026-12-02, T-0108) A
   bare call to a standard type is no reference (`_KT_NOT_STANDARD`: the
