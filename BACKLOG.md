@@ -10,28 +10,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 ## Open
 
-- **Too few hosts measure the readers: four public ones, all large.** [T-0146] (All
-  hosts, the user's request, 2026-12-03) A direction: test graphe on more
-  projects, of every size and every language. The public sample hosts
-  (`docs/sample-hosts.md`) are four large repositories: Django (7104
-  files), gitea (6431), protobuf (3795) and libsignal (1852). Graphe itself
-  (Python), Grid Zero (GDScript) and 4cast (PHP) are the user's own. So:
-  - no small or medium host, where a build's fixed costs and a reader's
-    misses weigh differently;
-  - several languages are measured only as a minority, mostly generated
-    code: protobuf's C# (224 files), Ruby (54) and PHP (158), libsignal's
-    Kotlin (125) and Swift (218). Several open entries come from that
-    generated code (C#'s messages, Ruby's built classes, Java's repeated
-    classes), not from code written by hand;
-  - JavaScript and TypeScript are measured on two front ends (gitea's,
-    libsignal's), Svelte and Vue on none of the sample hosts.
-  To do (T-0146, 2026-12-08): hosts of varied sizes (about 50, 500 and
-  5000 files), written by hand or generated, so that each language is
-  measured where it is a major one, each pinned to a commit in
-  `docs/sample-hosts.md`; a script that clones and builds them all, and
-  diffs each graph against the last one, so that a reader's change is
-  measured on every host. Eleven tickets wait on it (`needs-info`, blocked
-  by T-0146): T-0120, T-0130, T-0131, T-0132, T-0134 to T-0139, T-0141.
 - **How right the graph is, nobody measures: neither its false links nor
   its missed ones.** (All hosts, the user's request, 2026-12-07) A
   direction: a benchmark that gives, per reader and per relation (`calls`,
@@ -274,6 +252,18 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   other blind spot, the trailing comma, is settled (T-0109, below). T-0142
   closed `wontfix` (2026-12-08): reopen it when a `tree-sitter-kotlin`
   newer than 1.1.0 is on PyPI.
+  The hosts of T-0146 (2026-12-08) show more of its blind spots: ktor
+  skips 84 of its 2653 Kotlin files (Kotlin 2.2's context parameters,
+  `context(c: CodeGenContext)` before a `fun`, and its `$$"""` strings
+  among them), okio 5 of 327, moshi 2 of 99 (`public sealed class
+  JsonReader : Closeable`, its first error); each build names them.
+- **A Java file with an annotated varargs is skipped whole.** (guava,
+  sample host, 2026-12-08, T-0146) `tree-sitter-java` does not read a type
+  annotation before `...` (`@Nullable Object @Nullable ... args`): 13 of
+  guava's 3254 Java files are skipped and named at each build, among them
+  `Preconditions.java`, `Strings.java` and `Objects.java`. Being `tolerant`
+  would keep them; or erasing the annotation before `...`, as C's
+  attributes are (`unread`).
 - **A Rust bare call is linked to a method, which it never reaches.**
   (libsignal and protobuf, sample hosts, 2026-12-08, T-0148) Reading the
   links T-0148 gained: a closure parameter `context()` went to its `impl`'s
@@ -360,6 +350,38 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 Settled by tickets (2026-12-08):
 
+- **Too few hosts measure the readers: four public ones, all large.** [T-0146] (All
+  hosts, the user's request, 2026-12-03) A direction: test graphe on more
+  projects, of every size and every language. The public sample hosts
+  (`docs/sample-hosts.md`) are four large repositories: Django (7104
+  files), gitea (6431), protobuf (3795) and libsignal (1852). Graphe itself
+  (Python), Grid Zero (GDScript) and 4cast (PHP) are the user's own. So:
+  - no small or medium host, where a build's fixed costs and a reader's
+    misses weigh differently;
+  - several languages are measured only as a minority, mostly generated
+    code: protobuf's C# (224 files), Ruby (54) and PHP (158), libsignal's
+    Kotlin (125) and Swift (218). Several open entries come from that
+    generated code (C#'s messages, Ruby's built classes, Java's repeated
+    classes), not from code written by hand;
+  - JavaScript and TypeScript are measured on two front ends (gitea's,
+    libsignal's), Svelte and Vue on none of the sample hosts.
+  To do (T-0146, 2026-12-08): hosts of varied sizes (about 50, 500 and
+  5000 files), written by hand or generated, so that each language is
+  measured where it is a major one, each pinned to a commit in
+  `docs/sample-hosts.md`; a script that clones and builds them all, and
+  diffs each graph against the last one, so that a reader's change is
+  measured on every host. Eleven tickets wait on it (`needs-info`, blocked
+  by T-0146): T-0120, T-0130, T-0131, T-0132, T-0134 to T-0139, T-0141.
+  Since T-0146, 22 hosts more, pinned in `docs/sample-hosts.md`: each of
+  C#, Ruby, Swift, Kotlin, Rust, Java and C++ at about 50 files, 500, and
+  the largest a public repository of it reasonably holds (efcore's 5957
+  `.cs`, rails's 3504 `.rb`, swift-package-manager's 1915 `.swift`, ktor's
+  2653 `.kt`, bevy's 2054 `.rs`, guava's 3254 `.java`, duckdb's 5138 C/C++
+  files), and flatbuffers, whose documents cite code of several languages
+  (T-0134); all under MIT, Apache-2.0 or BSD. `scripts/sample_hosts.py`
+  clones and builds them all, the four above too, and diffs each graph
+  against the last one kept: their first build, 0 dangling on each, the
+  26 builds 212 s in all. Svelte and Vue still have no sample host.
 - **Go's promoted methods are merged three ways.** [T-0150] (gitea, sample
   host, 2026-12-08, T-0128's review) `member` (5 levels, level by level),
   `method_set` (depth over 4 gives None) and `implementing` (memoised,

@@ -6,6 +6,8 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
+22 sample hosts more, pinned in `docs/sample-hosts.md`: C#, Ruby, Swift, Kotlin, Rust, Java and C++ each at about 50 files, 500 and the largest a public repository of it reasonably holds, and flatbuffers, whose documents cite code of several languages; all under MIT, Apache-2.0 or BSD. `scripts/sample_hosts.py` clones every sample host at its commit, builds it and diffs its graph against the last one kept: nodes and links gained and lost per relation, dangling links, the build's time; `--keep` keeps a baseline for the branches measured after it. Their first build: 0 dangling on each of the 26; ktor skips 84 of its 2653 Kotlin files, guava 13 of its 3254 Java files (BACKLOG.md) (T-0146).
+
 ## 0.10.0
 
 The Go reader merges a type's promoted methods by one walk of its embedded fields, level by level as Go's selector rule, shared by a send's resolution and the method sets an interface's `overrides` compare: a method at a shallower depth wins (`T{A; B}` takes `B.m` over `A`'s embedded `C.m`), two at one depth leave the name out, a field hides a method of its name, an embedded interface's methods (its own embedded interfaces' too, a union) are at its depth, nothing deeper than an embedded type outside the host is taken (it may hold any name), and the 4 levels of embedding are no limit any more; an embedded interface still gives its names, no `overrides` from a spec. On gitea, nodes, links and sites identical: no `overrides` nor `calls` gained or lost; protobuf's Go unchanged; Django, libsignal and Grid Zero have none (T-0150).

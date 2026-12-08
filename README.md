@@ -131,7 +131,7 @@ The languages the graph reads, and how each is read: [docs/readers.md](docs/read
 
 ## Tested on
 
-Public sample hosts, pinned in `docs/sample-hosts.md`. Measures only: the build on this machine (Windows, 24 logical processors, idle, median of three, warm; T-0093 for Django, T-0092 for the others), one query against grep's lines for the same name.
+Public sample hosts, pinned in `docs/sample-hosts.md` with 22 more, each language at about 50, 500 and thousands of files; `scripts/sample_hosts.py` clones, builds and diffs them all. Measures only: the build on this machine (Windows, 24 logical processors, idle, median of three, warm; T-0093 for Django, T-0092 for the others), one query against grep's lines for the same name.
 
 | Host | Languages | Files | Build | One query, compared with grep |
 |---|---|---|---|---|
