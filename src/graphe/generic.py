@@ -34,7 +34,8 @@ language's `tests` takes its macro (`[c] test_macros` of graphe.toml, T-0144), n
   qualifier names a class of the host: then its candidates are that class's methods of the name only, linked by
   name when one is left (T-0080). A method `overrides` the abstract of its name in its class or a direct base
   (INFERRED); a declaration settles a tie only: several definitions that all override it, or none, link the call to
-  it (T-0081).
+  it (T-0081). A bare call prefers, before that tie, the candidates of its caller's class, then those of its caller's
+  file it can reach: its functions, the methods of the caller's class or of one enclosing it (T-0148).
   Each call or send is a site: `ours?`, `ambiguous`, `common` or `external` (no definition of that name);
 - a language's files are read over processes from `SPLIT_BYTES` (T-0092, ADR 0005), the linking on their results
   in their order;
@@ -1010,8 +1011,14 @@ def contribute(language: Language, project) -> dict:
             n["also"] = also[n["id"]]
     functions ={n["id"] for n in nodes if n["kind"] == "function"}
     # T-0104: a nested function is no member, no send's candidate. shortcut: a bare call reaches it by name from
-    # anywhere, its scope unread; to read the enclosing function's if a host's nested names make its calls ambiguous.
+    # anywhere, its scope unread, preferred in its file only (T-0148); to read the enclosing function's if a host's
+    # nested names make its calls ambiguous.
     local_ids = {i for *_, held, _ in files for d, i in held.items() if d.local}
+    # T-0148: a method's id -> its class's whole name (`home`: a nested function's too, `member`: a member's only)
+    home = {i: fold(d.name.rsplit(".", 1)[0]) for *_, held, _ in files for d, i in held.items()
+            if d.kind in ("method", "abstract")}
+    member = {i: c for i, c in home.items() if i not in local_ids}
+    place = {n["id"]: n["source_file"] for n in nodes}
     declarations = {n["id"] for n in nodes if n["kind"] == "abstract"}
     # T-0081: a method overrides the declaration of its name in its class (Swift's protocol extension) or in a class
     # its base list names, when there is one: its class by its whole name (its bases gathered from all its files,
@@ -1064,6 +1071,17 @@ def contribute(language: Language, project) -> dict:
                 if u.kind == "send":
                     ours = [t for t in ours if t not in local_ids]
                 ours = named or ours
+                # T-0148: a bare call prefers its caller's class (a method's, a gtest test's suite), then its caller's
+                # file's functions and the methods of its class or of a class enclosing it, each when it leaves one.
+                # shortcut: its class's methods by name, a Rust `impl`'s too, though a Rust bare call reaches no
+                # method (a closure parameter `context()`); to tell the methods a bare call can reach if a host's suffer.
+                if u.kind == "call":
+                    by = u.owner
+                    mine = fold(by.name) if by and by.kind == "class" else fold(by.name.rsplit(".", 1)[0]) \
+                        if by and by.kind != "action" and "." in by.name else None
+                    ours = [t for t in ours if mine and member.get(t) == mine] or ours
+                    ours = [t for t in ours if place[t] == rel and (t not in home or mine and (
+                        mine == home[t] or mine.startswith(home[t] + ".")))] or ours
                 # T-0081: a declaration settles a tie only: several definitions that all override it, or none
                 concrete = [t for t in ours if t not in declarations]
                 shared = [t for t in ours if t in declarations and all(t in overrides[c] for c in concrete)]

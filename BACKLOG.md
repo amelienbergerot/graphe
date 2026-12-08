@@ -274,15 +274,17 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   other blind spot, the trailing comma, is settled (T-0109, below). T-0142
   closed `wontfix` (2026-12-08): reopen it when a `tree-sitter-kotlin`
   newer than 1.1.0 is on PyPI.
-- **A C++ bare call is ambiguous between its own class's or file's
-  function and a namesake elsewhere.** (protobuf, sample host, 2026-12-08,
-  T-0143) Once T-0143 read `generated_message_reflection.cc`'s
-  `Reflection::MutableField` and its file-local `AlignTo`, 5 calls of
-  `TcParser`'s methods to `MutableField` (its own) and 3 of `map.cc` to
-  `AlignTo` (its file's) became `ambiguous`, so did 3 calls of `Reflection`'s
-  methods to `GetRepeatedPtrField` (`message.h` and a specialization in the
-  `.cc`, one class). Found by reading the links T-0143 lost. Preferring the
-  caller's class, then its file, among the candidates would link them.
+- **A Rust bare call is linked to a method, which it never reaches.**
+  (libsignal and protobuf, sample hosts, 2026-12-08, T-0148) Reading the
+  links T-0148 gained: a closure parameter `context()` went to its `impl`'s
+  `context` (libsignal's `Result.with_context`), 1 of 452 sites; T-0148's
+  first version also sent std's `drop(x)` to a file's `impl Drop`'s `drop`
+  (2) and a closure `run(..)` to the file's `Event.run` (3), which a single
+  candidate still does by the name alone. Rust is not `apart` (PHP's: a
+  bare call to a function only) because a `fn` nested in a method is
+  captured as the `impl`'s method, and a bare call reaches it (17 right
+  links of the 452). Capturing a nested `fn` as `@local` (Swift's, T-0104),
+  then making Rust `apart`, would leave the methods to the sends.
 - **Only its author can install the tool.** (All hosts, 2026-11-18, the
   user's request) The install depends on a local clone, an editable
   `uv tool install` and PowerShell (README); ADR 0001 says "for a single
@@ -370,6 +372,22 @@ Settled by tickets (2026-12-08):
   Since T-0147, the C++ query spells 8 levels (7 for a type): on protobuf, C/C++ `calls`
   pairs 27348 -> 29913 (2565 gained, none lost, 2932 sites; `TSanWrite`
   1079, `TSanRead` 331), and 15 deep base classes and `new` referenced.
+- **A C++ bare call is ambiguous between its own class's or file's
+  function and a namesake elsewhere.** [T-0148] (protobuf, sample host, 2026-12-08,
+  T-0143) Once T-0143 read `generated_message_reflection.cc`'s
+  `Reflection::MutableField` and its file-local `AlignTo`, 5 calls of
+  `TcParser`'s methods to `MutableField` (its own) and 3 of `map.cc` to
+  `AlignTo` (its file's) became `ambiguous`, so did 3 calls of `Reflection`'s
+  methods to `GetRepeatedPtrField` (`message.h` and a specialization in the
+  `.cc`, one class). Found by reading the links T-0143 lost. Preferring the
+  caller's class, then its file, among the candidates would link them.
+  Since T-0148, a bare call of every generic language prefers its caller's
+  class, then what it can reach in its caller's file (its functions, the
+  methods of its class or of an enclosing one): the 11 linked; on
+  protobuf, 26975 `calls` pairs gained (C/C++ 18166 sites, Java 15641, C#
+  433), 201 lost (Java's declarations left for the caller's class's
+  override); on libsignal, 390 gained (Rust 443 sites), 2 lost; each
+  language's read by hand or sampled (ADR 0003).
 - **A Go interface's embedded interfaces are not in the graph.** [T-0149] (gitea,
   sample host, 2026-12-08, T-0128) Measuring T-0128, I looked for which
   interfaces `RunStdError` and `gitcmd.Context` embed (why their
