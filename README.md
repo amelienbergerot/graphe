@@ -40,7 +40,7 @@ Each language in detail, with its suffixes: [docs/readers.md](docs/readers.md).
 
 ## Install
 
-The same commands on Windows, macOS and Linux, with [uv](https://docs.astral.sh/uv/) (it fetches the Python graphe needs):
+The same commands on Windows, macOS and Linux, with [uv](https://docs.astral.sh/uv/) (it fetches the Python graphe needs, 3.12 or later):
 
 ```
 uv tool install graphe-code

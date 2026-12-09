@@ -23,11 +23,12 @@ host's gtest macros (T-0144, generic.py).
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tomllib
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 def root() -> Path:
     if os.environ.get("GRAPHE_ROOT"):
@@ -54,8 +55,28 @@ def configuration(root: Path = ROOT) -> dict:
 def designates(rel: str, patterns: list[str]) -> bool:
     """True if one of the patterns designates `rel`: `build`, the build/ folder at the root; `**/tests`, any tests/
     folder. Serves `exclude` and `[documents] patterns`."""
-    p = PurePosixPath(rel)
-    return any(p.full_match(m) or p.full_match(f"{m}/**") for m in patterns)
+    return any(re.fullmatch(glob(m), rel + "/") for m in patterns)
+
+
+def glob(pattern: str) -> str:
+    """T-0169: the regex of `pattern` and what it holds, over a path followed by `/`: `*`, `?`, `[...]` and `[!...]`
+    within a folder, `**` zero or more folders (PurePath.full_match's, 3.13 only)."""
+    folders = [f for f in pattern.split("/") if f not in ("", ".")]
+    return "".join("(?:[^/]+/)*" if f == "**" else re.sub(GLOB, _regex, f) + "/" for f in folders) + ".*"
+
+
+GLOB = re.compile(r"\*|\?|\[(!?)([^\]]+)\]|[^*?\[]+|\[")
+
+
+def _regex(token: re.Match) -> str:
+    t = token[0]
+    if t == "*":
+        return "[^/]*"
+    if t == "?":
+        return "[^/]"
+    if token[2]:  # a class; its `\`, `[`, `^` and set operators taken literally, as fnmatch does
+        return ("[^/" if token[1] else "[") + re.sub(r"([\\\[^&~|])", r"\\\1", token[2]) + "]"
+    return re.escape(t)
 
 
 def listing(root: Path = ROOT) -> set[str]:

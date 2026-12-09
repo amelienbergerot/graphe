@@ -104,6 +104,8 @@ CALLABLE = ("function", "method", "abstract")
 # nothing else links, and would merge unrelated communities. The host adds some (`[communities] separate`).
 SEPARATE = {"ticket": "tickets", "value": "values", "document": "documents"}
 OFF_CODE_WEIGHT = 4
+# A package's re-exports, out of REPORT.md's import cycles (T-0170); JS/TS's suffixes are js.SUFFIXES.
+RE_EXPORTS = re.compile(r"(^|/)(__init__\.py|index\.(js|mjs|jsx|ts|tsx))$")
 # The readers run in processes of their own when those beside the largest have this many files: a pool costs about
 # 0.2 s, and libsignal's Rust and Java, 150 files each, lost 0.08 s, 200 each gained 0.03 s (T-0093, an idle machine).
 # shortcut: counted in files, not in time, so a reader slow on few files (Godot's engine) is not weighed; to weigh
@@ -616,7 +618,9 @@ def report(graph: nx.DiGraph, data: dict, community_of: dict, names: dict,
     imports = nx.DiGraph()
     for s, target, d in graph.edges(data=True):
         ss, tt = graph.nodes[s]["source_file"], graph.nodes[target]["source_file"]
-        if "imports" in d["relations"] and graph.nodes[s]["kind"] == "file" and ss != tt:
+        # T-0170: a package's re-exports are left out, their cycles noise; a Python importer's own link to the name's file stays
+        if "imports" in d["relations"] and graph.nodes[s]["kind"] == "file" and ss != tt \
+                and not RE_EXPORTS.search(ss) and not RE_EXPORTS.search(tt):
             imports.add_edge(ss, tt)
     cycles = sorted((cy for cy in nx.simple_cycles(imports, length_bound=4)), key=lambda cy: (len(cy), cy))[:20]
     lines += ["", "## Import cycles (module level)", ""]

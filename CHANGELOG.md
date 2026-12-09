@@ -6,6 +6,10 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
+`REPORT.md`'s import cycles skip those through a package's re-exports (`__init__.py`, a JS/TS `index`): Django's 97 cycles of length 4 at most become 6, its database backends' `base.py` and their parts (T-0170).
+
+graphe runs on Python 3.12 (was 3.13): `pip` and `pipx` install it on a stock 3.12; uv stays the promised install (ADR 0004). The patterns of `exclude` and `[documents] patterns` go through graphe's own glob in place of `PurePath.full_match` (3.13 only), `**` zero or more folders and `[...]` classes as before (T-0169).
+
 ## 0.11.0
 
 22 sample hosts more, pinned in `docs/sample-hosts.md`: C#, Ruby, Swift, Kotlin, Rust, Java and C++ each at about 50 files, 500 and the largest a public repository of it reasonably holds, and flatbuffers, whose documents cite code of several languages; all under MIT, Apache-2.0 or BSD. `scripts/sample_hosts.py` clones every sample host at its commit, builds it and diffs its graph against the last one kept: nodes and links gained and lost per relation, dangling links, the build's time; `--keep` keeps a baseline for the branches measured after it. Their first build: 0 dangling on each of the 26; ktor skips 84 of its 2653 Kotlin files, guava 13 of its 3254 Java files (BACKLOG.md) (T-0146).
