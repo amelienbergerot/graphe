@@ -6,6 +6,8 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
+`graphe view` draws the areas, `explain .`'s, as boxes sized by their code, with their links summed between them; the tests and what is not code are two boxes more. A click opens a box to its own areas, `explain FOLDER/`'s, and a file's to its nodes, laid out by community; a path at the side leads back up. `graphe view --affected [REV]` lights the boxes holding a node the change touches, and those nodes (T-0173).
+
 `graphe affected` opens with a line per area, `explain .`'s: the nodes the change touches there, their callers (`--depth`) summed by the area they lie in, the tests that reach them; the test files and what is not code (documents, tickets) on lines of their own. The removed definitions and the line to run the tests follow; the nodes and the tests one by one, and each node's callers, only with `--all` (T-0172).
 
 `REPORT.md`'s import cycles skip those through a package's re-exports (`__init__.py`, a JS/TS `index`): Django's 97 cycles of length 4 at most become 6, its database backends' `base.py` and their parts (T-0170).
