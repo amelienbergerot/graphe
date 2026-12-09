@@ -70,6 +70,10 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   pilot shows whether an agent calls `affected`. The API a change may
   break is set aside until a library host (protobuf, guava, libsignal)
   asks what a change breaks for its users.
+  Partly settled by T-0172 (05f187b): `affected` opens with a line per
+  area, `explain .`'s: the nodes touched, their callers summed by the area
+  they lie in, the tests that reach them; the nodes and each one's callers
+  with `--all`. Left: the behaviours (T-0174) and the API.
 - **The graph's page shows nodes, not an architecture nor a change.** [T-0173]
   (graphe, the user's request, 2026-12-07) A direction: a page on which a
   developer understands quickly a host's architecture or a change's
