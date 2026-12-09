@@ -104,7 +104,7 @@ flatbuffers holds documents that cite the code of several languages (T-0134), an
 - **License**: MIT.
 - **Languages**: Ruby (87 of its 133 files).
 - **`graphe.toml`**: none.
-- **Measured by**: T-0146 (its first build, graphe 0.10.0: 557 nodes, 861 links, 0 dangling, 0.8 s), T-0137 (131 bare calls), T-0151 (50 methods a macro defines), T-0152 (95 rspec `let`s and `subject`s, 131 `calls` gained, 14 lost), T-0157 (9 overloads, 1 call pairs between overloads of a group, 0 to an overload, no link lost read as its group).
+- **Measured by**: T-0146 (its first build, graphe 0.10.0: 557 nodes, 861 links, 0 dangling, 0.8 s), T-0137 (131 bare calls), T-0151 (50 methods a macro defines), T-0152 (95 rspec `let`s and `subject`s, 131 `calls` gained, 14 lost), T-0157 (195 overloads, 193 of them T-0152's rspec `let`s and `subject`s redefined in a nested context, their calls to their group; 1 call pair between overloads of a group, 0 to an overload, no link lost read as its group).
 
 ## faker
 
