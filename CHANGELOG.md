@@ -6,6 +6,14 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
+A query rebuilds a graph whose files changed without a newer time: a file renamed, deleted, or added with an old time (`cp -p`, an archive). The build keeps a hash of the paths it read in `graphe.json`, and the graph takes the time of the build's start, so a file edited during a build makes it stale (T-0153).
+
+A file a reader skips, which does not parse, is no longer named on stderr only: `graphe.json` keeps it with its reason, REPORT.md and `graphe check` list it, and `explain` of a name with no node names the skipped files that hold it. The generic and Python readers return it (T-0155).
+
+### Contract
+
+`graphe.json` gains `listing`, a hash of the paths of the files the build read (T-0153), and `skipped`, `{path: reason}` (T-0155). A contribution may return `skipped` (docs/contribution.md). A tool that reads the file's fields by name is unaffected; one that compares two `graphe.json` ignores `listing` with `built`.
+
 22 sample hosts more, pinned in `docs/sample-hosts.md`: C#, Ruby, Swift, Kotlin, Rust, Java and C++ each at about 50 files, 500 and the largest a public repository of it reasonably holds, and flatbuffers, whose documents cite code of several languages; all under MIT, Apache-2.0 or BSD. `scripts/sample_hosts.py` clones every sample host at its commit, builds it and diffs its graph against the last one kept: nodes and links gained and lost per relation, dangling links, the build's time; `--keep` keeps a baseline for the branches measured after it. Their first build: 0 dangling on each of the 26; ktor skips 84 of its 2653 Kotlin files, guava 13 of its 3254 Java files (BACKLOG.md) (T-0146).
 
 A method by `@receiver` in another file than its class (C++'s `T::f` in a `.cc`, Swift's `extension T`) is contained by the one class of that name too, `INFERRED`: `explain T` lists them (duckdb 19247 `contains` more, protobuf 3190) (T-0130).

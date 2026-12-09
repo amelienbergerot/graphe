@@ -172,6 +172,7 @@ class Reader:
     def __init__(self, paths: list[Path] | None = None, root: Path = ROOT, cache: Path | None = None) -> None:
         self.root = root
         self.modules: dict[str, Module] = {}  # by path
+        self.skipped: dict[str, str] = {}  # the files that do not parse, with their reason (T-0155)
         # T-0026: a module's definitions, read from its file alone: path -> (module, its classes and
         # functions in reading order, or None if to read, the cache file)
         read: dict[str, tuple] = {}
@@ -191,6 +192,7 @@ class Reader:
                     tree = ast.parse(content, filename=rel)
                 except (SyntaxError, ValueError) as e:  # ValueError: a null byte
                     print(f"graphe: {rel} does not parse, skipped ({e})", file=sys.stderr)
+                    self.skipped[rel] = "does not parse (python)"
                     continue
                 m, classes, functions = Module(_id(rel.removesuffix(".py")), _module_name(rel), rel, names[rel],
                                                tree), None, None
@@ -1003,4 +1005,4 @@ def contribute(project) -> dict:
         if total != len(reader.sites):
             sites.append({"file": "", "line": 0, "name": "", "alert": "ast calls left unclassified",
                           "text": f"{total} calls in the ast, {len(reader.sites)} classified"})
-    return {"nodes": reader.nodes, "links": reader.links, "sites": sites}
+    return {"nodes": reader.nodes, "links": reader.links, "sites": sites, "skipped": reader.skipped}

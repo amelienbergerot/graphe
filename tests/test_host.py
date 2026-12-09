@@ -74,11 +74,19 @@ def test_graphe_toml_excludes_folders_and_files_without_a_reader_are_ignored(tmp
 
 def test_a_file_that_does_not_parse_is_skipped_and_named(tmp_path: Path):
     # T-0016: Django tracks a test file written to fail parsing; one such file must not stop the build.
-    host = _host(tmp_path, {"outils.py": CALLEE, "travail.py": CALLER, "casse.py": "1syntax_error\n"})
+    host = _host(tmp_path, {"outils.py": CALLEE, "travail.py": CALLER, "casse.py": "def cassee(:\n"})
     r = _run(host, "build")
     assert r.returncode == 0, r.stderr
     assert "casse.py" in r.stderr
     assert _files_read(host) == {"outils.py", "travail.py"}
+    # T-0155: kept in graphe.json and REPORT.md, and `explain` of a name it holds says so
+    assert json.loads((host / "graphe" / "graphe.json").read_bytes())["skipped"] == {
+        "casse.py": "does not parse (python)"}
+    assert "- `casse.py`: does not parse (python)" in (host / "graphe" / "REPORT.md").read_text(encoding="utf-8")
+    r = _run(host, "explain", "cassee")
+    assert "no node" in r.stdout and "1 file(s) a reader skipped hold it: casse.py" in r.stdout, r.stdout
+    r = _run(host, "explain", "absente")
+    assert "skipped" not in r.stdout, r.stdout
 
 
 # T-0005: an external program (Godot, for the GDScript reader) is looked for in graphe.toml, then the PATH.
@@ -159,6 +167,25 @@ def test_the_files_that_make_the_graph_stale(tmp_path: Path):
         os.utime(host / rel, (fresh + 1, fresh + 1))
         r = _run(host, "explain", "aider")
         assert r.returncode == 0 and (REBUILDING in r.stderr) == stale, (rel, r.stderr)
+
+
+def test_a_rename_a_deletion_or_an_old_copy_makes_the_graph_stale(tmp_path: Path):
+    """T-0153: none leaves a file newer than the graph, but each changes the files the graph was built on; a query
+    after the rebuild finds it fresh. The graph is as old as its build's start."""
+    host = _host(tmp_path, {"outils.py": CALLEE, "travail.py": CALLER, "vieux.py": "def vieux():\n    pass\n"})
+    assert _run(host, "build").returncode == 0
+    json_ = host / "graphe" / "graphe.json"
+    assert json_.stat().st_mtime < json.loads(json_.read_bytes())["built_s"]
+    old = (host / "outils.py").stat().st_mtime
+    for change in (lambda: (host / "travail.py").rename(host / "travaux.py"),
+                   lambda: (host / "vieux.py").unlink(),
+                   lambda: (shutil.copy2(host / "outils.py", host / "copie.py"), os.utime(host / "copie.py", (old, old)))):
+        change()
+        r = _run(host, "explain", "travailler")
+        assert r.returncode == 0 and REBUILDING in r.stderr, r.stderr
+        r = _run(host, "explain", "travailler")
+        assert r.returncode == 0 and REBUILDING not in r.stderr, r.stderr
+    assert _files_read(host) == {"outils.py", "travaux.py", "copie.py"}
 
 
 def _graph(host: Path) -> dict:

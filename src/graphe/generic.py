@@ -1000,6 +1000,7 @@ def contribute(language: Language, project) -> dict:
     read_files = []  # (rel, the file's id, its definitions, the id of each that has its node, the uses)
     files = []  # (rel, the file's id, the id of each definition, the uses)
     marked = []  # the generated files (T-0079)
+    skipped = {}  # the files that do not parse, with their reason (T-0155)
     callables: dict[str, list[str]] = defaultdict(list)  # bare name -> function and method ids
     classes: dict[str, list[str]] = defaultdict(list)
     methods: dict[tuple[str, str], list[str]] = defaultdict(list)  # (bare class name, bare name) -> method ids
@@ -1029,6 +1030,7 @@ def contribute(language: Language, project) -> dict:
     for rel, result in zip(rels, results, strict=True):
         if result is None:
             print(f"graphe: {rel} does not parse ({language.name}): skipped", file=sys.stderr)
+            skipped[rel] = f"does not parse ({language.name})"
             continue
         definitions, uses, generated = result
         if generated:
@@ -1176,4 +1178,4 @@ def contribute(language: Language, project) -> dict:
                     continue
             if len(ours) == 1 and ours[0] != owner:
                 link(owner, ours[0], "calls" if u.kind != "reference" else "references", rel, u.line, sure=False)
-    return {"nodes": nodes, "links": links, "sites": sites, "generated": marked}
+    return {"nodes": nodes, "links": links, "sites": sites, "generated": marked, "skipped": skipped}
