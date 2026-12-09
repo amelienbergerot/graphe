@@ -59,12 +59,24 @@ def designates(rel: str, patterns: list[str]) -> bool:
 
 
 def glob(pattern: str) -> str:
-    """T-0169: the regex of `pattern` and what it holds, over a path followed by `/`: `*` and `?` within a folder,
-    `**` zero or more folders (PurePath.full_match's, 3.13 only).
-    shortcut: `[...]` is read literally, not as a class; to upgrade when a host's pattern needs one."""
-    folders = (f if f == "**" else re.escape(f).replace(r"\*", "[^/]*").replace(r"\?", "[^/]")
-               for f in pattern.split("/") if f not in ("", "."))
-    return "".join("(?:[^/]+/)*" if f == "**" else f + "/" for f in folders) + ".*"
+    """T-0169: the regex of `pattern` and what it holds, over a path followed by `/`: `*`, `?`, `[...]` and `[!...]`
+    within a folder, `**` zero or more folders (PurePath.full_match's, 3.13 only)."""
+    folders = [f for f in pattern.split("/") if f not in ("", ".")]
+    return "".join("(?:[^/]+/)*" if f == "**" else re.sub(GLOB, _regex, f) + "/" for f in folders) + ".*"
+
+
+GLOB = re.compile(r"\*|\?|\[(!?)([^\]]+)\]|[^*?\[]+|\[")
+
+
+def _regex(token: re.Match) -> str:
+    t = token[0]
+    if t == "*":
+        return "[^/]*"
+    if t == "?":
+        return "[^/]"
+    if token[2]:  # a class; its `\`, `[`, `^` and set operators taken literally, as fnmatch does
+        return ("[^/" if token[1] else "[") + re.sub(r"([\\\[^&~|])", r"\\\1", token[2]) + "]"
+    return re.escape(t)
 
 
 def listing(root: Path = ROOT) -> set[str]:

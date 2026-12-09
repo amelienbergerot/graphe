@@ -28,6 +28,8 @@ def test_a_pattern_designates_its_files_and_folders_with_their_contents():
         "web/**/tests.php": ["web/tests.php", "web/a/b/tests.php"],
         "a?c": ["abc"],
         "build/": ["build/x.py"],
+        "tickets/T-[0-9][0-9]*.md": ["tickets/T-07 jeu.md"],  # Grid Zero's [documents] pattern, shortened
+        "[!.]*.py": ["a.py"],
     }
     not_designated = {
         "build": ["src/build", "build.py", "Build/x.py"],
@@ -35,6 +37,8 @@ def test_a_pattern_designates_its_files_and_folders_with_their_contents():
         "*.py": ["a/b.py"],
         "web/**/tests.php": ["web/tests.phpx", "x/web/tests.php"],
         "a?c": ["a/c", "ac"],
+        "tickets/T-[0-9][0-9]*.md": ["tickets/T-0x.md", "tickets/T-[0-9][0-9].md"],
+        "[!.]*.py": [".a.py", "/a.py"],
     }
     for pattern, rels in designated.items():
         for rel in rels:

@@ -6,7 +6,7 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
-graphe runs on Python 3.12 (was 3.13): `pip` and `pipx` install it on a stock 3.12; uv stays the promised install (ADR 0004). The patterns of `exclude` and `[documents] patterns` go through graphe's own glob in place of `PurePath.full_match` (3.13 only), `**` zero or more folders as before; a `[...]` is read literally (T-0169).
+graphe runs on Python 3.12 (was 3.13): `pip` and `pipx` install it on a stock 3.12; uv stays the promised install (ADR 0004). The patterns of `exclude` and `[documents] patterns` go through graphe's own glob in place of `PurePath.full_match` (3.13 only), `**` zero or more folders and `[...]` classes as before (T-0169).
 
 ## 0.11.0
 
