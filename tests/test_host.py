@@ -1498,3 +1498,21 @@ def test_check_and_the_report_name_the_generated_files_and_the_exclude_line_that
     assert '`exclude = ["vendor", "v1/Msg.java", "v2/Msg.java"]`' in report
     assert "- `v1/Msg.java`: 2 ambiguous calls on its names" in report
     assert "Late.java" not in report[report.index("## Generated files"):]
+
+
+def test_the_report_s_import_cycles_skip_a_package_s_re_exports(tmp_path: Path):
+    """T-0170: a cycle through `__init__.py` or a JS/TS `index` is noise (all 20 of Django's, T-0164); a real one
+    stays, in Python shorter, by the importer's direct link to the name's file."""
+    host = _host(tmp_path, {
+        "a.py": "import b\n", "b.py": "import a\n",
+        "pkg/__init__.py": "from pkg.m import f\n",
+        "pkg/m.py": "import pkg\nimport x\n\n\ndef f():\n    return 1\n",
+        "x.py": "from pkg import f\n",
+        "web/index.js": "export * from './a.js'\n",
+        "web/a.js": "import * as all from './index.js'\n\nexport function a() {\n  return 1\n}\n",
+    }, tracked=".")
+    assert _run(host, "build").returncode == 0
+    report = (host / "graphe" / "REPORT.md").read_text(encoding="utf-8")
+    section = report[report.index("## Import cycles"):report.index("## Communities")]
+    cycles = [line[2:].split(" → ")[:-1] for line in section.splitlines() if line.startswith("- ")]
+    assert {frozenset(cy) for cy in cycles} == {frozenset({"a.py", "b.py"}), frozenset({"x.py", "pkg/m.py"})}, section
