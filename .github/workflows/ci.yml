@@ -1,4 +1,4 @@
-# T-0063 (T-0052's matrix): the tests at the locked versions on the three OS with 3.13 and the newest Python;
+# T-0063 (T-0052's matrix): the tests at the locked versions on the three OS with 3.12 (the minimum, T-0169) and the newest Python;
 # one Linux job at the newest versions the ranges allow; the built wheel installed as a uv tool and run; ruff.
 # setup-uv publishes no moving major tag: its exact version.
 name: CI
@@ -9,7 +9,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        python: ["3.13", "3.15"]
+        python: ["3.12", "3.15"]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
