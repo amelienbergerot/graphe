@@ -21,7 +21,7 @@ language's `tests` takes its macro (`[c] test_macros` of graphe.toml, T-0144), n
 `@package` and `@import` (T-0140), their `@name` a path: a file's package (Java's, Kotlin's) and an import (`a.b.C`,
 `a.b.C as D`, `a.b.*`); a file whose query captures `@import` references only the host's classes it sees (`_seen`).
 `@local` on a `@function` (T-0104): one in a function (Swift's nested `func`), no member, so no send's candidate, no
-`C.f()`'s, overriding nothing; a bare call reaches it by name. A language's `locals` (T-0137), the grammar's
+`C.f()`'s, overriding nothing; a bare call of its file reaches it by name (T-0152), rspec's `let(:x)` likewise. A language's `locals` (T-0137), the grammar's
 `locals.scm`: a reference no local binds, and no other capture's name, is a `@call` (Ruby's bare `b`).
 
 - a node per file, function, method (`Class.method`), abstract (`Class.method`), class and action; the definitions of
@@ -326,10 +326,12 @@ CSHARP = Language("csharp", {".cs": (tree_sitter.Language(tree_sitter_c_sharp.la
 # scoped module is named by its last name, so one class is `Protobuf.X` under `module Google::Protobuf` and
 # `Google.Protobuf.X` under `module Google` `module Protobuf`; to name a module by its whole path if a host's `explain`
 # needs them together. A symbol a macro takes defines the method of its name (T-0151): `attr_reader :x`, `attr`,
-# `attr_accessor`, `cattr_*`, `mattr_*`, `class_attribute`, `define_method(:x)`, rails' `delegate :x, to:`.
-# shortcut: an `alias`, a writer (`attr_writer :x`, an accessor's `x=`), a `delegate`'s `prefix:` name and a name
-# computed at runtime (`define_method(m)`) are no definition, and a setter call `x.y = v` is a send `y`, not `y=`; to
-# capture them if a host's accessors need callers.
+# `attr_accessor`, `cattr_*`, `mattr_*`, `class_attribute`, `define_method(:x)`, rails' `delegate :x, to:`. rspec's
+# `let(:x)`, `let!(:x)` and `subject(:x)` define `x`, their block its body (T-0152).
+# shortcut: an `alias`, a writer (`attr_writer :x`, an accessor's `x=`), a `delegate`'s `prefix:` name, a fixture
+# accessor (`fixtures :taggings`, then `taggings(:a)`) and a name computed at runtime (`define_method(m)`) are no
+# definition, so a bare call to one goes by name to a namesake elsewhere, and a setter call `x.y = v` is a send `y`,
+# not `y=`; to capture them if a host's accessors need callers.
 _RB_CONSTANT = "[(constant) @name (scope_resolution name: (constant) @name)]"
 RUBY_QUERY = f"""
 [(class name: {_RB_CONSTANT}) (module name: {_RB_CONSTANT})] @class
@@ -341,6 +343,8 @@ RUBY_QUERY = f"""
 (call receiver: {_RB_CONSTANT} method: (identifier) @_new (#eq? @_new "new")) @reference
 (call !receiver method: (identifier) @_macro arguments: (argument_list (simple_symbol) @name @method)
  (#match? @_macro "^(attr(_reader|_accessor)?|[cm]attr_(reader|accessor)|class_attribute|define_method|delegate)$"))
+(call !receiver method: (identifier) @_let arguments: (argument_list . (simple_symbol) @name)
+ (#match? @_let "^(let!?|subject)$")) @method @local
 """
 
 # T-0137: a bare `b` is a call unless it is a local variable, told by the grammar's `locals.scm`, with what it leaves
@@ -1080,9 +1084,9 @@ def contribute(language: Language, project) -> dict:
         if n["id"] in also:
             n["also"] = also[n["id"]]
     functions ={n["id"] for n in nodes if n["kind"] == "function"}
-    # T-0104: a nested function is no member, no send's candidate. shortcut: a bare call reaches it by name from
-    # anywhere, its scope unread, preferred in its file only (T-0148); to read the enclosing function's if a host's
-    # nested names make its calls ambiguous.
+    # T-0104: a nested function is no member, no send's candidate; a bare call reaches it from its file only (T-0152,
+    # as an rspec `let`). shortcut: from anywhere in its file, its scope unread, preferred there (T-0148); to read the
+    # enclosing function's if a host's nested names make its calls ambiguous.
     local_ids = {i for *_, held, _ in files for d, i in held.items() if d.local}
     # T-0148: a method's id -> its class's whole name, a nested function's too (`class_of`), a member's only
     # (`member_of`); a node's id -> its file
@@ -1149,6 +1153,7 @@ def contribute(language: Language, project) -> dict:
                     ours = [t for t in ours if (t in functions) == (u.kind == "call")]
                 if u.kind == "send":
                     ours = [t for t in ours if t not in local_ids]
+                ours = [t for t in ours if t not in local_ids or file_of[t] == rel]  # T-0152: a local, from its file
                 ours = named or ours
                 # T-0148: a bare call prefers its caller's class (a method's, a gtest test's suite, a class's own body),
                 # then its caller's file's functions and the methods of its class or of a class enclosing it, each when

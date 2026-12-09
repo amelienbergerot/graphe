@@ -46,18 +46,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Decided (triage, 2026-12-08, `ready-for-agent`): a node per declaration;
   the design (ids, the pick among overloads, `explain` of a group) as an
   ADR 0003 amendment first, then a Contract section and a minor bump.
-- **A Ruby bare call to a name the host defines at runtime goes to a namesake.** [T-0152] (rails
-  and httparty, sample hosts, 2026-12-08, T-0151) Reading T-0151's links: an
-  rspec `let(:encoding)` called bare goes to `Decompressor.encoding` (an
-  `attr_reader`), a fixture accessor `taggings(:godfather)` to
-  `QueryLogs.taggings`, `day` (`define_method(method)` in a `%w(..).each`)
-  to `TimeWithZone.day`; found by reading the caller's file. `let` and
-  `subject` could be definitions as T-0151's macros, a fixture accessor
-  one of its test class; a computed name has none, its call to leave
-  unlinked when its one candidate is in another class and file, or to
-  keep as a shortcut. Not measured yet. Decided (triage, 2026-12-08,
-  `ready-for-agent`): `let`, `let!` and `subject` with a symbol define
-  it; fixture accessors and computed names stay a shortcut.
 - **How right the graph is, nobody measures: neither its false links nor
   its missed ones.** (All hosts, the user's request, 2026-12-07) A
   direction: a benchmark that gives, per reader and per relation (`calls`,
@@ -138,6 +126,15 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   file the graph could have pointed into, nor the moment an agent plans a
   change (`affected` before an edit). To weigh: the other tools a hook can
   precede, and a short context the graph gives at a session's start.
+- **The hook points to the nodes of a name, not to where a word is used.**
+  (graphe, 2026-12-08, T-0155) Looking for how a contribution's
+  `generated` key reaches REPORT.md, a grep for `generated` was held:
+  the hook named `explain` on go.py's field `File.generated` and on a
+  test's local, neither the answer. `graphe search generated` would have
+  given it (`cli._generated`, the string `"generated"` in each
+  `contribute`); found by grepping once the hold passed. When a name
+  held is also a string literal or a dict key of the graph, the hook could
+  name `graphe search` beside `explain`.
 
 - **Windows Defender at times rescans a host's sources: 10 to 16 s a build.**
   (Django, sample host, 2026-11-29, T-0111) In 4 of 27 timed builds, the
@@ -468,6 +465,24 @@ Settled by tickets (2026-12-08):
   deletion and a copy with an old time rebuild; a query right after a
   build does not (ktor checked). Left out: a content change that keeps its
   mtime, and two builds at once (no lock).
+- **A Ruby bare call to a name the host defines at runtime goes to a namesake.** [T-0152] (rails
+  and httparty, sample hosts, 2026-12-08, T-0151) Reading T-0151's links: an
+  rspec `let(:encoding)` called bare goes to `Decompressor.encoding` (an
+  `attr_reader`), a fixture accessor `taggings(:godfather)` to
+  `QueryLogs.taggings`, `day` (`define_method(method)` in a `%w(..).each`)
+  to `TimeWithZone.day`; found by reading the caller's file. `let` and
+  `subject` could be definitions as T-0151's macros, a fixture accessor
+  one of its test class; a computed name has none, its call to leave
+  unlinked when its one candidate is in another class and file, or to
+  keep as a shortcut. Not measured yet. Decided (triage, 2026-12-08,
+  `ready-for-agent`): `let`, `let!` and `subject` with a symbol define
+  it; fixture accessors and computed names stay a shortcut.
+  Settled by T-0152 (2026-12-08, 93d6b7b): `let(:x)`, `let!(:x)` and
+  `subject(:x)` define a function `x`, `@local`, which a bare call reaches
+  from its own file only (a Swift nested function likewise). httparty: 95
+  functions, 131 `calls` gained, its 14 spec calls to a `lib/` namesake
+  (`encoding`) now to their `let`. Left as a shortcut, rails unchanged: a
+  fixture accessor (`taggings`) and a computed name (`day`).
 - **A Ruby method a macro defines is no node, so a bare call to it goes to a namesake.** [T-0151] (rails and
   protobuf, sample hosts, 2026-12-08, T-0137) Reading T-0137's new links: a
   bare `coder` (`attr_reader :subtype, :coder`) goes to `YAMLColumn.coder`,
