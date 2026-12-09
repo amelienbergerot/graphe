@@ -6,6 +6,20 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
+## 0.11.0
+
+22 sample hosts more, pinned in `docs/sample-hosts.md`: C#, Ruby, Swift, Kotlin, Rust, Java and C++ each at about 50 files, 500 and the largest a public repository of it reasonably holds, and flatbuffers, whose documents cite code of several languages; all under MIT, Apache-2.0 or BSD. `scripts/sample_hosts.py` clones every sample host at its commit, builds it and diffs its graph against the last one kept: nodes and links gained and lost per relation, dangling links, the build's time; `--keep` keeps a baseline for the branches measured after it. Their first build: 0 dangling on each of the 26; ktor skips 84 of its 2653 Kotlin files, guava 13 of its 3254 Java files (BACKLOG.md) (T-0146).
+
+A method by `@receiver` in another file than its class (C++'s `T::f` in a `.cc`, Swift's `extension T`) is contained by the one class of that name too, `INFERRED`: `explain T` lists them (duckdb 19247 `contains` more, protobuf 3190) (T-0130).
+
+A file FlatBuffers' flatc generated is named generated, in every language it writes: `REPORT.md` gives its `exclude` line (flatbuffers: 407 files) (T-0132).
+
+A Ruby bare `b` that no local variable binds is a call, told by the grammar's `locals.scm`: rails 6614 `calls` more (T-0137).
+
+A Ruby method that `attr_reader :x`, `attr_accessor`, `cattr_*`, `mattr_*`, `class_attribute`, `define_method(:x)` or rails' `delegate :x, to:` defines is a node, and a bare call to it goes to its class's: rails 2733 methods more (T-0151).
+
+An rspec `let(:x)`, `let!(:x)` or `subject(:x)` defines a function `x`, its block its body, which a bare call of its spec file reaches, not a host method `x` elsewhere: httparty 95 more, its 14 spec calls to a namesake in `lib/` (`encoding`) now to their `let`. A function nested in a function (Swift's, T-0104) is likewise reached from its file only: libsignal, swift-nio and swift-package-manager 5 false links lost, 5 gained right and 2 wrong (T-0152).
+
 A query rebuilds a graph whose files changed without a newer time: a file renamed, deleted, or added with an old time (`cp -p`, an archive). The build keeps a hash of the paths it read in `graphe.json`, and the graph takes the time of the build's start, so a file edited during a build makes it stale (T-0153).
 
 A file a reader skips, which does not parse, is no longer named on stderr only: `graphe.json` keeps it with its reason, REPORT.md and `graphe check` list it, and `explain` of a name with no node names the skipped files that hold it. The generic and Python readers return it (T-0155).
@@ -21,18 +35,6 @@ A host with `[[extensions]]` loses its extensions' nodes and links until `graphe
 `graphe.json` gains `listing`, a hash of the paths of the files the build read (T-0153), and `skipped`, `{path: reason}` (T-0155). A contribution may return `skipped` (docs/contribution.md). A tool that reads the file's fields by name is unaffected; one that compares two `graphe.json` ignores `listing` with `built`.
 
 A new node kind, `overload` (id `<file>_overload_<name>`, `_2`, `_3`...), contained by the node of its name, whose id is unchanged; a call may target an overload; the calls and references made in an overloaded body come from its overload, no longer from the group, and the group has no `end`, `texts` or `notes` of its own. A tool that lists the callable nodes by kind adds `overload`, or reads each overload as its group (its `contains` predecessor) (T-0157).
-
-22 sample hosts more, pinned in `docs/sample-hosts.md`: C#, Ruby, Swift, Kotlin, Rust, Java and C++ each at about 50 files, 500 and the largest a public repository of it reasonably holds, and flatbuffers, whose documents cite code of several languages; all under MIT, Apache-2.0 or BSD. `scripts/sample_hosts.py` clones every sample host at its commit, builds it and diffs its graph against the last one kept: nodes and links gained and lost per relation, dangling links, the build's time; `--keep` keeps a baseline for the branches measured after it. Their first build: 0 dangling on each of the 26; ktor skips 84 of its 2653 Kotlin files, guava 13 of its 3254 Java files (BACKLOG.md) (T-0146).
-
-A method by `@receiver` in another file than its class (C++'s `T::f` in a `.cc`, Swift's `extension T`) is contained by the one class of that name too, `INFERRED`: `explain T` lists them (duckdb 19247 `contains` more, protobuf 3190) (T-0130).
-
-A file FlatBuffers' flatc generated is named generated, in every language it writes: `REPORT.md` gives its `exclude` line (flatbuffers: 407 files) (T-0132).
-
-A Ruby bare `b` that no local variable binds is a call, told by the grammar's `locals.scm`: rails 6614 `calls` more (T-0137).
-
-A Ruby method that `attr_reader :x`, `attr_accessor`, `cattr_*`, `mattr_*`, `class_attribute`, `define_method(:x)` or rails' `delegate :x, to:` defines is a node, and a bare call to it goes to its class's: rails 2733 methods more (T-0151).
-
-An rspec `let(:x)`, `let!(:x)` or `subject(:x)` defines a function `x`, its block its body, which a bare call of its spec file reaches, not a host method `x` elsewhere: httparty 95 more, its 14 spec calls to a namesake in `lib/` (`encoding`) now to their `let`. A function nested in a function (Swift's, T-0104) is likewise reached from its file only: libsignal, swift-nio and swift-package-manager 5 false links lost, 5 gained right and 2 wrong (T-0152).
 
 ## 0.10.0
 
