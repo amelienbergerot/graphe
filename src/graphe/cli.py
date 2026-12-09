@@ -11,9 +11,11 @@
     graphe callers X [--depth N]
                                      both say how many calls of X's name no
                                      reader could attribute: grep those
-    graphe affected [REV] [--depth N]   what the working tree changes since it
-                                     left REV (HEAD): the nodes touched, the
-                                     definitions removed, the callers
+    graphe affected [REV] [--depth N] [--all]   what the working tree changes
+                                     since it left REV (HEAD), by area: the
+                                     nodes touched, their callers, their tests;
+                                     the definitions removed; with --all each
+                                     node and its callers
     graphe search PATTERN            by name, then by displayed texts, string
                                      literals (whole) and comments
     graphe install [--remove]        the git hooks that rebuild it
@@ -659,6 +661,13 @@ def _shape(graph: nx.DiGraph, under: str = "") -> tuple[dict, dict, Counter, int
     return area, parent, size, tests
 
 
+def _ranked(counter: Counter, limit: int) -> str:
+    """The `limit` largest, `a 3, b 2 ... (K more)`."""
+    ranked = sorted(counter.items(), key=lambda p: (-p[1], p[0]))
+    more = f" ... ({len(ranked) - limit} more)" if len(ranked) > limit else ""
+    return ", ".join(f"{a} {n}" for a, n in ranked[:limit]) + more
+
+
 def _within(parent: dict, size: Counter, folder: str | None) -> list[str]:
     """The items shown in `folder` (None: the top itself), the largest first."""
     return sorted((p for p, above in parent.items() if above == folder), key=lambda p: (-size[p], p))
@@ -692,13 +701,8 @@ def overview(graph: nx.DiGraph, under: str = "") -> list[str]:
     def nodes(n: int) -> str:
         return f"{n} node{'s' * (n != 1)}"
 
-    def largest(counter: Counter, limit: int) -> str:
-        ranked = sorted(counter.items(), key=lambda p: (-p[1], p[0]))
-        more = f" ... ({len(ranked) - limit} more)" if len(ranked) > limit else ""
-        return ", ".join(f"{a} {n}" for a, n in ranked[:limit]) + more
-
     def links(word: str, counter: Counter) -> str:
-        return f"; {word} {counter.total()}: {largest(counter, SHOWN_LINKS)}" if counter else ""
+        return f"; {word} {counter.total()}: {_ranked(counter, SHOWN_LINKS)}" if counter else ""
 
     named = set(area.values())
     lines = [f"{under or '.'}: {total} nodes of code in {len(named)} areas, the tests apart; each area's links out to "
@@ -721,7 +725,7 @@ def overview(graph: nx.DiGraph, under: str = "") -> list[str]:
 
     show(None if root in named else root, "")  # a host of one file: that file, its one area
     if tests:
-        lines.append(f"tests: {nodes(tests)}; their links reach {largest(reach, 5) or 'no area'}")
+        lines.append(f"tests: {nodes(tests)}; their links reach {_ranked(reach, 5) or 'no area'}")
     else:
         lines.append(f"tests: none under {under}" if under else "tests: none (`[tests]` of graphe.toml names them)")
     return lines
@@ -1262,22 +1266,28 @@ def _is_test(d: dict, files: re.Pattern, names: re.Pattern) -> bool:
         bool(names.search(d["name"].rpartition(".")[2]))
 
 
-def _tests(graph: nx.DiGraph, touched: set[str]) -> None:
-    """T-0125: the tests that reach a touched node by the graph's calls, a line to run them; and, when the change
-    touches code outside the test files, how many of the host's tests reach none of it in the graph (a subprocess, a
-    dynamic call): a change there never lists them."""
+def _host_tests(graph: nx.DiGraph) -> set[str]:
     files, names = _test_patterns()
-    tests = {n for n, d in graph.nodes(data=True) if _is_test(d, files, names)}
+    return {n for n, d in graph.nodes(data=True) if _is_test(d, files, names)}
+
+
+def _back(graph: nx.DiGraph, start) -> set[str]:
+    """`start` and what calls it, TEST_DEPTH levels: where the tests that reach it are."""
+    return set(start).union(*_levels(graph, start, TEST_DEPTH))
+
+
+def _tests(graph: nx.DiGraph, touched: set[str], listed: bool) -> None:
+    """T-0125: the tests that reach a touched node by the graph's calls (by file if `listed`), a line to run them; and,
+    when the change touches code outside the test files, how many of the host's tests reach none of it in the graph (a
+    subprocess, a dynamic call): a change there never lists them."""
+    files, _ = _test_patterns()
+    tests = _host_tests(graph)
     if not tests:
         return
-
-    def back(start) -> set[str]:
-        return set(start).union(*_levels(graph, start, TEST_DEPTH))
-
-    reaching = sorted(back(touched) & tests, key=lambda n: (graph.nodes[n]["source_file"], _line(graph, n)))
+    reaching = sorted(_back(graph, touched) & tests, key=lambda n: (graph.nodes[n]["source_file"], _line(graph, n)))
     if reaching:
         print(f"tests ({len(reaching)}):")
-        for line in _by_file(graph, reaching):
+        for line in _by_file(graph, reaching) if listed else ():
             print(f"  {line}")
         print(_run_tests(graph, reaching))
 
@@ -1285,7 +1295,7 @@ def _tests(graph: nx.DiGraph, touched: set[str]) -> None:
         return graph.nodes[n]["kind"] not in NO_CODE and not files.search(graph.nodes[n]["source_file"])
 
     if any(code(n) for n in touched):
-        blind = len(tests - back([n for n in graph if code(n)]))
+        blind = len(tests - _back(graph, [n for n in graph if code(n)]))
         if blind:
             print(f"{blind} of the host's {len(tests)} tests reach no code outside the test files in the graph (a "
                   "subprocess, a dynamic call): a change there never lists them")
@@ -1324,8 +1334,37 @@ def _innermost(bodies: list[tuple[int, int, str]], whole: str | None, line: int)
     return min(holding)[1] if holding else whole
 
 
-def affected(graph: nx.DiGraph, rev: str, depth: int) -> int:
-    """T-0075: the nodes a diff touches, the definitions it removes, then the callers of each touched node."""
+def _by_area(graph: nx.DiGraph, touched: set[str], depth: int) -> list[str]:
+    """T-0172: a line per area (T-0171's, the host's cut) of the touched nodes, the largest first: how many, their
+    callers `depth` levels up summed by the area they lie in, the tests that reach them; the test files and what is not
+    code (documents, tickets) last, each a line of its own."""
+    area, (files, _) = areas(graph), _test_patterns()
+    tests = _host_tests(graph)
+
+    def where(n: str) -> str:
+        file = graph.nodes[n]["source_file"]
+        return "tests" if files.search(file) else area.get(file, "outside the code")
+
+    groups, last = defaultdict(set), ("tests", "outside the code")
+    for n in touched:
+        groups[where(n)].add(n)
+
+    def many(n: int, word: str) -> str:
+        return f"{n} {word}{'s' * (n != 1)}"
+
+    lines = [f"touched {many(len(touched), 'node')}; by area, the nodes touched, their callers (--depth {depth}) by "
+             "area, the tests that reach them. `--all` lists each node and its callers:"]
+    for name, mine in sorted(groups.items(), key=lambda p: (last.index(p[0]) if p[0] in last else -1, -len(p[1]), p[0])):
+        callers = set().union(*_levels(graph, mine, depth)) - touched
+        lying = _ranked(Counter(where(c) for c in callers), SHOWN_LINKS)
+        lines.append(f"- {name}: {many(len(mine), 'node')}; {many(len(callers), 'caller')}"
+                     f"{': ' + lying if lying else ''}; {many(len(_back(graph, mine) & tests), 'test')}")
+    return lines
+
+
+def affected(graph: nx.DiGraph, rev: str, depth: int, all_: bool = False) -> int:
+    """T-0075: the nodes a diff touches, the definitions it removes, then the callers of each touched node; T-0172:
+    summed by area first, the nodes and their callers one by one with `all_`."""
     by_file = defaultdict(list)
     also = defaultdict(list)  # T-0102: file -> (line, node) of a body's block there, from another file (`also`)
     for n, d in graph.nodes(data=True):
@@ -1366,6 +1405,8 @@ def affected(graph: nx.DiGraph, rev: str, depth: int) -> int:
         print(f"nothing touched against {rev} (in what the graph reads)")
         return 0
     if touched:
+        print("\n".join(_by_area(graph, touched, depth)))
+    if touched and all_:
         print(f"touched ({len(touched)}):")
         for line in _by_file(graph, touched):
             print(f"  {line}")
@@ -1373,7 +1414,9 @@ def affected(graph: nx.DiGraph, rev: str, depth: int) -> int:
         print("removed (no longer in the graph):")
         for file, names in sorted(gone.items()):
             print(f"  {file}: {', '.join(names)}")
-    _tests(graph, touched)
+    _tests(graph, touched, all_)
+    if not all_:
+        return 0
     uncalled = {n for n in touched if not _called(graph, n)}
     for n in sorted(touched - uncalled, key=lambda n: (graph.nodes[n]["source_file"], _line(graph, n))):
         print(f"\n{_label(graph, n)}:")
@@ -1568,7 +1611,8 @@ def _command(arguments: list[str]) -> int:
     if command == "callers" and len(positionals) == 1:
         return callers(load(), positionals[0], _option(rest, "--depth", 2))
     if command == "affected" and len(positionals) <= 1:
-        return affected(load(), positionals[0] if positionals else "HEAD", _option(rest, "--depth", 1))
+        return affected(load(), positionals[0] if positionals else "HEAD", _option(rest, "--depth", 1),
+                        all_="--all" in rest)
     if command == "search" and len(positionals) == 1:
         return search(load(), positionals[0])
     if command == "view" and len(positionals) <= 1:

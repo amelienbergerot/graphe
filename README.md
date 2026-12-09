@@ -79,8 +79,8 @@ graphe install           # the git hooks that rebuild the graph after a commit, 
 graphe trust             # only if its graphe.toml declares local extensions, once you have read them
 graphe explain main      # any function of the project: the first query builds the graph
 graphe explain .         # the project's areas, their size and the links between them; FOLDER/ within one
-graphe affected master   # what the working tree changes since it left master: the nodes touched, the tests that
-                         # reach them and the line to run them, then their callers
+graphe affected master   # what the working tree changes since it left master, by area: the nodes touched, their
+                         # callers, the tests that reach them; the line to run them; --all each node's callers
 ```
 
 No configuration is needed. A `graphe.toml` at the repository's root is optional; every key in it is too:

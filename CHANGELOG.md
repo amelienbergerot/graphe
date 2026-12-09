@@ -6,6 +6,8 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
+`graphe affected` opens with a line per area, `explain .`'s: the nodes the change touches there, their callers (`--depth`) summed by the area they lie in, the tests that reach them; the test files and what is not code (documents, tickets) on lines of their own. The removed definitions and the line to run the tests follow; the nodes and the tests one by one, and each node's callers, only with `--all` (T-0172).
+
 `REPORT.md`'s import cycles skip those through a package's re-exports (`__init__.py`, a JS/TS `index`): Django's 97 cycles of length 4 at most become 6, its database backends' `base.py` and their parts (T-0170).
 
 graphe runs on Python 3.12 (was 3.13): `pip` and `pipx` install it on a stock 3.12; uv stays the promised install (ADR 0004). The patterns of `exclude` and `[documents] patterns` go through graphe's own glob in place of `PurePath.full_match` (3.13 only), `**` zero or more folders and `[...]` classes as before (T-0169).
