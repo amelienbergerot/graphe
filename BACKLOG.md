@@ -81,21 +81,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   area, `explain .`'s: the nodes touched, their callers summed by the area
   they lie in, the tests that reach them; the nodes and each one's callers
   with `--all`. Left: the behaviours (T-0174) and the API.
-- **The graph's page shows nodes, not an architecture nor a change.** [T-0173]
-  (graphe, the user's request, 2026-12-07) A direction: a page on which a
-  developer understands quickly a host's architecture or a change's
-  impact. `graphe view` draws every node, coloured by community, with a
-  search and a card of the picked node's neighbours (T-0046); on a large
-  host the map is a cloud, and neither `affected` nor `path` shows on it.
-  To weigh: levels of zoom (folders, then communities or modules as boxes
-  with their links summed, opened on a click); an impact view
-  (`graphe view --affected [REV]`: the changed nodes, their callers by
-  depth, the tests reached, the rest faded); a path from A to B drawn;
-  filters by kind, relation and confidence. What the page shows should
-  follow the answers of "The graph does not tell a host's architecture"
-  and "What a change probably breaks", not run ahead of them.
-  Roadmap (T-0167, 2026-12-09): T-0173 draws the areas as boxes and
-  `--affected`, after T-0171 and T-0172.
 - **The agent consults the graph only when it thinks of it.** (graphe, the
   user's request, 2026-12-03) A direction: the agent uses the graph during
   its work, without the developer naming a command. The PreToolUse hook
@@ -422,6 +407,29 @@ Ruled out by T-0167 (2026-12-09, the roadmap of T-0158):
   fresh effort.
 
 Settled by tickets (2026-12-09):
+
+- **The graph's page shows nodes, not an architecture nor a change.** [T-0173]
+  (graphe, the user's request, 2026-12-07) A direction: a page on which a
+  developer understands quickly a host's architecture or a change's
+  impact. `graphe view` draws every node, coloured by community, with a
+  search and a card of the picked node's neighbours (T-0046); on a large
+  host the map is a cloud, and neither `affected` nor `path` shows on it.
+  To weigh: levels of zoom (folders, then communities or modules as boxes
+  with their links summed, opened on a click); an impact view
+  (`graphe view --affected [REV]`: the changed nodes, their callers by
+  depth, the tests reached, the rest faded); a path from A to B drawn;
+  filters by kind, relation and confidence. What the page shows should
+  follow the answers of "The graph does not tell a host's architecture"
+  and "What a change probably breaks", not run ahead of them.
+  Roadmap (T-0167, 2026-12-09): T-0173 draws the areas as boxes and
+  `--affected`, after T-0171 and T-0172.
+  Settled by T-0173 (5351696), 2026-12-09: `graphe view` draws the areas,
+  `explain .`'s, as boxes with their links summed, the tests and what is
+  not code two boxes more; a click opens a box to `explain FOLDER/`'s
+  areas, a file's to its nodes laid out by community; `graphe view
+  --affected [REV]` lights the boxes holding a touched node, and those
+  nodes. Not built: a path from A to B drawn, the callers by depth,
+  filters by kind, relation and confidence.
 
 - **The graph does not tell a host's architecture.** [T-0170, T-0171] (graphe, the user's
   request, 2026-12-03) A direction: detect a host's modules, bounded
