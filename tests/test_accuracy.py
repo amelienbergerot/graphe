@@ -95,6 +95,14 @@ def test_the_score_counts_right_links_and_reached_sites_per_confidence():
     assert [(w["line"], w["why"]) for w in s["wrong"]] == [(3, "false"), (6, "missed"), (7, "false"), (9, "missed")]
 
 
+def test_a_link_to_a_definition_of_the_same_name_in_another_file_is_false():
+    graph = {"nodes": GRAPH["nodes"] + [_node("C.m@c", "C.m", "method", "c.py", 2, 5)],
+             "links": [{"source": "f", "target": "C.m@c", "relations": ["calls"], "confidence": "EXTRACTED",
+                        "locations": ["a.py:2"]}]}
+    s = accuracy.score(graph, [_labelled(2, "m", "b.py:2")])
+    assert (s["precision"]["all"], s["recall"]["all"]) == ((0, 1), (0, 1))
+
+
 def test_a_chain_s_call_is_found_at_any_line_from_its_start_to_its_name():
     site = _labelled(4, "m", "b.py:2") | {"start": 2}
     assert accuracy.score(GRAPH, [site])["recall"]["all"] == (1, 1)

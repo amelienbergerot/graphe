@@ -130,8 +130,8 @@ def _range(node: dict) -> tuple[int, int]:
 
 def score(graph: dict, sites: list[dict]) -> dict:
     """Precision and recall of the graph's calls at labelled sites (T-0160): a link drawn from a site is right when
-    its target bears the name of the innermost node holding the labelled line (an overloaded group holds each
-    overload); `dynamic` sites in neither measure. `INFERRED` is split by its target's name: borne by one callable
+    its target is in the labelled file and bears the name of the innermost node holding the labelled line (an
+    overloaded group holds each overload); `dynamic` sites in neither measure. `INFERRED` is split by its target's name: borne by one callable
     of its language, a unique name gave it; by several, the reader's narrowing chose it.
     shortcut: a link merged from several sites keeps its first site's confidence (core's `_add_link`); to carry
     one per location if a host's pairs mix both."""
@@ -183,7 +183,8 @@ def score(graph: dict, sites: list[dict]) -> dict:
                 name = nodes[x["target"]]["name"]
                 halves.append("INFERRED by narrowing" if bearers[(site["file"].rpartition(".")[2], _bare(name))] > 1
                               else "INFERRED by a unique name")
-            ok = node is not None and nodes[x["target"]]["name"] == node["name"]
+            linked = nodes[x["target"]]
+            ok = node is not None and (linked["source_file"], linked["name"]) == (node["source_file"], node["name"])
             for half in ["all", *halves]:
                 drawn[half] += 1
                 right[half] += ok
