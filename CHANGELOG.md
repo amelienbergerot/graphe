@@ -10,7 +10,11 @@ A query rebuilds a graph whose files changed without a newer time: a file rename
 
 A file a reader skips, which does not parse, is no longer named on stderr only: `graphe.json` keeps it with its reason, REPORT.md and `graphe check` list it, and `explain` of a name with no node names the skipped files that hold it. The generic and Python readers return it (T-0155).
 
+A local extension runs only once `graphe trust` approved it as it is: its path and content hash, kept in the git common directory. One that is new or changed since is skipped by a build, a query's rebuild and the git hooks', and named on stderr and in REPORT.md, so checking out a branch no longer runs the code its `graphe.toml` names (T-0154).
+
 ### Contract
+
+A host with `[[extensions]]` loses its extensions' nodes and links until `graphe trust` is run in it once; again after each change of an extension (T-0154).
 
 `graphe.json` gains `listing`, a hash of the paths of the files the build read (T-0153), and `skipped`, `{path: reason}` (T-0155). A contribution may return `skipped` (docs/contribution.md). A tool that reads the file's fields by name is unaffected; one that compares two `graphe.json` ignores `listing` with `built`.
 
