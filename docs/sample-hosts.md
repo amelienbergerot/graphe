@@ -19,6 +19,13 @@ uv run python scripts/sample_hosts.py               # every host
 uv run python scripts/sample_hosts.py rails okio --keep
 ```
 
+`scripts/accuracy.py` measures how right the graph's `calls` are on django, gitea and guava (T-0160, T-0168). It scores the graph against 96 labelled sites per host, kept in `tests/accuracy/<host>.jsonl` beside the labelling prompt (`prompt.md`). Each site is drawn without graphe's readers, and an agent without graphe's access names its target. A reader's pull request quotes the scores of its hosts before and after. A new host needs `draw`, then `label`, which spends the user's subscription.
+
+```powershell
+uv run python scripts/accuracy.py score             # the three hosts, their graph built
+uv run python scripts/accuracy.py draw gitea; uv run python scripts/accuracy.py label gitea
+```
+
 ## Django
 
 - **URL**: https://github.com/django/django

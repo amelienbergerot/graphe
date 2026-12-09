@@ -12,6 +12,10 @@ _Avoid_: target project, client, consumer
 A public host project, pinned at a commit, against which a reader's change is measured before it lands.
 _Avoid_: test repo, benchmark, fixture
 
+**Labelled site**:
+A call expression drawn at random from a sample host at its pinned commit, without graphe's readers, with the definition it really reaches: its file and line, `outside` or `dynamic`, named by an agent that has no access to graphe (T-0160). The accuracy benchmark scores the graph's `calls` against labelled sites (`tests/accuracy/<host>.jsonl`).
+_Avoid_: ground-truth link, test case, gold edge
+
 **Core**:
 What the tool does for any host project, without knowing anything about it.
 _Avoid_: kernel, engine
