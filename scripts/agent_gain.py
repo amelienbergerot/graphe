@@ -112,7 +112,8 @@ def measure(events: list[dict]) -> dict:
             resets, rejected = info.get("resetsAt") or resets, rejected or info.get("status") == "rejected"
     result = next((e for e in reversed(events) if e.get("type") == "result"), {})
     queries = [m.group(3) for b in uses.values() if b["name"] in ("Bash", "PowerShell")
-               for m in QUERY.finditer(b["input"].get("command", ""))]
+               for line in b["input"].get("command", "").splitlines()  # QUERY's `^` is the command's start
+               for m in QUERY.finditer(line)]
     return {
         "tool_calls": len(uses), "tools": dict(Counter(b["name"] for b in uses.values())),
         "files_read": len({b["input"].get("file_path") for b in uses.values() if b["name"] == "Read"}),

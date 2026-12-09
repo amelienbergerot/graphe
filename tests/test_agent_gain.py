@@ -89,6 +89,7 @@ def test_a_run_s_stream_gives_its_tool_calls_graphe_calls_and_usage():
         _use("Skill", "t5", skill="graphe:graphe"),
         _use("PowerShell", "t6", parent="t9", command="uv run graphe callers x"),  # a subagent's call
         _use("Bash", "t7", command="ls graphe/ && python tests/runtests.py basic"),
+        _use("Bash", "t8", command="cd django\ngraphe affected"),  # a query on its own line
         {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 1796844000}},
         {"type": "result", "subtype": "success", "is_error": False, "num_turns": 9, "duration_ms": 61000,
          "total_cost_usd": 0.5, "api_error_status": None,
@@ -96,8 +97,8 @@ def test_a_run_s_stream_gives_its_tool_calls_graphe_calls_and_usage():
                                               "cacheCreationInputTokens": 90}}},
     ]
     assert agent_gain.measure(events) == {
-        "tool_calls": 7, "tools": {"Read": 2, "Bash": 2, "Grep": 1, "Skill": 1, "PowerShell": 1}, "files_read": 1,
-        "graphe_calls": 3, "affected_calls": 1, "graphe_skill": 1, "hints": 1,
+        "tool_calls": 8, "tools": {"Read": 2, "Bash": 3, "Grep": 1, "Skill": 1, "PowerShell": 1}, "files_read": 1,
+        "graphe_calls": 4, "affected_calls": 2, "graphe_skill": 1, "hints": 1,
         "turns": 9, "duration_ms": 61000, "total_cost_usd": 0.5, "subtype": "success", "is_error": False,
         "rate_limited": None,
         "usage": {"claude-sonnet-5-5": {"input": 900_100, "output": 1000}}}
