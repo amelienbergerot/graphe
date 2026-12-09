@@ -12,6 +12,8 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 graphe runs on Python 3.12 (was 3.13): `pip` and `pipx` install it on a stock 3.12; uv stays the promised install (ADR 0004). The patterns of `exclude` and `[documents] patterns` go through graphe's own glob in place of `PurePath.full_match` (3.13 only), `**` zero or more folders and `[...]` classes as before (T-0169).
 
+`scripts/accuracy.py` measures how right the graph's `calls` are, outside CI: 96 call sites per host drawn without graphe's readers (Python's `ast`, tree-sitter's Go and Java grammars), each labelled with the definition it reaches by an agent without access to graphe (`claude -p` in a fresh configuration, `tests/accuracy/prompt.md`), kept in `tests/accuracy/<host>.jsonl`. Precision and recall per confidence, `INFERRED` split by narrowing and unique name, `dynamic` sites apart. First scores: django 100% and 62%, gitea 100% and 100%, guava 100% and 17%; no false link, every error a missed site, most of them a receiver's type (T-0168).
+
 ## 0.11.0
 
 22 sample hosts more, pinned in `docs/sample-hosts.md`: C#, Ruby, Swift, Kotlin, Rust, Java and C++ each at about 50 files, 500 and the largest a public repository of it reasonably holds, and flatbuffers, whose documents cite code of several languages; all under MIT, Apache-2.0 or BSD. `scripts/sample_hosts.py` clones every sample host at its commit, builds it and diffs its graph against the last one kept: nodes and links gained and lost per relation, dangling links, the build's time; `--keep` keeps a baseline for the branches measured after it. Their first build: 0 dangling on each of the 26; ktor skips 84 of its 2653 Kotlin files, guava 13 of its 3254 Java files (BACKLOG.md) (T-0146).

@@ -133,14 +133,14 @@ The languages the graph reads, and how each is read: [docs/readers.md](docs/read
 
 ## Tested on
 
-Public sample hosts, pinned in `docs/sample-hosts.md` with 22 more, each language at about 50, 500 and thousands of files; `scripts/sample_hosts.py` clones, builds and diffs them all. Measures only: the build on this machine (Windows, 24 logical processors, idle, median of three, warm; T-0093 for Django, T-0092 for the others), one query against grep's lines for the same name.
+Public sample hosts, pinned in `docs/sample-hosts.md` with 22 more, each language at about 50, 500 and thousands of files; `scripts/sample_hosts.py` clones, builds and diffs them all. Measures only: the build on this machine (Windows, 24 logical processors, idle, median of three, warm; T-0093 for Django, T-0092 for the others), one query against grep's lines for the same name, and how right the graph's `calls` are: precision and recall over 96 labelled sites (`scripts/accuracy.py`, T-0168; guava, Java by the generic reader: 100%, 17%).
 
-| Host | Languages | Files | Build | One query, compared with grep |
-|---|---|---|---|---|
-| Django | Python, JavaScript | 7104 (2943 `.py`) | 38.1 s | `explain django/shortcuts.py::get_object_or_404`: 5 callers, 839 bytes; grep `get_object_or_404(`: 21 lines, 2130 bytes |
-| gitea | Go, TypeScript | 6431 (3199 `.go`) | 7.2 s | `explain GetRepositoryByID`: 76 callers, all sure, 1737 bytes; grep `GetRepositoryByID(`: 80 lines in 63 files, 7973 bytes |
-| libsignal | Rust, Java/Kotlin, Swift, TypeScript | 1852 (612 `.rs`, 344 `.java`, 218 `.swift`, 125 `.kt`) | 5.3 s | `explain Timestamp.from_epoch_millis`: 57 callers, 4 by name, 1585 bytes; grep `from_epoch_millis(`: 81 lines in 30 files, 8260 bytes |
-| protobuf | C/C++, Java/Kotlin, C#, Ruby, Python, Rust, PHP, Go | 3795 (1363 C/C++, 293 `.java`, 224 `.cs`, 158 `.php`, 54 `.rb`) | 12.9 s | `callers ByteString.copyFromUtf8`: 128 callers, none by name, 13757 bytes; grep `copyFromUtf8(` in `.java` and `.kt`: 176 lines in 44 files, 26514 bytes |
+| Host | Languages | Files | Build | One query, compared with grep | `calls`: precision, recall |
+|---|---|---|---|---|---|
+| Django | Python, JavaScript | 7104 (2943 `.py`) | 38.1 s | `explain django/shortcuts.py::get_object_or_404`: 5 callers, 839 bytes; grep `get_object_or_404(`: 21 lines, 2130 bytes | 100%, 62% |
+| gitea | Go, TypeScript | 6431 (3199 `.go`) | 7.2 s | `explain GetRepositoryByID`: 76 callers, all sure, 1737 bytes; grep `GetRepositoryByID(`: 80 lines in 63 files, 7973 bytes | 100%, 100% |
+| libsignal | Rust, Java/Kotlin, Swift, TypeScript | 1852 (612 `.rs`, 344 `.java`, 218 `.swift`, 125 `.kt`) | 5.3 s | `explain Timestamp.from_epoch_millis`: 57 callers, 4 by name, 1585 bytes; grep `from_epoch_millis(`: 81 lines in 30 files, 8260 bytes | not measured |
+| protobuf | C/C++, Java/Kotlin, C#, Ruby, Python, Rust, PHP, Go | 3795 (1363 C/C++, 293 `.java`, 224 `.cs`, 158 `.php`, 54 `.rb`) | 12.9 s | `callers ByteString.copyFromUtf8`: 128 callers, none by name, 13757 bytes; grep `copyFromUtf8(` in `.java` and `.kt`: 176 lines in 44 files, 26514 bytes | not measured |
 
 ## Developing graphe
 

@@ -45,6 +45,13 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `evidence` waits on its scores: a ticket if the links narrowing chose
   and those a unique name gave differ by more than 10 points of precision
   on a host, else ruled out.
+  Built (T-0168): `scripts/accuracy.py`, 96 labelled sites per host;
+  `calls` precision and recall: django 100% and 62%, gitea 100% and
+  100%, guava 100% and 17%. No false link; the missed in-host sites
+  mostly need a receiver's type (39 of 162), then a framework's link
+  (10, all Django's managers), guava's two source trees (11), a star
+  re-export (5), a file that does not parse (2). `INFERRED` by
+  narrowing 8/8 (guava only), by a unique name 6/6. Left: `imports`, `contains`.
 - **What a change probably breaks is not told: only who calls what.** [T-0172, T-0174] (graphe,
   the user's request, 2026-12-03) A direction: an impact graph that gives a
   change's likely consequences, the functions it affects, the tests that
