@@ -344,21 +344,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   captured as the `impl`'s method, and a bare call reaches it (17 right
   links of the 452). Capturing a nested `fn` as `@local` (Swift's, T-0104),
   then making Rust `apart`, would leave the methods to the sends.
-- **Only its author can install the tool.** [T-0169] (All hosts, 2026-11-18, the
-  user's request) The install depends on a local clone, an editable
-  `uv tool install` and PowerShell (README); ADR 0001 says "for a single
-  user". The direction is other people's repositories: a published package,
-  any OS, and ADR 0001 revisited. A separate effort, after the readers; until
-  then a reader holds nothing specific to this machine.
-  graphe, a review the user passed on, 2026-12-08: Python 3.13 minimum may
-  hold its adoption back. Set at T-0003 (2026-11-17), never revisited;
-  on 3.12 the first blocker is `PurePath.full_match` (root.py, every
-  build; 98 of 241 tests fail), what else fails unknown until it is
-  replaced.
-  Roadmap (T-0167, 2026-12-09, from T-0166): strangers are a target, not
-  courted. The 3.12 minimum is T-0169; the entry moves to Settled when
-  it merges. Promotion is set aside until the agent-gain measure's first
-  win (T-0175); telemetry is ruled out.
 - **The links a framework creates are outside the graph.** [T-0047] (All
   hosts, 2026-11-18, the user's request) A Django URL to its view, a JSX
   `<Component/>`, a Spring injection, a Rails route: no call carries them.
@@ -449,6 +434,28 @@ Ruled out by T-0167 (2026-12-09, the roadmap of T-0158):
   guava) has no such call, so no measure could ever bring it back, and a
   set-aside that never fires is a silent "never". It returns only as a
   fresh effort.
+
+Settled by tickets (2026-12-09):
+
+- **Only its author can install the tool.** [T-0169] (All hosts, 2026-11-18, the
+  user's request) The install depends on a local clone, an editable
+  `uv tool install` and PowerShell (README); ADR 0001 says "for a single
+  user". The direction is other people's repositories: a published package,
+  any OS, and ADR 0001 revisited. A separate effort, after the readers; until
+  then a reader holds nothing specific to this machine.
+  graphe, a review the user passed on, 2026-12-08: Python 3.13 minimum may
+  hold its adoption back. Set at T-0003 (2026-11-17), never revisited;
+  on 3.12 the first blocker is `PurePath.full_match` (root.py, every
+  build; 98 of 241 tests fail), what else fails unknown until it is
+  replaced.
+  Roadmap (T-0167, 2026-12-09, from T-0166): strangers are a target, not
+  courted. The 3.12 minimum is T-0169; the entry moves to Settled when
+  it merges. Promotion is set aside until the agent-gain measure's first
+  win (T-0175); telemetry is ruled out.
+  Settled by ADR 0004 (uv the one promised install, `graphe-code` on PyPI),
+  T-0154 and T-0169 (2026-12-09, be55201): Python 3.12 minimum, graphe's
+  own glob in place of `full_match`, the only blocker: on 3.12, 244 tests
+  pass (the 4 of Grid Zero skipped). pip and pipx install it on a stock 3.12, tolerated, not promised.
 
 Settled by tickets (2026-12-08):
 
