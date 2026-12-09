@@ -454,8 +454,8 @@ Settled by tickets (2026-12-09):
   win (T-0175); telemetry is ruled out.
   Settled by ADR 0004 (uv the one promised install, `graphe-code` on PyPI),
   T-0154 and T-0169 (2026-12-09, be55201): Python 3.12 minimum, graphe's
-  own glob in place of `full_match`, the only blocker: on 3.12, 244 tests
-  pass (the 4 of Grid Zero skipped). pip and pipx install it on a stock 3.12, tolerated, not promised.
+  own glob in place of `full_match` (fb6586c: its classes too), the only
+  blocker: on 3.12, the 249 tests pass, Grid Zero's included. pip and pipx install it on a stock 3.12, tolerated, not promised.
 
 Settled by tickets (2026-12-08):
 
