@@ -524,7 +524,7 @@ def _missed(graph: nx.DiGraph, n: str) -> None:
     """T-0025, T-0074: the lines that tell the agent when to grep, by cause."""
     d = graph.nodes[n]
     name = core.called_name(d)
-    causes = graph.graph["unattributed"].get(name, {}) if d["kind"] in CALLABLE else {}
+    causes = graph.graph["unattributed"].get(name, {}) if d["kind"] in (*CALLABLE, "overload") else {}
     if not causes:
         return
     print(f"  + {sum(causes.values())} calls named `{name}` the graph could not attribute:")
@@ -801,6 +801,8 @@ def find(graph: nx.DiGraph, text: str) -> list[str]:
         if name in (d["name"], _bare(d["label"]), d["label"]) or d["name"].endswith("." + name) \
                 or (d["kind"] == "file" and name == d["source_file"]):  # T-0016: a file as the answers print it
             found.append(n)
+    grouped = set(found)  # T-0157: a name designates the group of its overloads, not each of them too
+    found = [n for n in found if graph.nodes[n]["kind"] != "overload" or not grouped & set(graph.predecessors(n))]
     exact = [n for n in found if graph.nodes[n]["name"] == name]  # a method's label is `.cle()`: not exact
     if file and len(exact) == 1:  # T-0016: in a file, `cle` is the variable, not `Gabarit.cle` too
         return exact
@@ -971,8 +973,12 @@ def callers(graph: nx.DiGraph, x: str, depth: int) -> int:
 
 
 def _reached(graph: nx.DiGraph, n: str) -> list[str]:
-    """n, and the declarations it overrides (T-0081): a call to `Shape.area` may run `Circle.area`."""
-    return [n] + [d for d in graph.successors(n) if "overrides" in graph[n][d]["relations"]]
+    """n, and the declarations it overrides (T-0081): a call to `Shape.area` may run `Circle.area`; an overload's group,
+    whose calls no arguments' count told apart, and a group's overloads (T-0157)."""
+    overload = graph.nodes[n]["kind"] == "overload"
+    return [n] + [d for d in graph.successors(n) if "overrides" in graph[n][d]["relations"]
+                  or graph.nodes[d]["kind"] == "overload"] +         [g for g in graph.predecessors(n) if overload and "contains" in graph[g][n]["relations"]
+         and graph.nodes[g]["kind"] in CALLABLE]
 
 
 def _levels(graph: nx.DiGraph, start, depth: int):
@@ -1134,7 +1140,7 @@ def _called(graph: nx.DiGraph, n: str) -> bool:
     """Something calls n, or calls of its name went unattributed: what `_callers` would print."""
     d = graph.nodes[n]
     return any(CALLS & set(graph[s][t]["relations"]) for t in _reached(graph, n) for s in graph.predecessors(t)) or \
-        (d["kind"] in CALLABLE and core.called_name(d) in graph.graph["unattributed"])
+        (d["kind"] in (*CALLABLE, "overload") and core.called_name(d) in graph.graph["unattributed"])
 
 
 def _innermost(bodies: list[tuple[int, int, str]], whole: str | None, line: int) -> str | None:

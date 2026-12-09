@@ -108,7 +108,7 @@ def test_a_rust_function_of_an_impl_is_a_method_of_its_type():
 
 def test_rust_functions_of_one_name_in_a_file_are_one():
     """libsignal (T-0033): `impl Debug for T` and `impl Display for T` both define `fmt`, one `T.fmt`; the `fn f` of two
-    `mod`s of one file, one `f`."""
+    `mod`s of one file, one `f`; each declaration an `overload` of its group (T-0157)."""
     definitions, _ = _read(RUST, "src/t.rs", """        impl Debug for T {
             fn fmt(&self) {}
         }
@@ -118,7 +118,8 @@ def test_rust_functions_of_one_name_in_a_file_are_one():
         mod a { fn f() {} }
         mod b { fn f() {} }
         """)
-    assert definitions == {("class", "T", 1), ("method", "T.fmt", 2), ("function", "f", 7)}
+    assert definitions == {("class", "T", 1), ("method", "T.fmt", 2), ("function", "f", 7), ("overload", "T.fmt", 2),
+                           ("overload", "T.fmt", 5), ("overload", "f", 7), ("overload", "f", 8)}
 def test_a_java_class_its_methods_and_what_it_builds():
     definitions, uses = _read(JAVA, "src/C.java", """\
         class C extends B implements I {
@@ -145,7 +146,7 @@ def test_a_java_class_its_methods_and_what_it_builds():
 
 def test_java_overloads_are_one_method_and_a_scoped_type_is_its_last_name():
     """protobuf (T-0033): `o(int)` and `o(String)` are one `A.o`, else every call to it is ambiguous; generated code
-    builds and extends `Outer.Inner` and `com.x.D`."""
+    builds and extends `Outer.Inner` and `com.x.D`. Each `o` is also an `overload` of `A.o` (T-0157)."""
     definitions, uses = _read(JAVA, "src/A.java", """        class A extends GeneratedMessage.Builder<A> {
             void o(int i) {
                 new com.x.D();
@@ -159,7 +160,8 @@ def test_java_overloads_are_one_method_and_a_scoped_type_is_its_last_name():
 
         interface AOrBuilder extends I, com.google.protobuf.MessageOrBuilder {}
         """)
-    assert definitions == {("class", "A", 1), ("method", "A.o", 2), ("class", "AOrBuilder", 12)}
+    assert definitions == {("class", "A", 1), ("method", "A.o", 2), ("class", "AOrBuilder", 12), ("overload", "A.o", 2),
+                           ("overload", "A.o", 6)}
     assert uses == {("reference", "Builder", 1, "A"), ("reference", "D", 3, "A.o"), ("call", "o", 7, "A.o"),
                     ("reference", "Inner", 8, "A.o"), ("reference", "I", 12, "AOrBuilder"),
                     ("reference", "MessageOrBuilder", 12, "AOrBuilder")}
@@ -914,6 +916,32 @@ def test_a_kotlin_trailing_comma_in_type_parameters_is_erased():
         """)
     assert definitions == {("function", "f", 1), ("method", "M.get", 5)}
     assert uses == {("call", "g", 1, "f"), ("call", "h", 5, "M.get")}
+
+
+def test_an_overload_is_a_node_its_group_contains_and_a_call_picks_it_by_its_arguments(tmp_path: Path):
+    """protobuf (T-0157): `o(int)` and `o(String, int)` are each a node `overload`, which `A.o` (its id unchanged)
+    contains. A call picks the one of its arguments' count, when each one's is known: `o(1)` and `o("s", 1)`; else the
+    group: `p(1)`, `p(int...)` beside `p(int)`. A call from an overload to another of its group is drawn, no longer a
+    recursion on one node (protobuf's 6 lost sites)."""
+    project = Project(tmp_path, {"src/A.java": """        class A {
+          void o(int i) { o("s", i); }
+          void o(String s, int i) { }
+          void p(int i) { }
+          void p(int... xs) { }
+          void q() { o(1); p(1); }
+        }
+        """})
+    java = generic.contribute(JAVA, project)
+    kinds = {n["id"]: n["kind"] for n in java["nodes"]}
+    assert {i for i, k in kinds.items() if k == "overload"} == {
+        "src_a_java_overload_a_o", "src_a_java_overload_a_o_2", "src_a_java_overload_a_p", "src_a_java_overload_a_p_2"}
+    assert kinds["src_a_java_a_o"] == "method"
+    contains = {(e["source"], e["target"]) for e in java["links"] if e["relation"] == "contains"}
+    assert {("src_a_java_a_o", "src_a_java_overload_a_o"), ("src_a_java_a_o", "src_a_java_overload_a_o_2"),
+            ("src_a_java_a", "src_a_java_a_o")} <= contains
+    calls = {(e["source"], e["target"]) for e in java["links"] if e["relation"] == "calls"}
+    assert calls == {("src_a_java_overload_a_o", "src_a_java_overload_a_o_2"), ("src_a_java_a_q", "src_a_java_overload_a_o"),
+                     ("src_a_java_a_q", "src_a_java_a_p")}
 
 
 def test_a_file_that_does_not_parse_is_returned_as_skipped(tmp_path: Path):

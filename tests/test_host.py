@@ -171,6 +171,28 @@ def test_the_files_that_make_the_graph_stale(tmp_path: Path):
         assert r.returncode == 0 and (REBUILDING in r.stderr) == stale, (rel, r.stderr)
 
 
+OVERLOADS = """class A {
+  void o(int i) { }
+  void o(String s, int i) { }
+  void p() { o(1); }
+  void r() { o(1, 2, 3); }
+}
+"""
+
+
+def test_a_name_designates_the_group_of_its_overloads_and_callers_reach_both_ways(tmp_path: Path):
+    """T-0157: `explain A.o` answers its group alone, its overloads listed; `p` calls the overload of one argument,
+    `r` (three, none fits) the group: the callers of the group count both, the callers of an overload its group's."""
+    host = _host(tmp_path, {"src/A.java": OVERLOADS}, tracked="src")
+    assert _run(host, "build").returncode == 0
+    r = _run(host, "explain", "A.o")
+    assert r.returncode == 0 and "[method]" in r.stdout and "contains (2)" in r.stdout, r.stdout
+    r = _run(host, "callers", "A.o")
+    assert "A.p" in r.stdout and "A.r" in r.stdout, r.stdout
+    r = _run(host, "callers", "src_a_java_overload_a_o_2")
+    assert "A.r" in r.stdout and "A.p" not in r.stdout, r.stdout
+
+
 def test_a_rename_a_deletion_or_an_old_copy_makes_the_graph_stale(tmp_path: Path):
     """T-0153: none leaves a file newer than the graph, but each changes the files the graph was built on; a query
     after the rebuild finds it fresh. The graph is as old as its build's start."""

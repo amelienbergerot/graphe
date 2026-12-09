@@ -28,6 +28,10 @@ _Avoid_: fallback reader, basic reader
 A method without a body that other methods implement: Java's abstract or an interface's method, a Swift protocol's requirement (T-0081). A node of kind `abstract`; each implementation `overrides` it.
 _Avoid_: signature, prototype
 
+**Overload**:
+One declaration of a function, method or declaration that its file declares several times (Java's `o(int)` and `o(String)`, Rust's `fmt` of two `impl`s): a node of kind `overload`, which the node of their name, their *group*, contains (T-0157). A call goes to the one of its arguments' count, else to the group.
+_Avoid_: variant, signature
+
 **Dedicated reader**:
 A reader written for one language, which follows its imports and its receivers to link a call to its definition with certainty.
 _Avoid_: full reader, native reader

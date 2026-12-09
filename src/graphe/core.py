@@ -55,7 +55,7 @@ from graphe import godot, issues, python
 from graphe import root as graphe_root  # `root` is the host's path in this module's signatures
 
 # A declaration (`abstract`, T-0081) has no body, but a line, a comment and tickets it cites, as a body.
-BODIES = {"function", "method", "command", "action", "class", "abstract"}
+BODIES = {"function", "method", "command", "action", "class", "abstract", "overload"}
 # An extent and a comment, without being a body that owns its lines.
 EXTENDED = BODIES | {"field"}
 PY_ALIAS = re.compile(r"^\s*(?:from\s+([\w.]+)\s+import\s+(\w+)(?:\s+as\s+(\w+))?|import\s+([\w.]+)\s+as\s+(\w+))\s*(?:#.*)?$")
@@ -274,6 +274,11 @@ def _key_patterns(root: Path) -> tuple[re.Pattern, re.Pattern, re.Pattern | None
             _pattern(keys.get("parameters"), "keys.parameters", None))
 
 
+def _grouped(graph: nx.DiGraph) -> set[str]:
+    """T-0157: the groups of overloads, a node containing an `overload`."""
+    return {s for s, t in graph.edges() if graph.nodes[t]["kind"] == "overload"}
+
+
 def enrich(graph: nx.DiGraph, root: Path, listed: set[str] | None = None) -> None:
     """`root` is a git repository: the documents are its Markdown files that git tracks (graphe_root.files), from
     `listed` when the build has listed them."""
@@ -287,7 +292,8 @@ def enrich(graph: nx.DiGraph, root: Path, listed: set[str] | None = None) -> Non
         if path.is_file():
             file_lines[rel] = path.read_bytes().decode("utf-8", "replace").splitlines()
 
-    # The bodies: end, texts, notes.
+    # The bodies: end, texts, notes. T-0157: an overloaded group is none, its `overload`s are.
+    grouped = _grouped(graph)
     bodies: dict[str, tuple[str, int, int]] = {}
     for rel, ids in by_file.items():
         lines = file_lines.get(rel)
@@ -295,7 +301,7 @@ def enrich(graph: nx.DiGraph, root: Path, listed: set[str] | None = None) -> Non
             continue
         for n in ids:
             d = graph.nodes[n]
-            if d["kind"] not in EXTENDED:
+            if d["kind"] not in EXTENDED or n in grouped:
                 continue
             start = int(d["source_location"].lstrip("L") or 0)
             end = extent(lines, start)
@@ -589,7 +595,7 @@ def _link_documents(graph: nx.DiGraph, root: Path, bodies: dict, others: list[tu
                 _add_link(graph, n, tickets[ident], "cites", f"{rel}:{start}", "EXTRACTED")
     # The tickets a document cites, and the functions it names: a name borne by a single body.
     bearers: dict[str, list[str]] = defaultdict(list)
-    for n in bodies:
+    for n in [*bodies, *_grouped(graph)]:  # a document names an overloaded group, by its name (T-0157)
         d = graph.nodes[n]
         if d["kind"] in ("function", "method", "class"):
             bearers[called_name(d)].append(n)
