@@ -10,7 +10,7 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 ## Open
 
-- **Whether the graph makes an agent's work better is not measured.** [T-0156]
+- **Whether the graph makes an agent's work better is not measured.** [T-0156, T-0175]
   (graphe, a review the user passed on, 2026-12-08) README compares one `explain` with
   one grep; `scripts/agent_usage.py` (T-0123) counts how agents consult
   the graph. Neither says whether an agent with graphe succeeds more, or
@@ -20,8 +20,11 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   pull requests replayed from their parent), the runs per task, the cost.
   Triage (2026-12-08): `ready-for-human`, the tasks, agent, runs and
   budget being the user's choice.
+  Roadmap (T-0167, 2026-12-09): the shape is T-0162's; T-0156
+  (`ready-for-agent`) builds the harness and runs the pilot, T-0175
+  (`ready-for-human`) the full set on Django and gitea.
 - **How right the graph is, nobody measures: neither its false links nor
-  its missed ones.** (All hosts, the user's request, 2026-12-07) A
+  its missed ones.** [T-0168] (All hosts, the user's request, 2026-12-07) A
   direction: a benchmark that gives, per reader and per relation (`calls`,
   `imports`, `contains`...), the false positives, the false negatives and
   the share of the host's real relations the graph covers. Today the
@@ -38,7 +41,11 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   caller's class, its file) and one a unique name gave are both
   `INFERRED`; the review proposes an `evidence` per link. It ranks this
   entry first (P0).
-- **What a change probably breaks is not told: only who calls what.** (graphe,
+  Roadmap (T-0167, 2026-12-09): the shape is T-0160's; T-0168 builds it.
+  `evidence` waits on its scores: a ticket if the links narrowing chose
+  and those a unique name gave differ by more than 10 points of precision
+  on a host, else ruled out.
+- **What a change probably breaks is not told: only who calls what.** [T-0172, T-0174] (graphe,
   the user's request, 2026-12-03) A direction: an impact graph that gives a
   change's likely consequences, the functions it affects, the tests that
   cover them and the API it may break. `graphe affected [REV]` (T-0075)
@@ -58,7 +65,12 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   and a behaviour told by what the graph already holds of it: the texts
   displayed and the literals in the reached bodies, the names of the
   tests that cover them.
-- **The graph does not tell a host's architecture.** (graphe, the user's
+  Roadmap (T-0167, 2026-12-09, from T-0163): `affected` summed by area,
+  T-0172; the texts and literals it reaches, T-0174, held until T-0156's
+  pilot shows whether an agent calls `affected`. The API a change may
+  break is set aside until a library host (protobuf, guava, libsignal)
+  asks what a change breaks for its users.
+- **The graph does not tell a host's architecture.** [T-0170, T-0171] (graphe, the user's
   request, 2026-12-03) A direction: detect a host's modules, bounded
   contexts and layers, its circular dependencies and its boundary
   violations, unasked. The communities group nodes for the layout and
@@ -77,7 +89,13 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   model to the code that reads and writes it, a service to another by
   their HTTP, gRPC or queue clients. Several are the framework's links of
   "The links a framework creates are outside the graph" (T-0047).
-- **The graph's page shows nodes, not an architecture nor a change.**
+  Roadmap (T-0167, 2026-12-09, from T-0164): a host's overview by area,
+  T-0171; REPORT.md's cycles without re-exports, T-0170. Set aside:
+  cycles between areas until a host asks for them; layers and boundary
+  violations until a host writes its layers down or asks why a call
+  crosses one. Routes, events, tables and services go with the `[keys]`
+  presets (the entry below).
+- **The graph's page shows nodes, not an architecture nor a change.** [T-0173]
   (graphe, the user's request, 2026-12-07) A direction: a page on which a
   developer understands quickly a host's architecture or a change's
   impact. `graphe view` draws every node, coloured by community, with a
@@ -90,6 +108,8 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   filters by kind, relation and confidence. What the page shows should
   follow the answers of "The graph does not tell a host's architecture"
   and "What a change probably breaks", not run ahead of them.
+  Roadmap (T-0167, 2026-12-09): T-0173 draws the areas as boxes and
+  `--affected`, after T-0171 and T-0172.
 - **The agent consults the graph only when it thinks of it.** (graphe, the
   user's request, 2026-12-03) A direction: the agent uses the graph during
   its work, without the developer naming a command. The PreToolUse hook
@@ -100,6 +120,9 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   file the graph could have pointed into, nor the moment an agent plans a
   change (`affected` before an edit). To weigh: the other tools a hook can
   precede, and a short context the graph gives at a session's start.
+  Set aside (T-0167, 2026-12-09) until T-0156's pilot: a grilling ticket if
+  the agent with graphe calls it in fewer than half of its runs, its
+  answer then a third arm on the harness.
 - **The hook points to the nodes of a name, not to where a word is used.**
   (graphe, 2026-12-08, T-0155) Looking for how a contribution's
   `generated` key reaches REPORT.md, a grep for `generated` was held:
@@ -138,6 +161,9 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   enrichment 11.1 s of 53.5 s, which T-0090 and T-0091 cut.
   graphe, a review the user passed on, 2026-12-08: ranks an incremental build
   P1, for a graph many agents consult at once; the set-aside stands.
+  Set aside (T-0167, 2026-12-09) until the agent-gain measure's first win
+  (T-0175): large hosts and many agents come with strangers, who are not
+  courted before it. It becomes a grilling ticket then.
 - **A Go generic method is no node.** [T-0127] (gitea, sample host, 2026-11-19,
   T-0031, T-0039) `tree-sitter-go` 0.25.0, the last on PyPI, knows neither
   `new(expr)` nor generic methods (`func (f *Flash) Error[T ...]`). Since
@@ -318,7 +344,7 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   captured as the `impl`'s method, and a bare call reaches it (17 right
   links of the 452). Capturing a nested `fn` as `@local` (Swift's, T-0104),
   then making Rust `apart`, would leave the methods to the sends.
-- **Only its author can install the tool.** (All hosts, 2026-11-18, the
+- **Only its author can install the tool.** [T-0169] (All hosts, 2026-11-18, the
   user's request) The install depends on a local clone, an editable
   `uv tool install` and PowerShell (README); ADR 0001 says "for a single
   user". The direction is other people's repositories: a published package,
@@ -329,6 +355,10 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   on 3.12 the first blocker is `PurePath.full_match` (root.py, every
   build; 98 of 241 tests fail), what else fails unknown until it is
   replaced.
+  Roadmap (T-0167, 2026-12-09, from T-0166): strangers are a target, not
+  courted. The 3.12 minimum is T-0169; the entry moves to Settled when
+  it merges. Promotion is set aside until the agent-gain measure's first
+  win (T-0175); telemetry is ruled out.
 - **The links a framework creates are outside the graph.** [T-0047] (All
   hosts, 2026-11-18, the user's request) A Django URL to its view, a JSX
   `<Component/>`, a Spring injection, a Rails route: no call carries them.
@@ -342,12 +372,12 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `docs/research/similar-tools.md` (idea 10): `[keys]` presets per framework
   (Flask, Express, Gin, Django's `path()`), as CodeGraph's route table. Set
   aside on 2026-11-27 (T-0071) until a host needs one.
-- **A call across languages by a translated name is not linked.** (libsignal,
-  protobuf, sample hosts, 2026-11-25) JNI (`Java_pkg_Class_method` in C),
-  FFI (a C function called from Swift), protobuf's generated code: the
-  generic reader never links a call by name across languages (ADR 0003).
-  Not a keyed link (the name is translated, not shared as a string); split
-  from the entry above, none of the user's hosts has one.
+  Set aside (T-0167, 2026-12-09) until the accuracy benchmark's first
+  scores (T-0168). The missed and false sites are sorted by cause, and the
+  cause covering the most sites makes its direction a grilling ticket.
+  The presets also carry routes, events, tables and calls to other
+  services (T-0164). Ruled out if framework links stay under about 10%
+  of the in-host sites.
 - **The skill reaches Claude Code alone, and only for the questions it names.**
   [T-0077] (graphe, the user's request, 2026-11-27) Widen when the skill is used, and
   ship it to the other agents (Codex, Cursor, Copilot, Gemini CLI): today a
@@ -385,6 +415,9 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   a structured query (`impact`, a target, a depth, what to include) as a
   contract that does not depend on how an agent phrases its searches;
   the set-aside stands.
+  Set aside (T-0167, 2026-12-09) until an agent without a shell is used by
+  the user or reported by a user. The agent-gain harness skips
+  permissions, so it cannot show this need.
 - **A receiver's type, which a compiler-based indexer knows, is not used.**
   (graphe, comparison with similar tools, 2026-11-27) Most open entries on
   receivers (Java's abstract methods, C#, Go's packages, Kotlin's
@@ -397,8 +430,25 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Go's packages and receivers are read without an index since T-0118 and
   T-0119 (the Go reader, on tree-sitter): on gitea, 76588 sends and calls
   linked for sure, 2592 left by name.
+  Set aside (T-0167, 2026-12-09) until the accuracy benchmark's first
+  scores (T-0168). Sorted by cause, as for the presets above: a grilling
+  ticket if a receiver's type covers the most missed or false sites, ruled
+  out if it stays under about 10% of the in-host sites.
 
 ## Settled
+
+Ruled out by T-0167 (2026-12-09, the roadmap of T-0158):
+
+- **A call across languages by a translated name is not linked.** [T-0167]
+  (libsignal, protobuf, sample hosts, 2026-11-25) JNI (`Java_pkg_Class_method` in C),
+  FFI (a C function called from Swift), protobuf's generated code: the
+  generic reader never links a call by name across languages (ADR 0003).
+  Not a keyed link (the name is translated, not shared as a string); split
+  from the framework links' entry, none of the user's hosts has one.
+  Ruled out (`wontfix`): the accuracy benchmark's corpus (django, gitea,
+  guava) has no such call, so no measure could ever bring it back, and a
+  set-aside that never fires is a silent "never". It returns only as a
+  fresh effort.
 
 Settled by tickets (2026-12-08):
 
