@@ -21,6 +21,8 @@ with_readers = true                   # optional: contribute with the readers, b
 # the other keys of the table: the extension's configuration (project.configuration)
 ```
 
+An extension runs once `graphe trust` approved it (T-0154): the command keeps the path and the SHA-256 of each extension `graphe.toml` declares, in the git common directory (`graphe-trusted.json`, shared by the worktrees, in no branch). Every version approved stays approved, so a branch's or a worktree's own version, approved there, does not unapprove another's. A build skips an extension that is not approved, or whose file changed since, names it on stderr and lists it with the skipped files (`graphe.json`, REPORT.md); `graphe trust` again, once it is read, runs it. Approving makes the graph stale. The hash covers the declared file only, not the modules it imports.
+
 A `with_readers` extension contributes like a reader: it sees the empty graph, and its nodes go through the core, which gives them an end, a comment and, for a body, its lines. That is the case of a body cut out of another, like the branch of a command in the function that dispatches. It alone may return takeovers.
 
 An extension after the core sees what the core added: the end (`end`) of each body, its texts (`texts`), the documents. The same file may be declared twice, with and without `with_readers`: it knows which of the two contributes through `project.configuration["with_readers"]`. Only one of the two returns `sites`, otherwise the second replaces the coverage of the first.
@@ -95,10 +97,12 @@ An **assembled link** has a single copy per pair of nodes: `source`, `target`, `
 It is a dictionary. Each key is optional.
 
 ```python
-{"nodes": [...], "links": [...], "sites": [...], "takeovers": [...], "generated": [...]}
+{"nodes": [...], "links": [...], "sites": [...], "takeovers": [...], "generated": [...], "skipped": {...}}
 ```
 
 `generated` lists the paths (relative to the root, with `/`) of the generated files the contributor read (GLOSSARY.md), as their header says; git's `linguist-generated` is read by `graphe` itself, for every file. `graphe check` and REPORT.md list them, each with the count of the contributor's `ambiguous` sites whose `name` is the name a call reaches a function or method the file defines by (a function's label, a method's last name, T-0116), and the `exclude` line that drops those so counted (T-0079). It changes no link.
+
+`skipped` maps the path of each file the contributor took but could not read to its reason (`"src/X.kt": "does not parse (java)"`). `graphe.json` keeps them all under `skipped`, REPORT.md and `graphe check` list them, and `explain` of a name with no node names the skipped files that hold it (T-0155).
 
 ### A node
 

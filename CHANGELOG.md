@@ -6,9 +6,19 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
+A query rebuilds a graph whose files changed without a newer time: a file renamed, deleted, or added with an old time (`cp -p`, an archive). The build keeps a hash of the paths it read in `graphe.json`, and the graph takes the time of the build's start, so a file edited during a build makes it stale (T-0153).
+
+A file a reader skips, which does not parse, is no longer named on stderr only: `graphe.json` keeps it with its reason, REPORT.md and `graphe check` list it, and `explain` of a name with no node names the skipped files that hold it. The generic and Python readers return it (T-0155).
+
+A local extension runs only once `graphe trust` approved it as it is: its path and content hash, kept in the git common directory. One that is new or changed since is skipped by a build, a query's rebuild and the git hooks', and named on stderr and in REPORT.md, so checking out a branch no longer runs the code its `graphe.toml` names (T-0154).
+
 A function, method or abstract that a file declares several times (Java's, C#'s, C++'s, Kotlin's and Swift's overloads; Rust's `fmt` of two `impl`s) keeps its node, now the group of its declarations, and each declaration is a node `overload` that the group contains: `explain` and `affected` tell them apart, a call from one overload to another is drawn (protobuf 1102 pairs), and a call goes to the overload of its arguments' count when one alone fits (protobuf 4005 pairs, guava 1689), else to the group. guava 8623 nodes more, protobuf 11036 (T-0157).
 
 ### Contract
+
+A host with `[[extensions]]` loses its extensions' nodes and links until `graphe trust` is run in it once; again after each change of an extension (T-0154).
+
+`graphe.json` gains `listing`, a hash of the paths of the files the build read (T-0153), and `skipped`, `{path: reason}` (T-0155). A contribution may return `skipped` (docs/contribution.md). A tool that reads the file's fields by name is unaffected; one that compares two `graphe.json` ignores `listing` with `built`.
 
 A new node kind, `overload` (id `<file>_overload_<name>`, `_2`, `_3`...), contained by the node of its name, whose id is unchanged; a call may target an overload; the calls and references made in an overloaded body come from its overload, no longer from the group, and the group has no `end`, `texts` or `notes` of its own. A tool that lists the callable nodes by kind adds `overload`, or reads each overload as its group (its `contains` predecessor) (T-0157).
 

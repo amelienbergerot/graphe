@@ -944,6 +944,15 @@ def test_an_overload_is_a_node_its_group_contains_and_a_call_picks_it_by_its_arg
                      ("src_a_java_a_q", "src_a_java_a_p")}
 
 
+def test_a_file_that_does_not_parse_is_returned_as_skipped(tmp_path: Path):
+    """ktor (T-0155): a file of a language that is not `tolerant` and does not parse is in the contribution's
+    `skipped`, with its reason; a `tolerant` language's is read."""
+    project = Project(tmp_path, {"src/Ok.java": "class Ok {}\n", "src/Broken.java": "class Broken {\n",
+                                 "src/broken.cc": "class Broken {\n"})
+    assert generic.contribute(JAVA, project)["skipped"] == {"src/Broken.java": "does not parse (java)"}
+    assert generic.contribute(C, project)["skipped"] == {}
+
+
 class Project:
     """What `contribute(project)` receives (docs/contribution.md), over files in a temporary folder."""
 

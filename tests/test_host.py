@@ -34,12 +34,14 @@ def _run(host: Path, *arguments: str, env: dict | None = None, input: str | None
                           input=input)
 
 
-def _host(tmp_path: Path, files: dict[str, str], tracked: str = "outils.py") -> Path:
+def _host(tmp_path: Path, files: dict[str, str], tracked: str = "outils.py", trusted: bool = True) -> Path:
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     for rel, text in files.items():
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text(text, encoding="utf-8")
     subprocess.run(["git", "add", tracked], cwd=tmp_path, check=True)  # the rest is not tracked
+    if trusted and "[[extensions]]" in files.get("graphe.toml", ""):
+        _run(tmp_path, "trust")  # T-0154: the test's extensions approved; one not found is approved by none
     return tmp_path
 
 
@@ -74,11 +76,19 @@ def test_graphe_toml_excludes_folders_and_files_without_a_reader_are_ignored(tmp
 
 def test_a_file_that_does_not_parse_is_skipped_and_named(tmp_path: Path):
     # T-0016: Django tracks a test file written to fail parsing; one such file must not stop the build.
-    host = _host(tmp_path, {"outils.py": CALLEE, "travail.py": CALLER, "casse.py": "1syntax_error\n"})
+    host = _host(tmp_path, {"outils.py": CALLEE, "travail.py": CALLER, "casse.py": "def cassee(:\n"})
     r = _run(host, "build")
     assert r.returncode == 0, r.stderr
     assert "casse.py" in r.stderr
     assert _files_read(host) == {"outils.py", "travail.py"}
+    # T-0155: kept in graphe.json and REPORT.md, and `explain` of a name it holds says so
+    assert json.loads((host / "graphe" / "graphe.json").read_bytes())["skipped"] == {
+        "casse.py": "does not parse (python)"}
+    assert "- `casse.py`: does not parse (python)" in (host / "graphe" / "REPORT.md").read_text(encoding="utf-8")
+    r = _run(host, "explain", "cassee")
+    assert "no node" in r.stdout and "1 file(s) a reader skipped hold it: casse.py" in r.stdout, r.stdout
+    r = _run(host, "explain", "absente")
+    assert "skipped" not in r.stdout, r.stdout
 
 
 # T-0005: an external program (Godot, for the GDScript reader) is looked for in graphe.toml, then the PATH.
@@ -181,6 +191,25 @@ def test_a_name_designates_the_group_of_its_overloads_and_callers_reach_both_way
     assert "A.p" in r.stdout and "A.r" in r.stdout, r.stdout
     r = _run(host, "callers", "src_a_java_overload_a_o_2")
     assert "A.r" in r.stdout and "A.p" not in r.stdout, r.stdout
+
+
+def test_a_rename_a_deletion_or_an_old_copy_makes_the_graph_stale(tmp_path: Path):
+    """T-0153: none leaves a file newer than the graph, but each changes the files the graph was built on; a query
+    after the rebuild finds it fresh. The graph is as old as its build's start."""
+    host = _host(tmp_path, {"outils.py": CALLEE, "travail.py": CALLER, "vieux.py": "def vieux():\n    pass\n"})
+    assert _run(host, "build").returncode == 0
+    json_ = host / "graphe" / "graphe.json"
+    assert json_.stat().st_mtime < json.loads(json_.read_bytes())["built_s"]
+    old = (host / "outils.py").stat().st_mtime
+    for change in (lambda: (host / "travail.py").rename(host / "travaux.py"),
+                   lambda: (host / "vieux.py").unlink(),
+                   lambda: (shutil.copy2(host / "outils.py", host / "copie.py"), os.utime(host / "copie.py", (old, old)))):
+        change()
+        r = _run(host, "explain", "travailler")
+        assert r.returncode == 0 and REBUILDING in r.stderr, r.stderr
+        r = _run(host, "explain", "travailler")
+        assert r.returncode == 0 and REBUILDING not in r.stderr, r.stderr
+    assert _files_read(host) == {"outils.py", "travaux.py", "copie.py"}
 
 
 def _graph(host: Path) -> dict:
@@ -381,6 +410,34 @@ def test_a_local_extension_adds_a_node_and_enriches_an_existing_node(tmp_path: P
     assert "travailler" in r.stdout  # what the reader had linked stays
     r = _run(host, "explain", "politesse")
     assert r.returncode == 0 and "[regle]" in r.stdout, r.stdout
+
+
+def test_an_extension_runs_only_once_trusted_as_it_is(tmp_path: Path):
+    """T-0154: a branch checked out, or a query's rebuild, would run the code its graphe.toml names; an extension runs
+    once `graphe trust` approved its content, kept out of the work tree. Not approved, or changed since, it is skipped
+    and named: on stderr, in graphe.json and REPORT.md."""
+    host = _host(tmp_path, {"outils.py": CALLEE, "travail.py": CALLER, "ext/regles_du_temoin.py": EXTENSION,
+                            "graphe.toml": WITH_EXTENSION}, trusted=False)
+    r = _run(host, "build")
+    assert r.returncode == 0 and "ext/regles_du_temoin.py" in r.stderr and "graphe trust" in r.stderr, r.stderr
+    data = json.loads((host / "graphe" / "graphe.json").read_bytes())
+    assert "regle_politesse" not in {n["id"] for n in data["nodes"]}
+    assert "ext/regles_du_temoin.py" in data["skipped"]
+    assert "`ext/regles_du_temoin.py`: local extension not run" in (host / "graphe" / "REPORT.md").read_text("utf-8")
+    r = _run(host, "trust")
+    assert r.returncode == 0 and "ext/regles_du_temoin.py: trusted" in r.stdout, r.stdout
+    assert not any(p.name == "graphe-trusted.json" for p in host.rglob("*") if ".git" not in p.parts)
+    r = _run(host, "explain", "politesse")  # trusting makes the graph stale
+    assert r.returncode == 0 and REBUILDING in r.stderr and "[regle]" in r.stdout, (r.stdout, r.stderr)
+    (host / "ext/regles_du_temoin.py").write_text(EXTENSION + "\nimport os  # a change\n", encoding="utf-8")
+    r = _run(host, "explain", "politesse")
+    assert "not run" in r.stderr and "no node" in r.stdout, (r.stdout, r.stderr)
+    # both versions approved, as two branches or worktrees hold them: switching between them runs each
+    assert _run(host, "trust").returncode == 0
+    assert _run(host, "explain", "politesse").returncode == 0
+    (host / "ext/regles_du_temoin.py").write_text(EXTENSION, encoding="utf-8")
+    r = _run(host, "explain", "politesse")
+    assert r.returncode == 0 and "not run" not in r.stderr, (r.stdout, r.stderr)
 
 
 def test_an_extension_not_found_stops_the_build_and_names_itself(tmp_path: Path):

@@ -15,7 +15,9 @@
     graphe search PATTERN            by name, then by displayed texts, string
                                      literals (whole) and comments
     graphe install [--remove]        the git hooks that rebuild it
-    graphe hook                      Claude Code's hook (the plugin's): a line on the
+    graphe trust                     runs the local extensions graphe.toml
+                                     declares, as they are now (T-0154)
+    graphe hook                   Claude Code's hook (the plugin's): a line on the
                                      graph at a session's start; a grep for a node's
                                      name pointed to explain, held once a session when
                                      it looks for a definition ([hook] strict = false)
@@ -47,7 +49,9 @@ The contract (docs/contribution.md): readers and local extensions return a
 contribution through `contribute(project)`. Assembly runs the readers, then
 the core (core.py), then the extensions declared by `[[extensions]]`
 in graphe.toml, in their order. A `with_readers` extension comes in with the
-readers, before the core, and may take over their links.
+readers, before the core, and may take over their links. An extension runs once
+`graphe trust` approved its content (T-0154): a branch checked out does not run
+the code its graphe.toml names; a new or changed one is skipped and named.
 
 Files read (root.py): those git tracks, plus untracked files that
 are not ignored, each to the reader of its extension; `exclude`, in an
@@ -61,6 +65,7 @@ graph older than the host's code or than the tool rebuilds it first.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import itertools
 import json
@@ -114,17 +119,19 @@ def _communities_config() -> tuple[dict[str, str], list[str]]:
 
 # ---------- build
 
-def _newest(listed: set[str]) -> float:
+def _state(listed: set[str]) -> tuple[float, str]:
     """The time of the newest file the graph depends on: all the host's (T-0009, not only the readers': an extension
     reads what it wants) but the excluded ones, graphe.toml, the local extensions and the tool's files (T-0006: a
-    fixed reader makes every host's graph stale). One stat per file tells it is one and its time (T-0089)."""
+    fixed reader makes every host's graph stale). One stat per file tells it is one and its time (T-0089). And a hash
+    of those files' paths (T-0153): a rename, a deletion or a file copied with its old time changes no newest time."""
     # shortcut: one stat per file, 0.31 s on Django; os.scandir per folder reads the times from the folder on Windows
     # (0.17 s, measured); to take it if the check weighs in a query's time.
     patterns = graphe_root.excluded()
     paths = [os.path.join(ROOT, rel) for rel in listed if rel and not graphe_root.designates(rel, patterns)]
-    paths += [ROOT / CONFIGURATION, *(ROOT / e.get("path", "") for e in _declared_extensions()),
-              *Path(__file__).parent.glob("*.py")]
-    newest = 0.0
+    extensions = _declared_extensions()
+    paths += [ROOT / CONFIGURATION, *(ROOT / e.get("path", "") for e in extensions),
+              *Path(__file__).parent.glob("*.py"), *([_trust_file()] if extensions else [])]  # `graphe trust` (T-0154)
+    newest, present = 0.0, []
     for path in paths:
         try:
             s = os.stat(path)
@@ -132,7 +139,8 @@ def _newest(listed: set[str]) -> float:
             continue
         if stat.S_ISREG(s.st_mode):  # not a folder (a submodule, an extension's empty path)
             newest = max(newest, s.st_mtime)
-    return newest
+            present.append(str(path))
+    return newest, hashlib.sha256("\0".join(sorted(present)).encode("utf-8", "surrogateescape")).hexdigest()[:16]
 
 
 def _commit() -> str | None:
@@ -152,12 +160,54 @@ def _declared_extensions() -> list[dict]:
     return graphe_root.configuration().get("extensions", [])
 
 
-def _extension(declaration: dict):
-    """The `contribute` function of a local extension; an extension not found stops the build."""
+def _trust_file() -> Path:
+    """Where `graphe trust` keeps the approved extensions: in the git common directory, out of the work tree and so
+    out of any branch, shared by the worktrees (T-0154)."""
+    r = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=ROOT, capture_output=True, text=True, check=True)
+    return (ROOT / r.stdout.strip()).resolve() / "graphe-trusted.json"
+
+
+def _trusted() -> dict[str, list[str]]:
+    """Each extension's path -> the digests approved for it: every version approved stays, so that a branch's or a
+    worktree's own version, approved there, does not unapprove another's."""
+    file = _trust_file()
+    return json.loads(file.read_bytes()) if file.is_file() else {}
+
+
+def _digest(file: Path) -> str:
+    return hashlib.sha256(file.read_bytes()).hexdigest()
+
+
+def trust() -> int:
+    """T-0154: approves the local extensions graphe.toml declares, as they are now: their path and their content's
+    hash. shortcut: the declared file only, not the modules it imports; to hash a folder if a host's extension
+    imports its own."""
+    approved, store = {}, _trusted()
+    for declaration in _declared_extensions():
+        rel = declaration.get("path", "")
+        if not rel or not (ROOT / rel).is_file():
+            raise RuntimeError(f"local extension {rel!r} not found ([[extensions]] path, {CONFIGURATION})")
+        approved[rel] = _digest(ROOT / rel)
+        store[rel] = sorted({*store.get(rel, []), approved[rel]})
+    _write(_trust_file(), json.dumps(store, indent=1, sort_keys=True))
+    for rel, digest in approved.items():
+        print(f"  {rel}: trusted ({digest[:12]})")
+    if not approved:
+        print(f"  no local extension in {CONFIGURATION}: nothing trusted")
+    return 0
+
+
+def _extension(declaration: dict, trusted: dict[str, list[str]]):
+    """The `contribute` function of a local extension, None when `graphe trust` did not approve its content (T-0154);
+    an extension not found stops the build."""
     rel = declaration.get("path", "")
     file = ROOT / rel
     if not rel or not file.is_file():
         raise RuntimeError(f"local extension {rel!r} not found ([[extensions]] path, {CONFIGURATION})")
+    if _digest(file) not in trusted.get(rel, []):
+        print(f"graphe: local extension {rel} is new or changed since `graphe trust`: not run; `graphe trust` runs "
+              "it, once you have read it", file=sys.stderr)
+        return None
     spec = importlib.util.spec_from_file_location(f"graphe_extension_{file.stem}", file)
     if spec is None:
         raise RuntimeError(f"local extension {rel}: not a Python module")
@@ -219,10 +269,11 @@ def _take_over(contributions: list[tuple[str, dict]]) -> None:
 
 
 def assemble(checking: bool = False, listed: set[str] | None = None) \
-        -> tuple[nx.DiGraph, dict, list[dict], dict[str, list[dict]], list[tuple[str, int]]]:
+        -> tuple[nx.DiGraph, dict, list[dict], dict[str, list[dict]], list[tuple[str, int]], dict[str, str]]:
     """The readers (and the `with_readers` extensions), then the core, then the other local extensions
     in the order of graphe.toml: the directed graph,
-    the coverage, the dangling links, the sites of each contribution and the generated files (`_generated`)."""
+    the coverage, the dangling links, the sites of each contribution, the generated files (`_generated`) and the
+    files a contribution skipped, each with its reason (T-0155)."""
     configuration = graphe_root.configuration()
     graph = nx.DiGraph()
     dangling: list[dict] = []
@@ -240,17 +291,21 @@ def assemble(checking: bool = False, listed: set[str] | None = None) \
         readers = [(name, futures[name].result() if name in futures else run_reader(*arguments[name]))
                    for name in READERS]
     # T-0008: a `with_readers` extension comes in with them, before the core, and may take over their links.
-    with_, after = [], []
-    for declaration in _declared_extensions():
-        (with_ if declaration.get("with_readers") else after).append(declaration)
-    readers += [(d.get("path", ""), _extension(d)(Project(d, graph, checking, listed))) for d in with_]
+    with_, after, untrusted = [], [], {}
+    declarations = _declared_extensions()
+    trusted = _trusted() if declarations else {}
+    for declaration in declarations:
+        if not (contribute := _extension(declaration, trusted)):  # T-0154: skipped, and named with the skipped files
+            untrusted[declaration.get("path", "")] = "local extension not run: new or changed since `graphe trust`"
+            continue
+        (with_ if declaration.get("with_readers") else after).append((declaration, contribute))
+    readers += [(d.get("path", ""), contribute(Project(d, graph, checking, listed))) for d, contribute in with_]
     _take_over(readers)
     _insert(graph, readers, dangling)
     core.enrich(graph, ROOT, listed)
     contributions = list(readers)
-    for declaration in after:
-        contribution = (declaration.get("path", ""),
-                        _extension(declaration)(Project(declaration, graph, checking, listed)))
+    for declaration, contribute in after:
+        contribution = (declaration.get("path", ""), contribute(Project(declaration, graph, checking, listed)))
         if "takeovers" in contribution[1]:
             raise RuntimeError(f"{contribution[0]}: takeovers without with_readers = true ({CONFIGURATION})")
         _insert(graph, [contribution], dangling)
@@ -261,7 +316,9 @@ def assemble(checking: bool = False, listed: set[str] | None = None) \
     coverage = {who: dict(Counter(s["verdict"] for s in site_list if "verdict" in s).most_common())
                 for who, site_list in sites.items()}
     coverage["dangling"] = len(dangling)
-    return _sorted(graph), coverage, dangling, sites, _generated(contributions)
+    skipped = dict(sorted([*((f, r) for _, c in contributions for f, r in c.get("skipped", {}).items()),
+                           *untrusted.items()]))
+    return _sorted(graph), coverage, dangling, sites, _generated(contributions), skipped
 
 
 def _generated(contributions: list[tuple[str, dict]]) -> list[tuple[str, int]]:
@@ -486,12 +543,15 @@ def _missed(graph: nx.DiGraph, n: str) -> None:
 
 
 def build(quiet: bool = False, listed: set[str] | None = None) -> int:
-    start = time.monotonic()
+    start, began = time.monotonic(), time.time()
     OUTPUT.mkdir(exist_ok=True)
-    graph, coverage, dangling, sites, generated = assemble(listed=listed)
+    listed = graphe_root.listing() if listed is None else listed
+    listing = _state(listed)[1]  # what this build reads (T-0153), taken before it reads
+    graph, coverage, dangling, sites, generated, skipped = assemble(listed=listed)
     community_of, names = communities(graph)
     data = {
         "built": time.strftime("%Y-%m-%d %H:%M:%S"), "built_s": time.time(), "commit": _commit(),
+        "listing": listing, "skipped": skipped,
         "coverage": coverage, "communities": {str(i): name for i, name in names.items()},
         "unattributed": _unattributed(graph, sites),
         "nodes": [{**graph.nodes[n], "community": community_of[n]} for n in graph.nodes],
@@ -500,6 +560,7 @@ def build(quiet: bool = False, listed: set[str] | None = None) -> int:
     }
     _write(JSON, json.dumps(data, ensure_ascii=False))
     _write(OUTPUT / "REPORT.md", report(graph, data, community_of, names, generated))
+    os.utime(JSON, (began, began))  # T-0153: as old as its start, so a file edited during the build is newer than it
     if not quiet:
         print(f"{graph.number_of_nodes()} nodes, {graph.number_of_edges()} links, {len(names)} communities, "
               f"{len(dangling)} dangling link(s) - {time.monotonic() - start:.1f} s -> {OUTPUT.relative_to(ROOT)}/")
@@ -577,6 +638,11 @@ def report(graph: nx.DiGraph, data: dict, community_of: dict, names: dict,
               "- dynamic calls: `getattr`, a callback stored in a variable, a receiver that nothing "
               "types (the `ambiguous` ones);",
               "- files that no reader takes, and those that `exclude` removes (graphe.toml).", ""]
+    if skipped := data.get("skipped"):  # T-0155
+        lines += ["## Skipped files", "", f"{len(skipped)} files a reader took but could not read, or local "
+                  "extensions not run: what they define is no node, and `explain` says so for a name they hold.", ""]
+        lines += [f"- {n} {reason}" for reason, n in Counter(skipped.values()).most_common()]
+        lines += ["", *(f"- `{f}`: {reason}" for f, reason in skipped.items()), ""]
     if generated:
         lines += ["## Generated files", "", "Files a tool wrote (git's `linguist-generated`, or a known header); "
                   "repeated, they make the names they define ambiguous.", ""]
@@ -684,18 +750,24 @@ const anchor=()=>{const n=N.find(n=>n.id===decodeURIComponent(location.hash.slic
 
 def load(as_is: bool = False) -> nx.DiGraph:
     """The graph; rebuilt first if it is older than the host's code or than the tool."""
+    data = None
     if not (as_is and JSON.exists()):
         # The sources first: outside a git repository, their one-line error comes before any rebuilding line (T-0069).
         listed = graphe_root.listing()  # the rebuild's too: one walk (T-0087)
-        if not JSON.exists() or _newest(listed) > JSON.stat().st_mtime:
+        newest, listing = _state(listed)
+        stale = not JSON.exists() or newest > JSON.stat().st_mtime
+        data = None if stale else json.loads(JSON.read_bytes())
+        if stale or data.get("listing") != listing:  # T-0153: a file renamed, deleted or copied with its old time
             print("(the graph is older than the code or the tool: rebuilding)", file=sys.stderr)
             build(quiet=True, listed=listed)
-    data = json.loads(JSON.read_bytes())
+            data = None
+    data = data or json.loads(JSON.read_bytes())
     # T-0074: a graph built before the counts per cause; an upgrade may not leave the tool's files newer than it
     if any(isinstance(v, int) for v in data.get("unattributed", {}).values()):
         build(quiet=True)
         data = json.loads(JSON.read_bytes())
-    graph = nx.DiGraph(communities=data["communities"], unattributed=data.get("unattributed", {}))
+    graph = nx.DiGraph(communities=data["communities"], unattributed=data.get("unattributed", {}),
+                       skipped=data.get("skipped", {}))
     for n in data["nodes"]:
         graph.add_node(n["id"], **n)
     for e in data["links"]:
@@ -749,6 +821,12 @@ def _one(graph: nx.DiGraph, text: str) -> str | None:
         return found[0]
     if not found:
         print(f"no node for {text!r} - try: graphe search {text}")
+        # T-0155: a name a skipped file holds may be defined there, which the graph cannot tell
+        word = re.compile(rb"\b%s\b" % re.escape(re.split(r"::|\.", text)[-1].encode()))
+        holding = [f for f in graph.graph.get("skipped", {}) if (ROOT / f).is_file() and word.search((ROOT / f).read_bytes())]
+        if holding:
+            print(f"  {len(holding)} file(s) a reader skipped hold it: {', '.join(holding[:5])}"
+                  f"{' ...' if len(holding) > 5 else ''} (REPORT.md, Skipped files)")
     else:
         print(f"{text!r} designates {len(found)} nodes; pick one:")
         for n in found[:20]:  # each designation scans the graph: Django has 972 `__init__`
@@ -1169,7 +1247,7 @@ def search(graph: nx.DiGraph, pattern: str) -> int:
 def check() -> int:
     """The coverage of each contribution, read in its sites: the classification of the calls, the most frequent
     names of each verdict, then the alerts; a failure if there is an alert or a dangling link."""
-    _, _, dangling, sites, generated = assemble(checking=True)
+    _, _, dangling, sites, generated, skipped = assemble(checking=True)
     alerts = 0
     for who, site_list in sites.items():
         verdicts = Counter(s["verdict"] for s in site_list if "verdict" in s)
@@ -1192,6 +1270,10 @@ def check() -> int:
             print(f"  {f}: {n} ambiguous calls on its names")
         if exclude := _exclude_line(generated):
             print(f"  to drop those whose names are ambiguous, in graphe.toml: {exclude}")
+    if skipped:  # information, no alert (T-0155)
+        print(f"\n== Skipped files: {len(skipped)}")
+        for f, reason in skipped.items():
+            print(f"  {f}: {reason}")
     return 1 if alerts or dangling else 0
 
 
@@ -1302,6 +1384,8 @@ def _command(arguments: list[str]) -> int:
         return hook()
     if command == "install":
         return install(remove="--remove" in rest)
+    if command == "trust" and not rest:
+        return trust()
     if command == "path" and len(positionals) == 2:
         return path(load(), *positionals, undirected="--undirected" in rest)
     if command == "explain" and len(positionals) == 1:
