@@ -1359,7 +1359,7 @@ OVERVIEW = ("- paquet/: 3 nodes, opened:\n"
             "  - paquet/roues.py: 1 node; out 3: paquet/moteur.py 3\n"
             "- outils.py: 1 node; in 6: paquet/moteur.py 3, travail.py 3\n"
             "- travail.py: 1 node; out 3: outils.py 3\n"
-            "tests: 4 nodes; they reach travail.py 4\n")
+            "tests: 4 nodes; their links reach travail.py 4\n")
 
 
 def test_explain_gives_the_areas_of_the_host_or_of_a_folder(tmp_path: Path):

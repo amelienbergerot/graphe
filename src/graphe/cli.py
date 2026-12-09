@@ -721,7 +721,7 @@ def overview(graph: nx.DiGraph, under: str = "") -> list[str]:
 
     show(None if root in named else root, "")  # a host of one file: that file, its one area
     if tests:
-        lines.append(f"tests: {nodes(tests)}; they reach {largest(reach, 5) or 'no area'}")
+        lines.append(f"tests: {nodes(tests)}; their links reach {largest(reach, 5) or 'no area'}")
     else:
         lines.append(f"tests: none under {under}" if under else "tests: none (`[tests]` of graphe.toml names them)")
     return lines
