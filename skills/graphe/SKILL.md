@@ -14,6 +14,7 @@ A line starting `graphe:` in your context comes from the plugin's hook: at a ses
 
 1. Query from inside the host repository:
    - `graphe explain X` - what X calls, what calls X, the documents that cite it. `--source` prints its body; `--all` lifts the truncation.
+   - `graphe explain .` - the host's areas (its folders, a file once its folder is opened), each its size and its links summed to and from the others, the tests in a last line; `graphe explain FOLDER/` the same within a folder. A first look at an unknown host.
    - `graphe callers X --depth N` - the reach of a change. Keep N small (1 to 3).
    - `graphe affected [REV] [--depth N]` - what a diff reaches: the nodes the working tree changes since it left REV (HEAD by default; `main` for a branch's whole change), the definitions it removes, the tests that reach them by the graph's calls with the line to run them (`pytest`, `go test`), then each node's callers (N is 1 by default). The tests that reach no code in the graph (a subprocess, a dynamic call) are counted, never listed: run the suite when that count is large.
    - `graphe path A B` - how A leads to B; `--undirected` when the direction is unknown.

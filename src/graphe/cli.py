@@ -6,6 +6,8 @@
     graphe check                     the coverage of each contribution
     graphe path A B [--undirected]   the shortest path from A to B
     graphe explain X [--all] [--source]   what X calls, what calls X (and its code)
+    graphe explain FOLDER/ | .       its areas (the host's): their size, their
+                                     links summed out and in, the tests apart
     graphe callers X [--depth N]
                                      both say how many calls of X's name no
                                      reader could attribute: grep those
@@ -71,6 +73,7 @@ import itertools
 import json
 import math
 import os
+import posixpath
 import re
 import stat
 import subprocess
@@ -555,7 +558,7 @@ def build(quiet: bool = False, listed: set[str] | None = None) -> int:
         "built": time.strftime("%Y-%m-%d %H:%M:%S"), "built_s": time.time(), "commit": _commit(),
         "listing": listing, "skipped": skipped,
         "coverage": coverage, "communities": {str(i): name for i, name in names.items()},
-        "unattributed": _unattributed(graph, sites),
+        "unattributed": _unattributed(graph, sites), "areas": _largest(graph),  # the session's line (T-0171)
         "nodes": [{**graph.nodes[n], "community": community_of[n]} for n in graph.nodes],
         "links": [{"source": s, "target": t, "relations": sorted(d["relations"]), "confidence": d["confidence"],
                    "locations": d["locations"], "contexts": d["contexts"]} for s, t, d in graph.edges(data=True)],
@@ -569,6 +572,166 @@ def build(quiet: bool = False, listed: set[str] | None = None) -> int:
         for e in dangling[:10]:
             print("  dangling", e["source"], "->", e["target"], e["relation"], e["source_file"], e["source_location"])
     return 0
+
+
+# ---------- areas (T-0171)
+
+# T-0164: a folder is opened when it holds more than this share of the code cut (the host's, or the folder's `explain`
+# is given). Tuned on 18 sample hosts (T-0171): at an eighth no area but a lone file holds more than 12 % of a host,
+# and 17 to 31 areas hold 1 % of it or more; a quarter leaves blocks of 19 to 24 % (tokio's runtime, bevy_ecs,
+# duckdb's src/include), a twelfth doubles Django's areas for no folder an agent would name.
+AREA_SHARE = 1 / 8
+SHOWN_LINKS = 3  # per area, the largest of its links out and in
+
+
+def _code_sizes(graph: nx.DiGraph, under: str = "") -> tuple[Counter, int]:
+    """The code nodes of each file under `under` (a folder ending in /, "" the host), and those of the test files apart:
+    the kinds outside the code (files, documents, tickets, values, `[communities] separate`) count in neither."""
+    files, _ = _test_patterns()
+    off = set(NO_CODE) | set(_communities_config()[0])
+    sizes, tests = Counter(), 0
+    for _, d in graph.nodes(data=True):
+        if d["kind"] not in off and d["source_file"].startswith(under):
+            if files.search(d["source_file"]):
+                tests += 1
+            else:
+                sizes[d["source_file"]] += 1
+    return sizes, tests
+
+
+def _cut(sizes: Counter, under: str = "") -> tuple[dict[str, str], dict[str, str | None]]:
+    """T-0164's cut of the code under `under`: each file's area, and each area's or opened folder's parent, the opened
+    folder it is shown in (None: the top). From the top, a folder is opened when it holds more than AREA_SHARE of the
+    code cut and more than one child, each file directly inside it an area; a folder of one child is skipped
+    (`src/` -> `src/graphe/`)."""
+    total = sum(sizes.values())
+    weight, kids = Counter(), defaultdict(set)
+    for file, n in sizes.items():
+        path = under
+        for part in file[len(under):].split("/")[:-1]:
+            kids[path].add(path + part + "/")
+            path += part + "/"
+            weight[path] += n
+        kids[path].add(file)
+    parent, opened = {}, set()
+
+    def walk(folder: str, above: str | None) -> None:
+        while len(kids[folder]) == 1:
+            folder = next(iter(kids[folder]))
+        parent[folder] = above
+        if folder.endswith("/") or folder == under:
+            if above is None or (weight[folder] > total * AREA_SHARE and len(kids[folder]) > 1):
+                opened.add(folder)
+                for child in sorted(kids[folder]):
+                    walk(child, folder)
+
+    walk(under, None)
+    area = {}
+    for file in sizes:
+        path = under
+        for part in file[len(under):].split("/")[:-1]:
+            path += part + "/"
+            if path in parent and path not in opened:
+                break
+        else:
+            path = file
+        area[file] = path
+    return area, parent
+
+
+def areas(graph: nx.DiGraph, under: str = "") -> dict[str, str]:
+    """Each code file under `under` (a folder ending in /, "" the host) -> its area, the folder or file the overview
+    names (T-0171): the host is cut against its whole code, a folder against its own. Test files are in none."""
+    return _cut(_code_sizes(graph, under)[0], under)[0]
+
+
+def _shape(graph: nx.DiGraph, under: str = "") -> tuple[dict, dict, Counter, int]:
+    """The cut of `under`: each file's area, each item's parent, each item's size (an area's or an opened folder's code
+    nodes), the test nodes."""
+    sizes, tests = _code_sizes(graph, under)
+    area, parent = _cut(sizes, under)
+    size = Counter()
+    for file, n in sizes.items():
+        item = area[file]
+        while item is not None:
+            size[item] += n
+            item = parent[item]
+    return area, parent, size, tests
+
+
+def _within(parent: dict, size: Counter, folder: str | None) -> list[str]:
+    """The items shown in `folder` (None: the top itself), the largest first."""
+    return sorted((p for p, above in parent.items() if above == folder), key=lambda p: (-size[p], p))
+
+
+def overview(graph: nx.DiGraph, under: str = "") -> list[str]:
+    """T-0171: the areas of the code under `under` (a folder ending in /, "" the host), each its code nodes and its links
+    summed out to the other areas and in from them (containment aside, the tests apart); the areas under 1 % of the
+    code folded; a last line for the tests, the areas they reach. Outside `under`, a node counts in the host's area."""
+    area, parent, size, tests = _shape(graph, under)
+    outer = areas(graph) if under else {}
+    files, _ = _test_patterns()
+    root = _within(parent, size, None)[0]  # under, or the folder its single children lead to
+    total, tests_ = size[root], "(tests)"
+    where = {}
+    for n, d in graph.nodes(data=True):
+        f = d["source_file"]
+        where[n] = area.get(f) or (tests_ if f.startswith(under) and files.search(f) else outer.get(f))
+    out, into, reach = defaultdict(Counter), defaultdict(Counter), Counter()
+    for s, t, d in graph.edges(data=True):
+        a, b = where[s], where[t]
+        if a and b and a != b and b != tests_ and set(d["relations"]) - {"contains", "method"}:
+            if a == tests_:
+                reach[b] += 1
+                continue
+            if a in parent:
+                out[a][b] += 1
+            if b in parent:
+                into[b][a] += 1
+
+    def nodes(n: int) -> str:
+        return f"{n} node{'s' * (n != 1)}"
+
+    def largest(counter: Counter, limit: int) -> str:
+        ranked = sorted(counter.items(), key=lambda p: (-p[1], p[0]))
+        more = f" ... ({len(ranked) - limit} more)" if len(ranked) > limit else ""
+        return ", ".join(f"{a} {n}" for a, n in ranked[:limit]) + more
+
+    def links(word: str, counter: Counter) -> str:
+        return f"; {word} {counter.total()}: {largest(counter, SHOWN_LINKS)}" if counter else ""
+
+    named = set(area.values())
+    lines = [f"{under or '.'}: {total} nodes of code in {len(named)} areas, the tests apart; each area's links out to "
+             f"the other areas and in from them, the {SHOWN_LINKS} largest. `graphe explain FOLDER/` cuts a folder."]
+
+    def show(folder: str | None, indent: str) -> None:
+        within = _within(parent, size, folder)
+        small = [p for p in within if size[p] * 100 < total]
+        for p in within:
+            if len(small) > 1 and p in small:
+                continue
+            if p in named:
+                lines.append(f"{indent}- {p}: {nodes(size[p])}{links('out', out[p])}{links('in', into[p])}")
+            else:
+                lines.append(f"{indent}- {p}: {nodes(size[p])}, opened:")
+                show(p, indent + "  ")
+        if len(small) > 1:
+            lines.append(f"{indent}- and {len(small)} smaller areas, under 1 % of the code each: "
+                         f"{nodes(sum(size[p] for p in small))}")
+
+    show(None if root in named else root, "")  # a host of one file: that file, its one area
+    if tests:
+        lines.append(f"tests: {nodes(tests)}; their links reach {largest(reach, 5) or 'no area'}")
+    else:
+        lines.append(f"tests: none under {under}" if under else "tests: none (`[tests]` of graphe.toml names them)")
+    return lines
+
+
+def _largest(graph: nx.DiGraph) -> list:
+    """For the session's line (T-0171): the host's first areas, the largest first, an opened one with its own."""
+    _, parent, size, _ = _shape(graph)
+    top = _within(parent, size, None)[0]
+    return [[p, [c.removeprefix(p) for c in _within(parent, size, p)[:3]]] for p in _within(parent, size, top)[:5]]
 
 
 # ---------- the report
@@ -594,6 +757,7 @@ def report(graph: nx.DiGraph, data: dict, community_of: dict, names: dict,
         "", "`ours`: linked for sure; `ours?`: linked by name alone (INFERRED); `ambiguous`: a name that "
         "several of our functions bear, on an untyped receiver - not linked; `external`, `engine`: "
         "outside the repository. Details: `graphe check`.", "",
+        "## Areas", "", *overview(graph), "",
         "## Most connected", "",
     ]
     def real(links) -> int:  # without containment (file, class -> function)
@@ -819,8 +983,8 @@ def find(graph: nx.DiGraph, text: str) -> list[str]:
     return sorted(found)
 
 
-def _one(graph: nx.DiGraph, text: str) -> str | None:
-    found = find(graph, text)
+def _one(graph: nx.DiGraph, text: str, found: list[str] | None = None) -> str | None:
+    found = find(graph, text) if found is None else found
     if len(found) == 1:
         return found[0]
     if not found:
@@ -931,7 +1095,14 @@ def view(graph: nx.DiGraph, x: str | None) -> int:
 
 
 def explain(graph: nx.DiGraph, x: str, all_: bool, code: bool = False) -> int:
-    n = _one(graph, x)
+    # T-0171: `.` or `FOLDER/` the areas; a bare `FOLDER` too, when no node bears that name (Go's `models` package)
+    folder = posixpath.normpath(x.replace("\\", "/"))
+    under = "" if folder == "." else folder + "/"
+    found = None if x.endswith(("/", "\\")) or folder == "." else find(graph, x)
+    if not found and any(d["source_file"].startswith(under) for _, d in graph.nodes(data=True)):
+        print("\n".join(overview(graph, under)))
+        return 0
+    n = _one(graph, x, found)
     if n is None:
         return 2
     d = graph.nodes[n]

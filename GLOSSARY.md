@@ -83,6 +83,10 @@ _Avoid_: number (an issue's number is GitHub's, not its identifier), key
 **Citation**:
 The link from a document or an issue to a node it names, or to a ticket it designates by its identifier.
 
+**Area**:
+A folder of the host, or a file once its folder is opened, at the cut the overview chooses: from the root, a folder holding more than an eighth of the code and more than one child is opened (T-0164, T-0171). The unit of `graphe explain .`, not the community, which lays out the page.
+_Avoid_: module (Python's file, Go's repository), package, component, community
+
 **Keyed link**:
 A link from the place that names a **key** (a string shared by both ends: a route, a command, an action) to the code that answers that key, where no name in the code joins them.
 _Avoid_: framework link, magic link, convention link

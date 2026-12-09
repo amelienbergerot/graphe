@@ -77,31 +77,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   pilot shows whether an agent calls `affected`. The API a change may
   break is set aside until a library host (protobuf, guava, libsignal)
   asks what a change breaks for its users.
-- **The graph does not tell a host's architecture.** [T-0170, T-0171] (graphe, the user's
-  request, 2026-12-03) A direction: detect a host's modules, bounded
-  contexts and layers, its circular dependencies and its boundary
-  violations, unasked. The communities group nodes for the layout and
-  `explain`'s `community:` line only; no command names a cycle between
-  modules or a call across a layer. To weigh: cycles from the graph's
-  module-level dependencies (cheap), layers and contexts from the folders
-  and the communities, and the rules a boundary violation breaks, the
-  host's or guessed.
-  Widened (the user's request, 2026-12-07): beyond functions and methods,
-  the components, the APIs, the events, the databases and the flows
-  between services. The graph's nodes are code definitions; an HTTP route,
-  an event, a table or a call to another service is at best a literal in
-  a body (T-0113's `strings`). To weigh, per kind, the node and the link
-  that would carry it: a route to its handler and to the clients that call
-  its URL, an event from its emitter to its listeners, a table or an ORM
-  model to the code that reads and writes it, a service to another by
-  their HTTP, gRPC or queue clients. Several are the framework's links of
-  "The links a framework creates are outside the graph" (T-0047).
-  Roadmap (T-0167, 2026-12-09, from T-0164): a host's overview by area,
-  T-0171; REPORT.md's cycles without re-exports, T-0170. Set aside:
-  cycles between areas until a host asks for them; layers and boundary
-  violations until a host writes its layers down or asks why a call
-  crosses one. Routes, events, tables and services go with the `[keys]`
-  presets (the entry below).
 - **The graph's page shows nodes, not an architecture nor a change.** [T-0173]
   (graphe, the user's request, 2026-12-07) A direction: a page on which a
   developer understands quickly a host's architecture or a change's
@@ -444,6 +419,35 @@ Ruled out by T-0167 (2026-12-09, the roadmap of T-0158):
 
 Settled by tickets (2026-12-09):
 
+- **The graph does not tell a host's architecture.** [T-0170, T-0171] (graphe, the user's
+  request, 2026-12-03) A direction: detect a host's modules, bounded
+  contexts and layers, its circular dependencies and its boundary
+  violations, unasked. The communities group nodes for the layout and
+  `explain`'s `community:` line only; no command names a cycle between
+  modules or a call across a layer. To weigh: cycles from the graph's
+  module-level dependencies (cheap), layers and contexts from the folders
+  and the communities, and the rules a boundary violation breaks, the
+  host's or guessed.
+  Widened (the user's request, 2026-12-07): beyond functions and methods,
+  the components, the APIs, the events, the databases and the flows
+  between services. The graph's nodes are code definitions; an HTTP route,
+  an event, a table or a call to another service is at best a literal in
+  a body (T-0113's `strings`). To weigh, per kind, the node and the link
+  that would carry it: a route to its handler and to the clients that call
+  its URL, an event from its emitter to its listeners, a table or an ORM
+  model to the code that reads and writes it, a service to another by
+  their HTTP, gRPC or queue clients. Several are the framework's links of
+  "The links a framework creates are outside the graph" (T-0047).
+  Roadmap (T-0167, 2026-12-09, from T-0164): a host's overview by area,
+  T-0171; REPORT.md's cycles without re-exports, T-0170. Set aside:
+  cycles between areas until a host asks for them; layers and boundary
+  violations until a host writes its layers down or asks why a call
+  crosses one. Routes, events, tables and services go with the `[keys]`
+  presets (the entry below).
+  Settled by T-0170 (d2e9c6b) and T-0171 (cdfcbc4), 2026-12-09: REPORT.md's
+  cycles skip a package's re-exports (Django 97 to 6); `explain .`,
+  `explain FOLDER/`, REPORT.md's `## Areas` and the session-start line give
+  a host's areas. The set-asides above stay, each with its trigger.
 - **Only its author can install the tool.** [T-0169] (All hosts, 2026-11-18, the
   user's request) The install depends on a local clone, an editable
   `uv tool install` and PowerShell (README); ADR 0001 says "for a single

@@ -1350,6 +1350,54 @@ def test_the_hook_reads_each_name_of_an_alternation_and_each_grep_of_a_command(t
         assert (r.returncode, r.stdout) == (0, ""), (command, r.stdout)
 
 
+AREAS = {"outils.py": CALLEE, "travail.py": CALLER, "tests/test_travail.py": TRAVAIL_TESTS,
+         "paquet/moteur.py": "from outils import aider\n\n\ndef un():\n    return aider()\n\n\ndef deux():\n    return un()\n",
+         "paquet/roues.py": "from paquet.moteur import deux\n\n\ndef rouler():\n    return deux()\n"}
+# A file's links to another: its import of the file, of the name, and the call (Python's reader, T-0164).
+OVERVIEW = ("- paquet/: 3 nodes, opened:\n"
+            "  - paquet/moteur.py: 2 nodes; out 3: outils.py 3; in 3: paquet/roues.py 3\n"
+            "  - paquet/roues.py: 1 node; out 3: paquet/moteur.py 3\n"
+            "- outils.py: 1 node; in 6: paquet/moteur.py 3, travail.py 3\n"
+            "- travail.py: 1 node; out 3: outils.py 3\n"
+            "tests: 4 nodes; their links reach travail.py 4\n")
+
+
+def test_explain_gives_the_areas_of_the_host_or_of_a_folder(tmp_path: Path):
+    """T-0171: `explain .` cuts the host into areas (T-0164), each its size and its links summed out and in, the tests
+    apart in a last line; `explain FOLDER` cuts the folder against its own code; a file or a name stays a node."""
+    host = _host(tmp_path, AREAS, tracked=".")
+    r = _run(host, "explain", ".")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.startswith(".: 5 nodes of code in 4 areas"), r.stdout
+    assert r.stdout.endswith("\n" + OVERVIEW), r.stdout
+    for folder in ("paquet/", "paquet", "./paquet"):
+        r = _run(host, "explain", folder)
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.startswith("paquet/: 3 nodes of code in 2 areas"), r.stdout
+        assert r.stdout.endswith("\n- paquet/moteur.py: 2 nodes; out 3: outils.py 3; in 3: paquet/roues.py 3\n"
+                                 "- paquet/roues.py: 1 node; out 3: paquet/moteur.py 3\n"
+                                 "tests: none under paquet/\n"), r.stdout
+    r = _run(host, "explain", "paquet/roues.py")
+    assert r.returncode == 0 and "[file]" in r.stdout, r.stdout
+    r = _run(host, "explain", "absent/")
+    assert r.returncode == 2 and "no node for 'absent/'" in r.stdout, r.stdout
+
+
+def test_the_report_opens_with_the_areas_and_the_session_names_the_largest(tmp_path: Path):
+    """T-0171: REPORT.md's first section is `explain .`'s overview; the session's first line names the host's largest
+    areas, computed at build: the hook loads no networkx (T-0084)."""
+    host = _host(tmp_path, AREAS, tracked=".")
+    assert _run(host, "build").returncode == 0
+    report = (host / "graphe" / "REPORT.md").read_text(encoding="utf-8")
+    assert report.index("## Areas") < report.index("## Most connected"), report
+    assert "\n" + OVERVIEW + "\n## Most connected" in report, report
+    line = json.loads(_started(host).stdout)["hookSpecificOutput"]["additionalContext"]
+    assert "largest areas (`graphe explain .`): paquet/ (moteur.py, roues.py), outils.py, travail.py." in line, line
+    assert "\n" not in line, line
+    _, modules = _imported(host, {"cwd": str(host), "hook_event_name": "SessionStart", "source": "startup"})
+    assert not modules & {"networkx", "graphe.cli", "graphe.core"}, modules
+
+
 def _started(host: Path, cwd: Path | None = None) -> subprocess.CompletedProcess:
     return _run(host, "hook", input=json.dumps({"hook_event_name": "SessionStart", "source": "startup",
                                                 "cwd": str(cwd or host)}))
