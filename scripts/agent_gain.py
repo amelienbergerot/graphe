@@ -1,0 +1,467 @@
+"""Whether an agent works better with the graph: Django tasks, an agent with and without graphe (T-0156, T-0162).
+
+    uv run python scripts/agent_gain.py mine  --work E:/dev/hosts/agent-gain [--count 10] [--seed 156]
+    uv run python scripts/agent_gain.py run   --work E:/dev/hosts/agent-gain [--runs 3] [--jobs 2]
+    uv run python scripts/agent_gain.py score --work E:/dev/hosts/agent-gain
+
+A task is a commit "Fixed #N" on Django's main after the model's cutoff, replayed from its parent: the Trac ticket's
+text as prompt, its tests hidden until scoring, kept only if one test goes from fail to pass (SWE-bench's recipe).
+`mine` draws the candidates in a seeded order and validates them until --count pass, into tests/agent_gain/tasks.jsonl.
+`run` runs Claude Code headless per task, arm and run, in a one-commit checkout of the parent, and scores the patch
+by the task's tests (runs.jsonl, transcripts/ under --work). `score` prints the report: cost per arm (all input
+tokens at the input rate, so the cache and run order do not bias it), resolve rate, the paired Wilcoxon test,
+Miller's sizing of the full set, and how often the "with" arm called graphe.
+
+--work holds a clone of Django (`git clone --filter=blob:none https://github.com/django/django.git django`), a venv
+with asgiref, sqlparse and tzdata (`venv/`), and everything the runs write. Not in CI: it spends the subscription.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import io
+import json
+import math
+import os
+import random
+import re
+import shutil
+import stat
+import statistics
+import subprocess
+import sys
+import tarfile
+import threading
+import time
+import urllib.request
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from agent_usage import QUERY  # the graphe queries, as T-0123 counts them
+
+REPO = Path(__file__).resolve().parent.parent
+TASKS = REPO / "tests" / "agent_gain" / "tasks.jsonl"
+SINCE = "2026-07-01"  # after Sonnet 5.5's cutoff (June 2026): a fix the model cannot remember
+MODEL = "claude-sonnet-5-5"  # T-0162: Sonnet 5.5 alone
+RATES = {  # dollars per million tokens, in and out (the claude-api skill's table, 2026-11-03)
+    "claude-sonnet-5-5": (2.0, 10.0), "claude-haiku-5-5": (0.10, 0.50), "claude-haiku-4-5": (1.0, 5.0),
+    "claude-opus-5-5": (4.0, 20.0),
+}
+FIXED = re.compile(r"^Fixed #(\d+) -- ")
+MAX_CODE_FILES = 5  # T-0162: out, the PRs touching more code files
+HEAD = re.compile(r"^\w+ \(([\w.]+)\)")  # `test_x (app.tests.Case.test_x)`, Python 3.11's form
+STATUS = re.compile(r" \.\.\. (ok|FAIL|ERROR|skipped|expected failure|unexpected success)\b")
+OUTCOME = {"ok": "pass", "expected failure": "pass", "skipped": "skip", "FAIL": "fail", "ERROR": "fail",
+           "unexpected success": "fail"}
+
+
+def is_candidate(subject: str, paths: list[str]) -> bool:
+    """A commit fixing a Trac ticket, with tests, touching 1 to MAX_CODE_FILES files of django/."""
+    code = sum(p.startswith("django/") for p in paths)
+    return bool(FIXED.match(subject)) and any(p.startswith("tests/") for p in paths) and 0 < code <= MAX_CODE_FILES
+
+
+def test_labels(paths: list[str]) -> list[str]:
+    """runtests.py's labels for the touched test files: a test module by its dotted path, any other module of an app
+    by the app (its fixtures and models serve all its tests); not the files outside a .py."""
+    modules, apps = set(), set()
+    for p in paths:
+        parts = p.removesuffix(".py").split("/")
+        if p.startswith("tests/") and p.endswith(".py") and len(parts) > 2:
+            (modules.add(".".join(parts[1:])) if parts[-1].startswith("test") else apps.add(parts[1]))
+    return sorted(apps | {m for m in modules if m.split(".")[0] not in apps})
+
+
+def parse_tests(output: str) -> dict[str, str]:
+    """runtests.py --verbosity 2's progress lines to pass, fail or skip per test id; a docstring puts the status on
+    the next line, a failed subtest fails its test. The tracebacks after the first `=====` are not read."""
+    statuses, current = {}, None
+    for line in output.splitlines():
+        if line.startswith("====="):
+            break
+        if head := HEAD.match(line):
+            current, line = head.group(1), line[head.end():]
+        for found in STATUS.finditer(line) if current else ():
+            status = OUTCOME[found.group(1)]
+            if statuses.get(current) != "fail":
+                statuses[current] = status
+    return statuses
+
+
+def classify(before: dict[str, str], after: dict[str, str]) -> tuple[list[str], list[str]]:
+    """FAIL_TO_PASS: passing after, not before (absent included); PASS_TO_PASS: passing in both."""
+    passed = [t for t, s in after.items() if s == "pass"]
+    return sorted(t for t in passed if before.get(t) != "pass"), sorted(t for t in passed if before.get(t) == "pass")
+
+
+def measure(events: list[dict]) -> dict:
+    """One run's record from its stream-json events: its tool calls (a subagent's included), its graphe queries
+    (`affected` apart) and skill loads, the hook's hints, and the tokens per model, every input token in `input`."""
+    uses, hints, resets, rejected = {}, 0, 0, False
+    for e in events:
+        if e.get("type") == "assistant":
+            for block in e["message"].get("content") or ():
+                if block.get("type") == "tool_use":
+                    uses[block["id"]] = block  # a block repeated by the stream counts once
+        elif e.get("type") == "system" and e.get("subtype") == "hook_response":
+            hints += e.get("hook_event") == "PreToolUse" and "graphe" in (e.get("output") or "")
+        elif e.get("type") == "rate_limit_event":
+            info = e.get("rate_limit_info") or {}
+            resets, rejected = info.get("resetsAt") or resets, rejected or info.get("status") == "rejected"
+    result = next((e for e in reversed(events) if e.get("type") == "result"), {})
+    queries = [m.group(3) for b in uses.values() if b["name"] in ("Bash", "PowerShell")
+               for m in QUERY.finditer(b["input"].get("command", ""))]
+    return {
+        "tool_calls": len(uses), "tools": dict(Counter(b["name"] for b in uses.values())),
+        "files_read": len({b["input"].get("file_path") for b in uses.values() if b["name"] == "Read"}),
+        "graphe_calls": len(queries), "affected_calls": queries.count("affected"),
+        "graphe_skill": sum(b["name"] == "Skill" and "graphe" in str(b["input"].get("skill")) for b in uses.values()),
+        "hints": hints, "turns": result.get("num_turns"), "duration_ms": result.get("duration_ms"),
+        "total_cost_usd": result.get("total_cost_usd"), "subtype": result.get("subtype"),
+        "is_error": result.get("is_error"),
+        "rate_limited": resets if rejected or result.get("api_error_status") == 429 else None,
+        "usage": {model: {"input": u["inputTokens"] + u["cacheReadInputTokens"] + u["cacheCreationInputTokens"],
+                          "output": u["outputTokens"]} for model, u in (result.get("modelUsage") or {}).items()},
+    }
+
+
+def cost(usage: dict) -> float:
+    """Dollars at API rates, every input token at the input rate: cache-adjusted (T-0162), so the cache a previous
+    run left warm does not lower the next one's cost."""
+    return sum(u["input"] * RATES[m][0] + u["output"] * RATES[m][1] for m, u in usage.items()) / 1e6
+
+
+def summarize(records: list[dict]) -> dict:
+    """Per arm: cost, resolve rate, calls, time, the share of runs that queried graphe. Paired by task, "with" minus
+    "without": the mean cost difference, Wilcoxon's p, and Miller's n for the full set (arXiv 2411.00640, eq. 9)."""
+    from scipy import stats  # noqa: PLC0415 - only the report needs it
+
+    by = defaultdict(list)
+    for r in records:
+        by[r["arm"], r["task"]].append(cost(r["usage"]))
+    arms = {}
+    for arm in ("without", "with"):
+        rs = [r for r in records if r["arm"] == arm]
+        costs = [cost(r["usage"]) for r in rs]
+        arms[arm] = {"runs": len(rs), "cost": round(statistics.mean(costs), 4),
+                     "cost_sd": round(statistics.stdev(costs), 4), "resolved": round(_share(rs, "resolved"), 4),
+                     "tool_calls": statistics.mean(r["tool_calls"] for r in rs),
+                     "files_read": statistics.mean(r["files_read"] for r in rs),
+                     "minutes": round(statistics.mean(r["duration_ms"] for r in rs) / 60_000, 2),
+                     "graphe_share": round(sum(r["graphe_calls"] > 0 for r in rs) / len(rs), 4),
+                     "affected_calls": sum(r["affected_calls"] for r in rs)}
+    tasks = sorted({t for a, t in by if (("with", t) in by and ("without", t) in by)})
+    diffs = [statistics.mean(by["with", t]) - statistics.mean(by["without", t]) for t in tasks]
+    k = min(len(by[key]) for key in by)  # shortcut: one K for both arms; per arm if a campaign mixes them
+    sigma2 = {arm: round(statistics.mean(statistics.variance(by[arm, t]) for t in tasks), 6) for arm in arms}
+    omega2 = max(0.0, round(statistics.variance(diffs) - sigma2["with"] / k - sigma2["without"] / k, 6))
+    z = stats.norm.ppf(1 - 0.05 / 2) + stats.norm.ppf(0.8)  # alpha 0.05 two-sided, power 0.8
+    n = {share: math.ceil(z * z * (omega2 + sigma2["with"] / k + sigma2["without"] / k)
+                          / (share * arms["without"]["cost"]) ** 2) for share in (0.1, 0.2, 0.3)}
+    nonzero = [d for d in diffs if d]
+    return {"arms": arms, "tasks": len(tasks), "k": k, "paired_diff": round(statistics.mean(diffs), 4),
+            "p": float(stats.wilcoxon(nonzero).pvalue) if len(nonzero) > 1 else None,
+            "omega2": omega2, "sigma2": sigma2, "n": n}
+
+
+def _share(records: list[dict], key: str) -> float:
+    return sum(bool(r[key]) for r in records) / len(records)
+
+
+def git(cwd: Path, *args: str, data: bytes | None = None) -> bytes:
+    p = subprocess.run(["git", *args], cwd=cwd, input=data, capture_output=True)
+    if p.returncode:
+        raise RuntimeError(f"git {' '.join(args)}: {p.stderr.decode(errors='replace')}")
+    return p.stdout
+
+
+def remove(path: Path) -> None:
+    """rmtree, git's read-only pack files included."""
+    def writable(function, name, _):
+        os.chmod(name, stat.S_IWRITE)
+        function(name)
+    if path.exists():
+        shutil.rmtree(path, onexc=writable)
+
+
+def checkout(clone: Path, commit: str, tree: Path) -> None:
+    """The commit's files as a repository of one commit: no later commit, so the fix is out of the agent's reach."""
+    remove(tree)
+    tree.mkdir(parents=True)
+    stream = [b"commit refs/heads/main\ncommitter agent-gain <agent-gain@localhost> 0 +0000\n",
+              b"data %d\n%s\n" % (len(commit), commit.encode())]
+    with tarfile.open(fileobj=io.BytesIO(git(clone, "-c", "core.autocrlf=false", "archive", "--format=tar", commit))) as tar:
+        for member in tar:
+            if member.isfile() or member.issym():
+                data = member.linkname.encode() if member.issym() else tar.extractfile(member).read()
+                mode = "120000" if member.issym() else "100755" if member.mode & 0o111 else "100644"
+                stream.append(b"M %s inline %s\ndata %d\n%s\n" % (mode.encode(), member.name.encode(), len(data), data))
+    git(tree, "init", "-q", "-b", "main")
+    git(tree, "config", "core.autocrlf", "false")  # the task's patches apply byte for byte
+    # One pack, not a loose object per file: git add and write-tree took minutes here, file by file.
+    git(tree, "fast-import", "--quiet", data=b"".join(stream))
+    git(tree, "reset", "-q", "--hard", "main")
+
+
+def run_tests(tree: Path, labels: list[str], python: Path) -> dict[str, str]:
+    env = dict(os.environ, PYTHONPATH=str(tree), PYTHONIOENCODING="utf-8")
+    p = subprocess.run([str(python), "tests/runtests.py", "--verbosity", "2", "--parallel", "1", *labels], cwd=tree,
+                       env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3600,
+                       stdin=subprocess.DEVNULL)
+    return parse_tests(p.stdout + p.stderr)
+
+
+def patched_paths(patch: bytes) -> list[str]:
+    return re.findall(r"^diff --git a/(\S+) b/", patch.decode("utf-8", "replace"), re.MULTILINE)
+
+
+def evaluate(tree: Path, task: dict, patch: bytes, python: Path) -> dict[str, str]:
+    """The task's tests over the patch, SWE-bench's way: the patch less the test files, then the PR's tests."""
+    git(tree, "reset", "-q", "--hard")
+    git(tree, "clean", "-fdq")
+    test_patch = task["test_patch"].encode()
+    if patch.strip():
+        git(tree, "apply", "--binary", *(f"--exclude={p}" for p in patched_paths(test_patch)), "-", data=patch)
+    git(tree, "apply", "--binary", "-", data=test_patch)
+    return run_tests(tree, task["test_labels"], python)
+
+
+# Mining
+
+
+def candidates(clone: Path) -> list[dict]:
+    log = git(clone, "log", f"--since={SINCE}", "--first-parent", "--format=%x00%H%x09%cs%x09%s", "--name-only",
+              "origin/main").decode("utf-8", "replace")
+    found = []
+    for entry in log.split("\0")[1:]:
+        head, *paths = entry.strip().splitlines()
+        sha, day, subject = head.split("\t", 2)
+        if is_candidate(subject, [p for p in paths if p]):
+            found.append({"commit": sha, "merged": day, "subject": subject, "paths": [p for p in paths if p]})
+    return sorted(found, key=lambda c: c["commit"])
+
+
+def trac(ticket: str) -> str:
+    """The ticket's summary and description, never its comments: they quote the fix."""
+    url = f"https://code.djangoproject.com/ticket/{ticket}?format=tab"
+    with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310 - a fixed https host
+        row = next(csv.DictReader(io.StringIO(response.read().decode("utf-8-sig")), delimiter="\t"))
+    return f"{row['summary']}\n\n{row['description']}".replace("\r\n", "\n").strip()
+
+
+def pull_request(sha: str) -> int | None:
+    gh = shutil.which("gh") or r"C:\Program Files\GitHub CLI\gh.exe"
+    p = subprocess.run([gh, "api", f"repos/django/django/commits/{sha}/pulls", "--jq", ".[0].number"],
+                       capture_output=True, text=True)
+    return int(p.stdout) if p.returncode == 0 and p.stdout.strip().isdigit() else None
+
+
+def validate(work: Path, candidate: dict) -> dict | str:
+    """The task, or why the candidate is out: no test going from fail to pass, no ticket text."""
+    clone, sha = work / "django", candidate["commit"]
+    parent = git(clone, "rev-parse", f"{sha}^").decode().strip()
+    test_patch = git(clone, "diff", "--binary", parent, sha, "--", "tests")
+    gold = git(clone, "diff", "--binary", parent, sha, "--", ".", ":(exclude)tests")
+    labels = test_labels(candidate["paths"])
+    tree = work / "mine" / sha[:12]
+    checkout(clone, parent, tree)
+    python = work / "venv" / "Scripts" / "python.exe"
+    task = {"test_patch": test_patch.decode(), "test_labels": labels}
+    before = evaluate(tree, task, b"", python)
+    after = evaluate(tree, task, gold, python)  # the gold patch scored as an agent's would be
+    remove(tree)
+    fail_to_pass, pass_to_pass = classify(before, after)
+    if not fail_to_pass:
+        return f"no test from fail to pass ({len(after)} tests after)"
+    ticket = FIXED.match(candidate["subject"]).group(1)
+    text = trac(ticket)
+    if len(text.splitlines()) < 3:
+        return "no ticket description"
+    return {"id": f"django-{ticket}", "host": "django", "pr": pull_request(sha), "ticket": ticket, "commit": sha,
+            "parent": parent, "merged": candidate["merged"], "problem_statement": text, "test_labels": labels,
+            "FAIL_TO_PASS": fail_to_pass, "PASS_TO_PASS": pass_to_pass, "test_patch": test_patch.decode()}
+
+
+def mine(work: Path, count: int, seed: int) -> None:
+    """Draws the candidates in a seeded order and validates them until `count` pass: a seeded random draw among
+    the validated candidates, without validating them all. Each verdict goes to mine.jsonl under --work."""
+    pool = candidates(work / "django")
+    random.Random(seed).shuffle(pool)
+    tasks = []
+    with open(work / "mine.jsonl", "a", encoding="utf-8") as log:
+        for c in pool:
+            if len(tasks) == count:
+                break
+            verdict = validate(work, c)
+            print(c["commit"][:12], c["subject"][:70], "->", verdict if isinstance(verdict, str) else "task",
+                  flush=True)
+            log.write(json.dumps({"seed": seed, "commit": c["commit"], "kept": not isinstance(verdict, str),
+                                  "why": verdict if isinstance(verdict, str) else None}) + "\n")
+            if not isinstance(verdict, str):
+                tasks.append(verdict)
+    TASKS.parent.mkdir(exist_ok=True)
+    TASKS.write_text("".join(json.dumps(t) + "\n" for t in tasks), encoding="utf-8")
+    print(f"{len(tasks)} tasks of {len(pool)} candidates ({count} asked), seed {seed}: {TASKS}")
+
+
+# Running
+
+
+def build_graph(work: Path, task: dict, graphe: Path) -> Path:
+    """The task's graph, built once at its parent commit, its time kept apart (not the agent's)."""
+    tree = work / "graphs" / task["id"]
+    if not (tree / "graphe" / "graphe.json").exists():
+        checkout(work / "django", task["parent"], tree)
+        start = time.monotonic()
+        subprocess.run([str(graphe), "build", "--quiet"], cwd=tree, check=True, stdin=subprocess.DEVNULL)
+        (tree / "build.json").write_text(json.dumps({"seconds": round(time.monotonic() - start, 1)}))
+    return tree / "graphe"
+
+
+def arm_env(work: Path, arm: str, config: Path, tree: Path) -> dict[str, str]:
+    """A fresh config directory, auto memory off, the venv that runs Django's tests first; graphe only in "with"."""
+    path = [d for d in os.environ["PATH"].split(os.pathsep) if d and not any(
+        (Path(d) / name).exists() for name in ("graphe", "graphe.exe"))]
+    first = [str(work / "venv" / "Scripts")] + ([str(work / "bin")] if arm == "with" else [])
+    return dict(os.environ, CLAUDE_CONFIG_DIR=str(config), CLAUDE_CODE_DISABLE_AUTO_MEMORY="1",
+                PATH=os.pathsep.join(first + path), PYTHONPATH=str(tree), VIRTUAL_ENV=str(work / "venv"))
+
+
+def run_one(work: Path, task: dict, arm: str, rep: int, plugin: Path, claude: str) -> dict | None:
+    """One run: the agent on the task in a one-commit checkout of its parent, then its patch scored. None when the
+    subscription's limit stopped it (to rerun), the record otherwise; a cap (turns, budget) counts unresolved."""
+    name = f"{task['id']}/{arm}-{rep}"
+    tree, config = work / "runs" / name, work / "config" / name
+    checkout(work / "django", task["parent"], tree)
+    if arm == "with":
+        shutil.copytree(work / "graphs" / task["id"] / "graphe", tree / "graphe")
+        with open(tree / ".git" / "info" / "exclude", "a") as exclude:
+            exclude.write("graphe/\n")  # out of the agent's diff and of `git status`
+    remove(config)
+    config.mkdir(parents=True)
+    shutil.copy(Path.home() / ".claude" / ".credentials.json", config)  # T-0162: the subscription, per run
+    transcript = work / "transcripts" / f"{name}.jsonl"
+    transcript.parent.mkdir(parents=True, exist_ok=True)
+    command = [claude, "-p", task["problem_statement"], "--output-format", "stream-json", "--verbose",
+               "--model", MODEL, "--max-turns", "100", "--max-budget-usd", "5", "--dangerously-skip-permissions",
+               "--strict-mcp-config", "--disallowedTools", "WebFetch", "WebSearch"]  # the web holds the fix
+    if arm == "with":
+        command += ["--plugin-dir", str(plugin)]
+    start = time.monotonic()
+    with open(transcript, "w", encoding="utf-8") as out:
+        subprocess.run(command, cwd=tree, env=arm_env(work, arm, config, tree), stdout=out, stderr=subprocess.STDOUT,
+                       stdin=subprocess.DEVNULL, timeout=4 * 3600, encoding="utf-8")
+    events = []
+    for line in transcript.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            events.append(json.loads(line))
+        except ValueError:
+            continue
+    record = {"task": task["id"], "arm": arm, "rep": rep, "wall_s": round(time.monotonic() - start), **measure(events)}
+    if record["rate_limited"] is not None:
+        return record | {"retry": True}
+    git(tree, "add", "-A")
+    patch = git(tree, "diff", "--cached", "--binary", "HEAD")
+    (transcript.with_suffix(".patch")).write_bytes(patch)
+    capped = bool(record["is_error"])  # a cap (turns, budget) or another error: unresolved, its cost kept
+    statuses = {} if capped else evaluate(tree, task, patch, work / "venv" / "Scripts" / "python.exe")
+    wanted = task["FAIL_TO_PASS"] + task["PASS_TO_PASS"]
+    record |= {"capped": capped, "patch_lines": patch.count(b"\n"),
+               "fail_to_pass": sum(statuses.get(t) == "pass" for t in task["FAIL_TO_PASS"]),
+               "pass_to_pass_broken": sum(statuses.get(t) != "pass" for t in task["PASS_TO_PASS"]),
+               "resolved": not capped and all(statuses.get(t) == "pass" for t in wanted)}
+    remove(tree)
+    remove(config)
+    return record
+
+
+def run(work: Path, runs: int, jobs: int, plugin: Path, graphe: Path) -> None:
+    """Every task × arm × run not yet in runs.jsonl, task by task, the arms alternating; a run stopped by the
+    subscription's limit waits for its reset and starts over."""
+    tasks = [json.loads(line) for line in TASKS.read_text(encoding="utf-8").splitlines()]
+    (work / "bin").mkdir(exist_ok=True)
+    shutil.copy(graphe, work / "bin")  # the "with" arm's graphe, alone in its folder
+    claude = shutil.which("claude")
+    records = work / "runs.jsonl"
+    done = {(r["task"], r["arm"], r["rep"]) for r in _records(records)}
+    todo = [(t, arm, rep) for t in tasks for rep in range(runs)
+            for arm in (("without", "with") if rep % 2 == 0 else ("with", "without"))
+            if (t["id"], arm, rep) not in done]
+    for t in tasks:
+        build_graph(work, t, work / "bin" / graphe.name)
+    lock = threading.Lock()
+
+    def one(job):
+        task, arm, rep = job
+        while True:
+            record = run_one(work, task, arm, rep, plugin, claude)
+            if not record.get("retry"):
+                break
+            wait = max(60, (record["rate_limited"] or 0) - time.time() + 60)
+            print(f"{task['id']} {arm}-{rep}: {record['subtype']}, rate limited {record['rate_limited']}; "
+                  f"waiting {wait / 60:.0f} min", flush=True)
+            time.sleep(min(wait, 5 * 3600))
+        with lock, open(records, "a", encoding="utf-8") as out:
+            out.write(json.dumps(record) + "\n")
+        print(f"{task['id']} {arm}-{rep}: resolved {record['resolved']}, ${cost(record['usage']):.2f}, "
+              f"{record['tool_calls']} calls, graphe {record['graphe_calls']} (affected {record['affected_calls']})",
+              flush=True)
+
+    with ThreadPoolExecutor(jobs) as pool:
+        list(pool.map(one, todo))
+
+
+def _records(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+
+def report(work: Path) -> str:
+    records = _records(work / "runs.jsonl")
+    s = summarize(records)
+    lines = ["| arm | runs | cost $ (mean ± sd) | resolved | tool calls | files read | minutes | runs calling "
+             "graphe | `affected` calls |", "|---|---|---|---|---|---|---|---|---|"]
+    for arm, a in s["arms"].items():
+        lines.append(f"| {arm} | {a['runs']} | {a['cost']:.3f} ± {a['cost_sd']:.3f} | {a['resolved']:.0%} | "
+                     f"{a['tool_calls']:.1f} | {a['files_read']:.1f} | {a['minutes']:.1f} | {a['graphe_share']:.0%} | "
+                     f"{a['affected_calls']} |")
+    p = "n/a" if s["p"] is None else f"{s['p']:.3f}"
+    lines += ["", f"{s['tasks']} tasks, {s['k']} runs per task and arm. Paired cost difference (with − without, "
+              f"mean of per-task means): ${s['paired_diff']:+.3f}, Wilcoxon p = {p}.",
+              f"Variances: ω² = {s['omega2']:.4f} (between tasks), σ²(with) = {s['sigma2']['with']:.4f}, "
+              f"σ²(without) = {s['sigma2']['without']:.4f} (within a task).",
+              "Miller's n (α 0.05, power 0.8, K = " + str(s["k"]) + "): " + ", ".join(
+                  f"{n} tasks for δ = {share:.0%} of the without arm's cost" for share, n in s["n"].items()) + ".",
+              "", "| task | arm | runs | resolved | mean cost $ | graphe calls |", "|---|---|---|---|---|---|"]
+    by = defaultdict(list)
+    for r in records:
+        by[r["task"], r["arm"]].append(r)
+    for (task, arm), rs in sorted(by.items()):
+        lines.append(f"| {task} | {arm} | {len(rs)} | {sum(r['resolved'] for r in rs)} | "
+                     f"{statistics.mean(cost(r['usage']) for r in rs):.3f} | {sum(r['graphe_calls'] for r in rs)} |")
+    return "\n".join(lines)
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("step", choices=("mine", "run", "score"))
+    parser.add_argument("--work", type=Path, required=True, help="the Django clone, the venv, the runs' output")
+    parser.add_argument("--count", type=int, default=10, help="mine: the tasks to keep (T-0162's pilot: 10)")
+    parser.add_argument("--seed", type=int, default=156, help="mine: the draw's seed")
+    parser.add_argument("--runs", type=int, default=3, help="run: the runs per task and arm")
+    parser.add_argument("--jobs", type=int, default=1, help="run: the runs at once")
+    parser.add_argument("--plugin", type=Path, default=REPO, help="run: the graphe plugin of the \"with\" arm")
+    parser.add_argument("--graphe", type=Path, default=shutil.which("graphe"), help="run: the graphe it calls")
+    args = parser.parse_args(argv)
+    if args.step == "mine":
+        mine(args.work, args.count, args.seed)
+    elif args.step == "run":
+        run(args.work, args.runs, args.jobs, args.plugin, args.graphe)
+    else:
+        print(report(args.work))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

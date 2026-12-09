@@ -82,3 +82,11 @@ The link from a document or an issue to a node it names, or to a ticket it desig
 **Keyed link**:
 A link from the place that names a **key** (a string shared by both ends: a route, a command, an action) to the code that answers that key, where no name in the code joins them.
 _Avoid_: framework link, magic link, convention link
+
+**Task**:
+A host's merged fix, replayed from its parent commit to measure whether an agent gains from the graph: the issue's text is the prompt, the fix's tests stay hidden until the agent's patch is scored, and it is kept only if one of those tests goes from fail to pass (T-0156).
+_Avoid_: ticket (a task's issue is the host's), instance, problem
+
+**Arm**:
+One setup of the agent that runs every task, identical to the others but for one thing: "without graphe", the reference, and "with graphe", the plugin and a graph built beforehand (T-0156). An arm is judged by its cost per task against the reference, its resolve rate as a guard.
+_Avoid_: variant, condition, treatment
