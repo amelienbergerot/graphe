@@ -1501,7 +1501,7 @@ def test_check_and_the_report_name_the_generated_files_and_the_exclude_line_that
 
 
 def test_the_report_s_import_cycles_skip_a_package_s_re_exports(tmp_path: Path):
-    """T-0170: a cycle through `__init__.py` or a JS/TS `index` is noise (all 20 of Django's, T-0164); a real one
+    """T-0170: a cycle through `__init__.py` or a JS/TS `index` is noise (16 of the 20 Django's REPORT.md showed); a real one
     stays, in Python shorter, by the importer's direct link to the name's file."""
     host = _host(tmp_path, {
         "a.py": "import b\n", "b.py": "import a\n",
