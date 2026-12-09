@@ -600,6 +600,36 @@ def test_a_ruby_method_a_macro_defines_is_a_method():
     assert ("call", "coder", 10, "S.load") in uses
 
 
+def test_an_rspec_let_defines_the_name_its_spec_calls(tmp_path: Path):
+    """httparty (T-0152): `let(:encoding)` defines `encoding`, which its spec's `described_class.new(body, encoding)`
+    calls, not `Decompressor`'s `attr_reader`; `let!(:x)` and `subject(:x)` too, a bare `subject { }` defines none. A `let` is its file's: `lib/` reaches none (`attach_ssl_certificates`'s `cert`)."""
+    project = Project(tmp_path, {
+        "lib/decompressor.rb": """\
+            class Decompressor
+              attr_reader :encoding
+            end
+            """,
+        "lib/adapter.rb": """\
+            def attach; decompressed; end
+            """,
+        "spec/decompressor_spec.rb": """\
+            RSpec.describe Decompressor do
+              let(:encoding) { "gzip" }
+              let!(:body) { "x" }
+              subject(:decompressed) { described_class.new(body, encoding) }
+              subject { 1 }
+            end
+            """,
+    })
+    definitions, _ = _read(RUBY, "spec/decompressor_spec.rb", (tmp_path / "spec/decompressor_spec.rb").read_text())
+    assert definitions == {("function", "encoding", 2), ("function", "body", 3), ("function", "decompressed", 4)}
+    ruby = generic.contribute(RUBY, project)
+    calls = {(e["source"], e["target"]) for e in ruby["links"] if e["relation"] == "calls"}
+    assert ("spec_decompressor_spec_rb_decompressed", "spec_decompressor_spec_rb_encoding") in calls
+    assert not any(t == "lib_decompressor_rb_decompressor_encoding" for _, t in calls)
+    assert not any(s == "lib_adapter_rb_attach" for s, _ in calls)
+
+
 def test_a_ruby_local_variable_is_no_call():
     """T-0036: the upstream `tags.scm` takes a bare identifier for a call; it may be a variable. T-0137: the grammar's
     `locals.scm` tells them apart: a bare `e` is a call unless a parameter, an assignment before it in its scope (a

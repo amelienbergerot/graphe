@@ -57,6 +57,8 @@ Amended by T-0157 (2026-12-08): a file's definitions of one kind and name stay o
 
 Amended by T-0151 (2026-12-08): a definition's `@name` loses a leading `:`, a Ruby symbol, so that Ruby's query captures the methods `attr_reader :x` and its kin define, data only; no other language's name starts with one. Measured: Ruby's hosts only, the other 22 identical.
 
+Amended by T-0152 (2026-12-08): a `@local` definition is a bare call's candidate in its own file only, no longer from anywhere by name: a function nested in a function is out of reach elsewhere, and rspec's `let(:x)`, `let!(:x)` and `subject(:x)` (Ruby's query, the whole call `@method @local`, its block the body) are their spec file's. Measured against master: httparty 95 functions, `calls` pairs 131 gained and 14 lost, the 14 a spec's bare call to a namesake in `lib/` (`decompressor_spec.rb`'s `encoding` to `Decompressor.encoding`) now to its `let`; 2 `names` from `docs/README.md` (`pkcs12`, `verify_callback`) ambiguous, a `let` bearing the name. Swift: 5 lost, each a bare call of another file to a nested function, wrong (swift-package-manager's `filter`, swift-nio's `f`); 7 gained, a name the nested functions had made ambiguous: 5 right (spm's top-level `walk`), 2 wrong (libsignal's closure parameter `check(..)` to `KeyTransparency.Client.check`, Swift's `dump(x)` to a protocol's `dump`), the by-name rule's known price. rails, faker and protobuf identical (rails's tests are minitest's), as are the other languages, which have no `@local`.
+
 ## Options set aside
 
 - The upstream `tags.scm` as shipped, completed where they fall short: eight capture conventions, and a grammar's upgrade changes the graph silently.
