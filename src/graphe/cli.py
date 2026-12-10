@@ -1,17 +1,23 @@
 """graphe: the code graph of a host project - what calls what, what cites what.
 
     graphe build [--quiet]           graphe/: graphe.json, REPORT.md
-    graphe view [X]                  graphe/graphe.html, opened (on X): the
-                                     nodes laid out by community, on demand
+    graphe view [X] | --affected [REV]   graphe/graphe.html, opened (on X), on
+                                     demand: the areas as boxes, a click opens
+                                     one down to its nodes; with --affected
+                                     those the change since REV (HEAD) touches lit
     graphe check                     the coverage of each contribution
     graphe path A B [--undirected]   the shortest path from A to B
     graphe explain X [--all] [--source]   what X calls, what calls X (and its code)
+    graphe explain FOLDER/ | .       its areas (the host's): their size, their
+                                     links summed out and in, the tests apart
     graphe callers X [--depth N]
                                      both say how many calls of X's name no
                                      reader could attribute: grep those
-    graphe affected [REV] [--depth N]   what the working tree changes since it
-                                     left REV (HEAD): the nodes touched, the
-                                     definitions removed, the callers
+    graphe affected [REV] [--depth N] [--all]   what the working tree changes
+                                     since it left REV (HEAD), by area: the
+                                     nodes touched, their callers, their tests;
+                                     the definitions removed; with --all each
+                                     node and its callers
     graphe search PATTERN            by name, then by displayed texts, string
                                      literals (whole) and comments
     graphe install [--remove]        the git hooks that rebuild it
@@ -71,6 +77,7 @@ import itertools
 import json
 import math
 import os
+import posixpath
 import re
 import stat
 import subprocess
@@ -79,6 +86,7 @@ import tempfile
 import time
 import webbrowser
 from collections import Counter, defaultdict
+from collections.abc import Set
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import nullcontext
 from pathlib import Path
@@ -104,6 +112,8 @@ CALLABLE = ("function", "method", "abstract")
 # nothing else links, and would merge unrelated communities. The host adds some (`[communities] separate`).
 SEPARATE = {"ticket": "tickets", "value": "values", "document": "documents"}
 OFF_CODE_WEIGHT = 4
+# A package's re-exports, out of REPORT.md's import cycles (T-0170); JS/TS's suffixes are js.SUFFIXES.
+RE_EXPORTS = re.compile(r"(^|/)(__init__\.py|index\.(js|mjs|jsx|ts|tsx))$")
 # The readers run in processes of their own when those beside the largest have this many files: a pool costs about
 # 0.2 s, and libsignal's Rust and Java, 150 files each, lost 0.08 s, 200 each gained 0.03 s (T-0093, an idle machine).
 # shortcut: counted in files, not in time, so a reader slow on few files (Godot's engine) is not weighed; to weigh
@@ -553,7 +563,7 @@ def build(quiet: bool = False, listed: set[str] | None = None) -> int:
         "built": time.strftime("%Y-%m-%d %H:%M:%S"), "built_s": time.time(), "commit": _commit(),
         "listing": listing, "skipped": skipped,
         "coverage": coverage, "communities": {str(i): name for i, name in names.items()},
-        "unattributed": _unattributed(graph, sites),
+        "unattributed": _unattributed(graph, sites), "areas": _largest(graph),  # the session's line (T-0171)
         "nodes": [{**graph.nodes[n], "community": community_of[n]} for n in graph.nodes],
         "links": [{"source": s, "target": t, "relations": sorted(d["relations"]), "confidence": d["confidence"],
                    "locations": d["locations"], "contexts": d["contexts"]} for s, t, d in graph.edges(data=True)],
@@ -567,6 +577,200 @@ def build(quiet: bool = False, listed: set[str] | None = None) -> int:
         for e in dangling[:10]:
             print("  dangling", e["source"], "->", e["target"], e["relation"], e["source_file"], e["source_location"])
     return 0
+
+
+# ---------- areas (T-0171)
+
+# T-0164: a folder is opened when it holds more than this share of the code cut (the host's, or the folder's `explain`
+# is given). Tuned on 18 sample hosts (T-0171): at an eighth no area but a lone file holds more than 12 % of a host,
+# and 17 to 31 areas hold 1 % of it or more; a quarter leaves blocks of 19 to 24 % (tokio's runtime, bevy_ecs,
+# duckdb's src/include), a twelfth doubles Django's areas for no folder an agent would name.
+AREA_SHARE = 1 / 8
+# What one screen holds (T-0171): an area's links, the largest out and in; the overview folds, within an opened folder,
+# the areas under FOLDED % of the code into one line (gitea's 172 areas, 17 to 31 at 1 % or more on 18 hosts); the
+# tests' line its REACHED largest areas; the session's line the host's SESSION_AREAS first areas, an opened one with
+# its SESSION_KIDS own.
+SHOWN_LINKS = 3
+FOLDED = 1
+REACHED = 5
+SESSION_AREAS, SESSION_KIDS = 5, 3
+TESTS, NOT_CODE = "tests", "outside the code"  # what no area holds, as `affected` and the page name it
+CONTAINMENT = {"contains", "method"}  # file, class -> function: no link between areas
+
+
+def _real(relations) -> bool:
+    """A link other than containment; a loaded graph's relations are a list."""
+    return bool(set(relations) - CONTAINMENT)
+
+
+def _apart(d: dict, patterns: tuple[re.Pattern, re.Pattern]) -> bool:
+    """T-0164: the tests apart from the cut, as `affected` detects them: a test file's nodes, and a test elsewhere (a JS
+    `test(...)` beside its code)."""
+    return bool(patterns[0].search(d["source_file"])) or _is_test(d, *patterns)
+
+
+def _area_of(d: dict, area: dict[str, str], patterns: tuple[re.Pattern, re.Pattern]) -> str:
+    """A node's area: TESTS, else its file's in `area`, else NOT_CODE (a document, a file no area holds)."""
+    return TESTS if _apart(d, patterns) else area.get(d["source_file"], NOT_CODE)
+
+
+def _code_sizes(graph: nx.DiGraph, under: str = "") -> tuple[Counter, int]:
+    """The code nodes of each file under `under` (a folder ending in /, "" the host), and the tests' apart (`_apart`):
+    the kinds outside the code (files, documents, tickets, values, `[communities] separate`) count in neither."""
+    patterns = _test_patterns()
+    off = set(NO_CODE) | set(_communities_config()[0])
+    sizes, tests = Counter(), 0
+    for _, d in graph.nodes(data=True):
+        if d["kind"] not in off and d["source_file"].startswith(under):
+            if _apart(d, patterns):
+                tests += 1
+            else:
+                sizes[d["source_file"]] += 1
+    return sizes, tests
+
+
+def _cut(sizes: Counter, under: str = "") -> tuple[dict[str, str], dict[str, str | None]]:
+    """T-0164's cut of the code under `under`: each file's area, and each area's or opened folder's parent, the opened
+    folder it is shown in (None: the top). From the top, a folder is opened when it holds more than AREA_SHARE of the
+    code cut and more than one child, each file directly inside it an area; a folder of one child is skipped
+    (`src/` -> `src/graphe/`)."""
+    total = sum(sizes.values())
+    weight, kids = Counter(), defaultdict(set)
+    for file, n in sizes.items():
+        path = under
+        for part in file[len(under):].split("/")[:-1]:
+            kids[path].add(path + part + "/")
+            path += part + "/"
+            weight[path] += n
+        kids[path].add(file)
+    parent, opened = {}, set()
+
+    def walk(folder: str, above: str | None) -> None:
+        while len(kids[folder]) == 1:
+            folder = next(iter(kids[folder]))
+        parent[folder] = above
+        if folder.endswith("/") or folder == under:
+            if above is None or (weight[folder] > total * AREA_SHARE and len(kids[folder]) > 1):
+                opened.add(folder)
+                for child in sorted(kids[folder]):
+                    walk(child, folder)
+
+    walk(under, None)
+    area = {}
+    for file in sizes:
+        path = under
+        for part in file[len(under):].split("/")[:-1]:
+            path += part + "/"
+            if path in parent and path not in opened:
+                break
+        else:
+            path = file
+        area[file] = path
+    return area, parent
+
+
+def areas(graph: nx.DiGraph, under: str = "") -> dict[str, str]:
+    """Each code file under `under` (a folder ending in /, "" the host) -> its area, the folder or file the overview
+    names (T-0171): the host is cut against its whole code, a folder against its own. Test files are in none."""
+    return _cut(_code_sizes(graph, under)[0], under)[0]
+
+
+def _shape(graph: nx.DiGraph, under: str = "") -> tuple[dict, dict, Counter, int]:
+    """The cut of `under`: each file's area, each item's parent, each item's size (an area's or an opened folder's code
+    nodes), the test nodes."""
+    sizes, tests = _code_sizes(graph, under)
+    return *_sized(sizes, under), tests
+
+
+def _sized(sizes: Counter, under: str) -> tuple[dict, dict, Counter]:
+    """`_cut`'s, and each item's size."""
+    area, parent = _cut(sizes, under)
+    size = Counter()
+    for file, n in sizes.items():
+        item = area[file]
+        while item is not None:
+            size[item] += n
+            item = parent[item]
+    return area, parent, size
+
+
+def _ranked(counter: Counter, limit: int) -> str:
+    """The `limit` largest, `a 3, b 2 ... (K more)`."""
+    ranked = sorted(counter.items(), key=lambda p: (-p[1], p[0]))
+    more = f" ... ({len(ranked) - limit} more)" if len(ranked) > limit else ""
+    return ", ".join(f"{a} {n}" for a, n in ranked[:limit]) + more
+
+
+def _within(parent: dict, size: Counter, folder: str | None) -> list[str]:
+    """The items shown in `folder` (None: the top itself), the largest first."""
+    return sorted((p for p, above in parent.items() if above == folder), key=lambda p: (-size[p], p))
+
+
+def overview(graph: nx.DiGraph, under: str = "") -> list[str]:
+    """T-0171: the areas of the code under `under` (a folder ending in /, "" the host), each its code nodes and its links
+    summed out to the other areas and in from them (containment aside, the tests apart); the areas under 1 % of the
+    code folded; a last line for the tests, the areas they reach. Outside `under`, a node counts in the host's area."""
+    area, parent, size, tests = _shape(graph, under)
+    outer = areas(graph) if under else {}
+    patterns = _test_patterns()
+    root = _within(parent, size, None)[0]  # under, or the folder its single children lead to
+    total = size[root]
+    where = {}
+    for n, d in graph.nodes(data=True):
+        inside = d["source_file"].startswith(under)
+        a = _area_of(d, area if inside else outer, patterns)
+        where[n] = None if a == NOT_CODE or (a == TESTS and not inside) else a  # the tests under `under` only
+    out, into, reach = defaultdict(Counter), defaultdict(Counter), Counter()
+    for s, t, d in graph.edges(data=True):
+        a, b = where[s], where[t]
+        if a and b and a != b and b != TESTS and _real(d["relations"]):
+            if a == TESTS:
+                reach[b] += 1
+                continue
+            if a in parent:
+                out[a][b] += 1
+            if b in parent:
+                into[b][a] += 1
+
+    def nodes(n: int) -> str:
+        return f"{n} node{'s' * (n != 1)}"
+
+    def links(word: str, counter: Counter) -> str:
+        return f"; {word} {counter.total()}: {_ranked(counter, SHOWN_LINKS)}" if counter else ""
+
+    named = set(area.values())
+    lines = [f"{under or '.'}: {total} nodes of code in {len(named)} areas, the tests apart; each area's links out to "
+             f"the other areas and in from them, the {SHOWN_LINKS} largest. `graphe explain FOLDER/` cuts a folder."]
+
+    def show(folder: str | None, indent: str) -> None:
+        within = _within(parent, size, folder)
+        small = [p for p in within if size[p] * 100 < total * FOLDED]
+        for p in within:
+            if len(small) > 1 and p in small:
+                continue
+            if p in named:
+                lines.append(f"{indent}- {p}: {nodes(size[p])}{links('out', out[p])}{links('in', into[p])}")
+            else:
+                lines.append(f"{indent}- {p}: {nodes(size[p])}, opened:")
+                show(p, indent + "  ")
+        if len(small) > 1:
+            lines.append(f"{indent}- and {len(small)} smaller areas, under {FOLDED} % of the code each: "
+                         f"{nodes(sum(size[p] for p in small))}")
+
+    show(None if root in named else root, "")  # a host of one file: that file, its one area
+    if tests:
+        lines.append(f"tests: {nodes(tests)}; their links reach {_ranked(reach, REACHED) or 'no area'}")
+    else:
+        lines.append(f"tests: none under {under}" if under else "tests: none (`[tests]` of graphe.toml names them)")
+    return lines
+
+
+def _largest(graph: nx.DiGraph) -> list:
+    """For the session's line (T-0171): the host's first areas, the largest first, an opened one with its own."""
+    _, parent, size, _ = _shape(graph)
+    top = _within(parent, size, None)[0]
+    return [[p, [c.removeprefix(p) for c in _within(parent, size, p)[:SESSION_KIDS]]]
+            for p in _within(parent, size, top)[:SESSION_AREAS]]
 
 
 # ---------- the report
@@ -592,10 +796,11 @@ def report(graph: nx.DiGraph, data: dict, community_of: dict, names: dict,
         "", "`ours`: linked for sure; `ours?`: linked by name alone (INFERRED); `ambiguous`: a name that "
         "several of our functions bear, on an untyped receiver - not linked; `external`, `engine`: "
         "outside the repository. Details: `graphe check`.", "",
+        "## Areas", "", *overview(graph), "",
         "## Most connected", "",
     ]
-    def real(links) -> int:  # without containment (file, class -> function)
-        return sum(1 for *_, d in links if d["relations"] - {"contains", "method"})
+    def real(links) -> int:
+        return sum(1 for *_, d in links if _real(d["relations"]))
     incoming = {n: real(graph.in_edges(n, data=True)) for n in graph.nodes}
     outgoing = {n: real(graph.out_edges(n, data=True)) for n in graph.nodes}
     central = sorted((n for n in graph.nodes if graph.nodes[n]["kind"] != "file"),
@@ -616,7 +821,9 @@ def report(graph: nx.DiGraph, data: dict, community_of: dict, names: dict,
     imports = nx.DiGraph()
     for s, target, d in graph.edges(data=True):
         ss, tt = graph.nodes[s]["source_file"], graph.nodes[target]["source_file"]
-        if "imports" in d["relations"] and graph.nodes[s]["kind"] == "file" and ss != tt:
+        # T-0170: a package's re-exports are left out, their cycles noise; a Python importer's own link to the name's file stays
+        if "imports" in d["relations"] and graph.nodes[s]["kind"] == "file" and ss != tt \
+                and not RE_EXPORTS.search(ss) and not RE_EXPORTS.search(tt):
             imports.add_edge(ss, tt)
     cycles = sorted((cy for cy in nx.simple_cycles(imports, length_bound=4)), key=lambda cy: (len(cy), cy))[:20]
     lines += ["", "## Import cycles (module level)", ""]
@@ -655,15 +862,64 @@ def report(graph: nx.DiGraph, data: dict, community_of: dict, names: dict,
 
 # ---------- the page
 
-def page(data: dict) -> str:
+def boxes(graph: nx.DiGraph) -> tuple[list[list], dict[str, int], list[list[int]]]:
+    """T-0173: the page's boxes, [name, parent box (-1: the top), size in code nodes]: a folder's children are the first
+    items of its cut, as `explain FOLDER/` lists them (the host's, `explain .`'s), a file's box a leaf; the tests and
+    what is not code two leaves of the top, as `affected` names them. Each node's leaf box. The links summed, [box, box,
+    count], between the two boxes of a level they cross, containment aside and none into the tests (`overview`'s);
+    unlike `overview`, those to and from what is not code too (a document citing a function), the page showing its box."""
+    sizes, tests = _code_sizes(graph)
+    patterns = _test_patterns()
+    out, leaf = [], {}
+
+    def open_(under: str, above: int) -> None:
+        area, parent, size = _sized(Counter({f: n for f, n in sizes.items() if f.startswith(under)}), under)
+        root = _within(parent, size, None)[0]
+        for item in _within(parent, size, None if root in area.values() else root):
+            out.append([item, above, size[item]])
+            if item.endswith("/"):
+                open_(item, len(out) - 1)
+            else:
+                leaf[item] = len(out) - 1
+
+    open_("", -1)
+    files = {f: f for f in leaf}  # each code file its own leaf
+    box = {}
+    for n, d in graph.nodes(data=True):
+        name = _area_of(d, files, patterns)
+        if name not in leaf:  # the first node of the tests or of what is not code: their box
+            out.append([name, -1, tests if name == TESTS else 0])
+            leaf[name] = len(out) - 1
+        box[n] = leaf[name]
+    outside = leaf.get(NOT_CODE)
+    if outside is not None:
+        out[outside][2] = sum(b == outside for b in box.values())
+
+    def chain(b: int) -> list[int]:
+        return chain(out[b][1]) + [b] if b >= 0 else []
+
+    chains, summed = {b: chain(b) for b in set(box.values())}, Counter()
+    for s, t, d in graph.edges(data=True):
+        if box[s] != box[t] and box[t] != leaf.get(TESTS) and _real(d["relations"]):
+            a, b = chains[box[s]], chains[box[t]]
+            # None: one box holds the other, no level where they cross (a node's box is a leaf, so not reached)
+            i = next((i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), None)
+            if i is not None:
+                summed[a[i], b[i]] += 1
+    return out, box, [[a, b, k] for (a, b), k in sorted(summed.items())]
+
+
+def page(data: dict, graph: nx.DiGraph, touched: Set[str] = frozenset(), rev: str = "") -> str:
     nodes = data["nodes"]
     index = {n["id"]: i for i, n in enumerate(nodes)}
+    out, box, summed = boxes(graph)
     compact = {
         "n": [[n["label"], n["source_file"], n["source_location"].lstrip("L"), n["community"], n["x"], n["y"],
-               n["kind"], n["id"]] for n in nodes],
+               n["kind"], n["id"], box[n["id"]]] for n in nodes],
         "l": [[index[e["source"]], index[e["target"]], ",".join(e["relations"]), e["confidence"] == "EXTRACTED"]
               for e in data["links"]],
         "c": data["communities"], "t": data["built"], "k": data["commit"],
+        "b": out, "s": summed, "x": sorted(index[n] for n in touched), "r": rev,
     }
     text = json.dumps(compact, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
     return PAGE.replace("__DATA__", text)
@@ -681,66 +937,115 @@ PAGE = r"""<!doctype html>
 #side header{padding:12px 14px;border-bottom:1px solid var(--border)}#side h1{font-size:15px;margin:0 0 6px}
 #side input[type=search]{width:100%;padding:7px 9px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font:inherit}
 #side label{display:block;margin-top:8px;color:var(--muted);font-size:12px}
+#crumbs{margin:0 0 8px;font-size:13px;word-break:break-all}#crumbs a{cursor:pointer;color:var(--pick)}
 #card{padding:12px 14px;overflow:auto;flex:1}#card h2{font-size:15px;margin:0 0 2px;word-break:break-all}
-#card .where{color:var(--muted);font-size:12px;margin-bottom:10px;word-break:break-all}#card h3{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:14px 0 4px}
+#card .where{color:var(--muted);font-size:12px;margin-bottom:10px;overflow-wrap:anywhere}#card h3{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:14px 0 4px}
 #card a{color:var(--text);text-decoration:none;display:block;padding:2px 0;border-bottom:1px dotted transparent;cursor:pointer;word-break:break-all}
 #card a:hover{color:var(--pick)}#card .rel{color:var(--muted);font-size:11px}
 @media (max-width:760px){#map{width:100%;height:55vh}#side{top:auto;height:45vh;width:100%;border-left:0;border-top:1px solid var(--border)}}
 </style></head><body>
 <canvas id="map"></canvas>
-<aside id="side"><header><h1>Code graph</h1><input id="search" type="search" list="names" placeholder="Search a function, a file…" autocomplete="off"><datalist id="names"></datalist>
+<aside id="side"><header><h1>Code graph</h1><nav id="crumbs"></nav><input id="search" type="search" list="names" placeholder="Search a function, a file…" autocomplete="off"><datalist id="names"></datalist>
 <label><input id="contains" type="checkbox"> containment links (file → function)</label></header>
 <div id="card"></div></aside>
 <script id="data" type="application/json">__DATA__</script>
 <script>
 const D=JSON.parse(document.getElementById('data').textContent);
-const N=D.n.map((n,i)=>({i,label:n[0],file:n[1],line:n[2],c:n[3],x:n[4],y:n[5],kind:n[6],id:n[7],outs:[],ins:[]}));
+const N=D.n.map((n,i)=>({i,label:n[0],file:n[1],line:n[2],c:n[3],x:n[4],y:n[5],kind:n[6],id:n[7],b:n[8],outs:[],ins:[]}));
 const L=D.l.map(l=>({s:l[0],t:l[1],rel:l[2],sure:l[3]}));
 for(const l of L){N[l.s].outs.push(l);N[l.t].ins.push(l)}
 for(const n of N){n.deg=n.outs.length+n.ins.length;n.r=1.2+Math.sqrt(n.deg)*0.45}
+// T-0173: the areas as boxes (graphe explain .), a folder's opened to its own, a file's to its nodes; the links summed
+// between two boxes of a level; a box lit when a node it holds is touched (graphe view --affected).
+const B=D.b.map((b,i)=>({i,name:b[0],up:b[1],size:b[2],kids:[],lit:0})),tops=[];
+for(const b of B)(b.up<0?tops:B[b.up].kids).push(b);
+const S=D.s.map(s=>({a:B[s[0]],b:B[s[1]],k:s[2]}));
+for(const i of D.x){N[i].hot=true;for(let b=N[i].b;b>=0;b=B[b].up)B[b].lit++}
 const hue=c=>`hsl(${(c*137.508)%360},55%,52%)`;
 const cv=document.getElementById('map'),cx=cv.getContext('2d');
-let fit=1,view={x:0,y:0,z:1},picked=null,neighbours=new Set(),showContains=false;
+let fit=1,view={x:0,y:0,z:1},picked=null,neighbours=new Set(),showContains=false,at=-1,hover=null,shown=[],inView=new Set();
+const kids=()=>at<0?tops:B[at].kids,leafOpen=()=>at>=0&&!B[at].kids.length;
+const short=b=>{const up=b.up<0?'':B[b.up].name;return b.name.startsWith(up)?b.name.slice(up.length):b.name};
+function place(list){if(!list.length)return;const s=list.slice().sort((a,b)=>b.size-a.size||(a.name<b.name?-1:1)),side=b=>Math.max(Math.sqrt(b.size),Math.sqrt(s[0].size)*0.2,1);
+const W=Math.max(side(s[0]),Math.sqrt(s.reduce((t,b)=>t+side(b)**2,0))*1.5),g=side(s[0])*0.08;let x=0,y=0,h=0;
+for(const b of s){const w=side(b);if(x>0&&x+w>W){x=0;y+=h+g;h=0}b.x=x;b.y=y;b.w=w;x+=w+g;h=Math.max(h,w)}}
 function resize(){const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;cv.width=r.width*d;cv.height=r.height*d;cx.setTransform(d,0,0,d,0,0);draw()}
-function frame(){let a=1e9,b=1e9,c=-1e9,e=-1e9;for(const n of N){a=Math.min(a,n.x);b=Math.min(b,n.y);c=Math.max(c,n.x);e=Math.max(e,n.y)}
-const r=cv.getBoundingClientRect();view.z=fit=Math.min(r.width/(c-a+10),r.height/(e-b+10));view.x=r.width/2-(a+c)/2*view.z;view.y=r.height/2-(b+e)/2*view.z}
-const screen=n=>[n.x*view.z+view.x,n.y*view.z+view.y];
+function frame(){let a=1e9,b=1e9,c=-1e9,e=-1e9;const grow=(x,y,w)=>{a=Math.min(a,x);b=Math.min(b,y);c=Math.max(c,x+w);e=Math.max(e,y+w)};
+if(leafOpen())for(const n of shown)grow(n.px,n.py,0);else for(const k of kids())grow(k.x,k.y,k.w);
+const r=cv.getBoundingClientRect(),m=leafOpen()?10:(c-a)*0.06;view.z=fit=Math.min(r.width/(c-a+m),r.height/(e-b+m));view.x=r.width/2-(a+c)/2*view.z;view.y=r.height/2-(b+e)/2*view.z}
+const screen=n=>[n.px*view.z+view.x,n.py*view.z+view.y];
 function color(v){return getComputedStyle(document.documentElement).getPropertyValue(v)}
-function draw(){const r=cv.getBoundingClientRect();cx.clearRect(0,0,r.width,r.height);
+function draw(){const r=cv.getBoundingClientRect();cx.clearRect(0,0,r.width,r.height);cx.globalAlpha=1;if(leafOpen())drawNodes(r);else drawBoxes()}
+function drawBoxes(){const list=kids(),here=new Set(list),rect=b=>[b.x*view.z+view.x,b.y*view.z+view.y,b.w*view.z];
+const mine=S.filter(s=>here.has(s.a)&&here.has(s.b)),most=Math.max(1,...mine.map(s=>s.k));
+for(const b of list){const[x,y,w]=rect(b);cx.globalAlpha=b.lit?0.3:0.13;cx.fillStyle=b.lit?color('--pick'):hue(b.i);cx.fillRect(x,y,w,w)}
+for(const s of mine){const on=hover&&(s.a===hover||s.b===hover),[x,y,w]=rect(s.a),[u,v,t]=rect(s.b);
+cx.globalAlpha=hover&&!on?0.1:0.55;cx.strokeStyle=on?color('--pick'):color('--muted');cx.lineWidth=1+6*Math.sqrt(s.k/most);
+cx.beginPath();cx.moveTo(x+w/2,y+w/2);cx.lineTo(u+t/2,v+t/2);cx.stroke()}
+cx.globalAlpha=1;for(const b of list){const[x,y,w]=rect(b);cx.lineWidth=b===hover?2.5:b.lit?2:1;cx.strokeStyle=b.lit||b===hover?color('--pick'):color('--muted');cx.strokeRect(x,y,w,w);
+cx.save();cx.beginPath();cx.rect(x,y,w,w);cx.clip();cx.fillStyle=color('--text');cx.font='600 12px system-ui';cx.fillText(short(b),x+6,y+16);
+cx.font='11px system-ui';cx.fillStyle=color('--muted');cx.fillText(`${b.size} nodes${b.kids.length?' · '+b.kids.length+' areas':''}${b.lit?' · '+b.lit+' touched':''}`,x+6,y+30);cx.restore()}}
+function drawNodes(r){const near=l=>inView.has(l.s)&&inView.has(l.t);
 cx.lineWidth=1;cx.strokeStyle=color('--link');cx.beginPath();
-for(const l of L){if(!showContains&&(l.rel==='contains'||l.rel==='method'))continue;const[a,b]=screen(N[l.s]),[c,d]=screen(N[l.t]);cx.moveTo(a,b);cx.lineTo(c,d)}cx.stroke();
-if(picked){cx.strokeStyle=color('--pick');cx.lineWidth=1.5;cx.beginPath();for(const l of picked.outs.concat(picked.ins)){const[a,b]=screen(N[l.s]),[c,d]=screen(N[l.t]);cx.moveTo(a,b);cx.lineTo(c,d)}cx.stroke()}
-for(const n of N){const[x,y]=screen(n);if(x<-20||y<-20||x>r.width+20||y>r.height+20)continue;const rr=Math.max(1.5,n.r*Math.sqrt(view.z));
-cx.globalAlpha=picked&&!neighbours.has(n.i)&&n!==picked?0.25:1;cx.fillStyle=n===picked?color('--pick'):hue(n.c);cx.beginPath();cx.arc(x,y,rr,0,7);cx.fill()}
+for(const n of shown)for(const l of n.outs){if(!near(l)||(!showContains&&(l.rel==='contains'||l.rel==='method')))continue;const[a,b]=screen(N[l.s]),[c,d]=screen(N[l.t]);cx.moveTo(a,b);cx.lineTo(c,d)}cx.stroke();
+if(picked){cx.strokeStyle=color('--pick');cx.lineWidth=1.5;cx.beginPath();for(const l of picked.outs.concat(picked.ins).filter(near)){const[a,b]=screen(N[l.s]),[c,d]=screen(N[l.t]);cx.moveTo(a,b);cx.lineTo(c,d)}cx.stroke()}
+for(const n of shown){const[x,y]=screen(n);if(x<-20||y<-20||x>r.width+20||y>r.height+20)continue;const rr=Math.max(1.5,n.r*Math.sqrt(view.z));
+cx.globalAlpha=picked&&!neighbours.has(n.i)&&n!==picked?0.25:1;cx.fillStyle=n===picked?color('--pick'):hue(n.c);cx.beginPath();cx.arc(x,y,rr,0,7);cx.fill();
+if(n.hot){cx.strokeStyle=color('--pick');cx.lineWidth=2;cx.beginPath();cx.arc(x,y,rr+3,0,7);cx.stroke()}}
 cx.globalAlpha=1;cx.fillStyle=color('--text');
 // Labels that do not overlap: the most linked first.
 const placed=[],free=(x,y,w)=>{for(const p of placed)if(x<p[2]&&x+w>p[0]&&y-11<p[3]&&y+3>p[1])return false;placed.push([x,y-11,x+w,y+3]);return true};
-if(view.z>fit*2.5){cx.font='12px system-ui';const shown=N.filter(n=>{const[x,y]=screen(n);return x>0&&y>0&&x<r.width&&y<r.height&&(!picked||neighbours.has(n.i)||n===picked)});
-shown.sort((a,b)=>(b===picked)-(a===picked)||b.deg-a.deg);for(const n of shown.slice(0,600)){const[x,y]=screen(n),w=cx.measureText(n.label).width;if(free(x+4,y-3,w))cx.fillText(n.label,x+4,y-3)}}
-else{const centers={};for(const n of N){const c=centers[n.c]||(centers[n.c]={x:0,y:0,k:0});c.x+=n.x;c.y+=n.y;c.k++}
+if(view.z>fit*2.5||shown.length<60){cx.font='12px system-ui';const seen=shown.filter(n=>{const[x,y]=screen(n);return x>0&&y>0&&x<r.width&&y<r.height&&(!picked||neighbours.has(n.i)||n===picked)});
+seen.sort((a,b)=>(b===picked)-(a===picked)||b.deg-a.deg);for(const n of seen.slice(0,600)){const[x,y]=screen(n),w=cx.measureText(n.label).width;if(free(x+4,y-3,w))cx.fillText(n.label,x+4,y-3)}}
+else{const centers={};for(const n of shown){const c=centers[n.c]||(centers[n.c]={x:0,y:0,k:0});c.x+=n.px;c.y+=n.py;c.k++}
 cx.font='600 12px system-ui';for(const c of Object.keys(centers).sort((a,b)=>centers[b].k-centers[a].k)){const v=centers[c];const w=cx.measureText(D.c[c]).width,x=(v.x/v.k)*view.z+view.x-w/2,y=(v.y/v.k)*view.z+view.y;if(free(x,y,w))cx.fillText(D.c[c],x,y)}}}
 function link(n){return `<a data-i="${n.i}">${esc(n.label)} <span class="rel">${esc(n.file)}${n.line?':'+n.line:''}</span></a>`}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function group(list,end){const g={};for(const l of list){for(const r of l.rel.split(','))(g[r]=g[r]||[]).push(N[l[end]])}
 return Object.keys(g).sort().map(r=>`<h3>${esc(r)} (${g[r].length})</h3>`+g[r].sort((a,b)=>a.label.localeCompare(b.label)).map(link).join('')).join('')}
-function pick(n,center){picked=n;neighbours=new Set();if(n){for(const l of n.outs)neighbours.add(l.t);for(const l of n.ins)neighbours.add(l.s)}
+const boxLink=(b,k)=>`<a data-b="${b.i}">${b.lit?'● ':''}${esc(short(b))} <span class="rel">${k===undefined?b.size+' nodes':k+' links'}</span></a>`;
+function summary(){const hot=D.x.length?`<p class="where" style="color:var(--pick)">${D.x.length} nodes touched against ${esc(D.r)}: their areas lit.</p>`:'',
+base=`<p class="where">${N.length} nodes, ${L.length} links. Built on ${esc(D.t)} (commit ${esc(D.k)}).</p>`,name=at<0?'The host':esc(B[at].name);
+if(leafOpen())return `<h2>${name}</h2>${hot}<p class="where">${shown.length} nodes, laid out by community. Click: a node and its links. Backspace: up.</p>${base}`;
+return `<h2>${name}</h2>${hot}<p class="where">Its areas, as graphe explain cuts them, and their links summed. Click: open a box. Backspace: up. Wheel: zoom. Drag: move.</p>${kids().map(b=>boxLink(b)).join('')}${base}`}
+function boxCard(b){const outs=S.filter(s=>s.a===b).sort((p,q)=>q.k-p.k),ins=S.filter(s=>s.b===b).sort((p,q)=>q.k-p.k);
+return `<h2>${esc(b.name)}</h2><div class="where">${b.size} nodes${b.lit?' · '+b.lit+' touched':''} · a click opens ${b.kids.length?'its '+b.kids.length+' areas':'its nodes'}</div>`+
+`<h3 style="color:var(--text)">Links out (${outs.reduce((t,s)=>t+s.k,0)})</h3>${outs.map(s=>boxLink(s.b,s.k)).join('')||'<p class=where>none</p>'}`+
+`<h3 style="color:var(--text)">Links in (${ins.reduce((t,s)=>t+s.k,0)})</h3>${ins.map(s=>boxLink(s.a,s.k)).join('')||'<p class=where>none</p>'}`}
+function crumbs(){const path=[];for(let b=at;b>=0;b=B[b].up)path.unshift(B[b]);
+document.getElementById('crumbs').innerHTML=['<a data-b="-1">host</a>'].concat(path.map(b=>`<a data-b="${b.i}">${esc(short(b))}</a>`)).join(' / ')}
+function go(b){at=b;hover=null;picked=null;neighbours=new Set();
+if(leafOpen()){shown=N.filter(n=>n.b===at);inView=new Set(shown.map(n=>n.i));gather(shown)}else{shown=[];inView=new Set();place(kids())}
+crumbs();frame();pick(null)}
+// A box's nodes by community: each community's as the layout placed them in its disc, the discs side by side.
+function gather(nodes){const g={};for(const n of nodes)(g[n.c]=g[n.c]||[]).push(n);
+const discs=Object.values(g).map(m=>{const x=m.reduce((t,n)=>t+n.x,0)/m.length,y=m.reduce((t,n)=>t+n.y,0)/m.length;
+return{m,x,y,r:m.reduce((t,n)=>Math.max(t,Math.hypot(n.x-x,n.y-y)),2)}}).sort((a,b)=>b.r-a.r);
+const W=Math.max(2*discs[0].r,Math.sqrt(discs.reduce((t,d)=>t+4*d.r*d.r,0))*1.3);let X=0,Y=0,H=0;
+for(const d of discs){if(X>0&&X+2*d.r>W){X=0;Y+=H+4;H=0}for(const n of d.m){n.px=X+d.r+n.x-d.x;n.py=Y+d.r+n.y-d.y}X+=2*d.r+4;H=Math.max(H,2*d.r)}}
+function pick(n,center){if(n&&n.b!==at)go(n.b);picked=n;neighbours=new Set();if(n){for(const l of n.outs)neighbours.add(l.t);for(const l of n.ins)neighbours.add(l.s)}
 const f=document.getElementById('card');
-if(!n){f.innerHTML=`<p class="where">${N.length} nodes, ${L.length} links. Built on ${esc(D.t)} (commit ${esc(D.k)}).</p><p class="where">Wheel: zoom. Drag: move. Click: a node and its links.</p>`}
-else{f.innerHTML=`<h2>${esc(n.label)}</h2><div class="where">${esc(n.kind)} · ${esc(n.file)}${n.line?':'+n.line:''} · ${esc(D.c[n.c])}<br>${esc(n.id)}</div><h3 style="color:var(--text)">What it calls</h3>${group(n.outs.filter(l=>l.rel!=='contains'&&l.rel!=='method'),'t')||'<p class=where>nothing</p>'}<h3 style="color:var(--text)">What calls it</h3>${group(n.ins.filter(l=>l.rel!=='contains'&&l.rel!=='method'),'s')||'<p class=where>nothing</p>'}`}
-if(n&&center){const r=cv.getBoundingClientRect();view.z=Math.max(view.z,fit*6);view.x=r.width/2-n.x*view.z;view.y=r.height/2-n.y*view.z}draw()}
-document.getElementById('card').addEventListener('click',e=>{const a=e.target.closest('a[data-i]');if(a)pick(N[+a.dataset.i],true)});
+if(!n){f.innerHTML=summary()}
+else{f.innerHTML=`<h2>${esc(n.label)}</h2><div class="where">${esc(n.kind)} · ${esc(n.file)}${n.line?':'+n.line:''} · ${esc(D.c[n.c])}${n.hot?' · touched':''}<br>${esc(n.id)}</div><h3 style="color:var(--text)">What it calls</h3>${group(n.outs.filter(l=>l.rel!=='contains'&&l.rel!=='method'),'t')||'<p class=where>nothing</p>'}<h3 style="color:var(--text)">What calls it</h3>${group(n.ins.filter(l=>l.rel!=='contains'&&l.rel!=='method'),'s')||'<p class=where>nothing</p>'}`}
+if(n&&center){const r=cv.getBoundingClientRect();view.z=Math.max(view.z,fit*6);view.x=r.width/2-n.px*view.z;view.y=r.height/2-n.py*view.z}draw()}
+document.getElementById('side').addEventListener('click',e=>{const a=e.target.closest('a[data-i],a[data-b]');if(!a)return;if(a.dataset.i)pick(N[+a.dataset.i],true);else go(+a.dataset.b)});
 const dl=document.getElementById('names');dl.innerHTML=N.map(n=>`<option value="${esc(n.label)} — ${esc(n.file)}">`).join('');
 document.getElementById('search').addEventListener('change',e=>{const v=e.target.value.split(' — ');const n=N.find(n=>n.label===v[0]&&(!v[1]||n.file===v[1]))||N.find(n=>n.label.toLowerCase().includes(v[0].toLowerCase()));if(n)pick(n,true)});
 document.getElementById('contains').addEventListener('change',e=>{showContains=e.target.checked;draw()});
+addEventListener('keydown',e=>{if(e.target.tagName!=='INPUT'&&(e.key==='Backspace'||e.key==='Escape')&&at>=0)go(B[at].up)});
+const boxAt=(px,py)=>kids().find(b=>{const x=b.x*view.z+view.x,y=b.y*view.z+view.y,w=b.w*view.z;return px>=x&&py>=y&&px<=x+w&&py<=y+w})||null;
 let drag=null,moved=false;
 cv.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,vx:view.x,vy:view.y};moved=false;cv.classList.add('dragging');cv.setPointerCapture(e.pointerId)});
-cv.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>3)moved=true;view.x=drag.vx+dx;view.y=drag.vy+dy;draw()});
-cv.addEventListener('pointerup',e=>{cv.classList.remove('dragging');if(!moved){const r=cv.getBoundingClientRect(),px=e.clientX-r.left,py=e.clientY-r.top;let m=null,dm=144;
-for(const n of N){const[x,y]=screen(n),d=(x-px)**2+(y-py)**2;if(d<dm){dm=d;m=n}}pick(m,false)}drag=null});
+cv.addEventListener('pointermove',e=>{if(!drag){if(leafOpen())return;const r=cv.getBoundingClientRect(),b=boxAt(e.clientX-r.left,e.clientY-r.top);
+if(b&&b!==hover){hover=b;document.getElementById('card').innerHTML=boxCard(b);draw()}return}
+const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>3)moved=true;view.x=drag.vx+dx;view.y=drag.vy+dy;draw()});
+cv.addEventListener('pointerup',e=>{cv.classList.remove('dragging');if(!moved){const r=cv.getBoundingClientRect(),px=e.clientX-r.left,py=e.clientY-r.top;
+if(!leafOpen()){const b=boxAt(px,py);if(b)go(b.i)}
+else{let m=null,dm=144;for(const n of shown){const[x,y]=screen(n),d=(x-px)**2+(y-py)**2;if(d<dm){dm=d;m=n}}pick(m,false)}}drag=null});
 cv.addEventListener('wheel',e=>{e.preventDefault();const r=cv.getBoundingClientRect(),px=e.clientX-r.left,py=e.clientY-r.top,f=Math.exp(-e.deltaY*0.0015);
 view.x=px-(px-view.x)*f;view.y=py-(py-view.y)*f;view.z*=f;draw()},{passive:false});
-addEventListener('resize',resize);resize();frame();pick(null);
-// graphe.html#<id> opens that node.
+addEventListener('resize',()=>{resize();frame();draw()});resize();go(-1);
+// graphe.html#<id> opens that node, in its box.
 const anchor=()=>{const n=N.find(n=>n.id===decodeURIComponent(location.hash.slice(1)));if(n)pick(n,true)};addEventListener('hashchange',anchor);anchor();
 </script></body></html>
 """
@@ -815,8 +1120,8 @@ def find(graph: nx.DiGraph, text: str) -> list[str]:
     return sorted(found)
 
 
-def _one(graph: nx.DiGraph, text: str) -> str | None:
-    found = find(graph, text)
+def _one(graph: nx.DiGraph, text: str, found: list[str] | None = None) -> str | None:
+    found = find(graph, text) if found is None else found
     if len(found) == 1:
         return found[0]
     if not found:
@@ -911,23 +1216,34 @@ def source_text(graph: nx.DiGraph, n: str) -> str:
     return "\n".join(f"{i:5d}  {lines[i - 1]}" for i in range(start, min(end, len(lines)) + 1))
 
 
-def view(graph: nx.DiGraph, x: str | None) -> int:
+def view(graph: nx.DiGraph, x: str | None, rev: str = "") -> int:
     """T-0046: the page, on demand only: the build no longer pays for the layout. Its positions are those the build
-    gave: the graph read back from graphe.json keeps the order of its nodes and links (T-0381)."""
+    gave: the graph read back from graphe.json keeps the order of its nodes and links (T-0381). T-0173: the areas as
+    boxes, those a change against `rev` touches lit."""
     n = _one(graph, x) if x else ""
     if n is None:
         return 2
+    touched = _touched(graph, rev)[0] if rev else set()
+    if rev and not touched:
+        print(f"nothing touched against {rev} (in what the graph reads)")
     data = json.loads(JSON.read_bytes())
     positions = layout(graph, {m: d["community"] for m, d in graph.nodes(data=True)})
     for node in data["nodes"]:
         node["x"], node["y"] = positions[node["id"]]
-    _write(OUTPUT / "graphe.html", page(data))
+    _write(OUTPUT / "graphe.html", page(data, graph, touched, rev))
     webbrowser.open((OUTPUT / "graphe.html").resolve().as_uri() + (f"#{n}" if n else ""))
     return 0
 
 
 def explain(graph: nx.DiGraph, x: str, all_: bool, code: bool = False) -> int:
-    n = _one(graph, x)
+    # T-0171: `.` or `FOLDER/` the areas; a bare `FOLDER` too, when no node bears that name (Go's `models` package)
+    folder = posixpath.normpath(x.replace("\\", "/"))
+    under = "" if folder == "." else folder + "/"
+    found = None if x.endswith(("/", "\\")) or folder == "." else find(graph, x)
+    if not found and any(d["source_file"].startswith(under) for _, d in graph.nodes(data=True)):
+        print("\n".join(overview(graph, under)))
+        return 0
+    n = _one(graph, x, found)
     if n is None:
         return 2
     d = graph.nodes[n]
@@ -1087,22 +1403,28 @@ def _is_test(d: dict, files: re.Pattern, names: re.Pattern) -> bool:
         bool(names.search(d["name"].rpartition(".")[2]))
 
 
-def _tests(graph: nx.DiGraph, touched: set[str]) -> None:
-    """T-0125: the tests that reach a touched node by the graph's calls, a line to run them; and, when the change
-    touches code outside the test files, how many of the host's tests reach none of it in the graph (a subprocess, a
-    dynamic call): a change there never lists them."""
+def _host_tests(graph: nx.DiGraph) -> set[str]:
     files, names = _test_patterns()
-    tests = {n for n, d in graph.nodes(data=True) if _is_test(d, files, names)}
+    return {n for n, d in graph.nodes(data=True) if _is_test(d, files, names)}
+
+
+def _back(graph: nx.DiGraph, start) -> set[str]:
+    """`start` and what calls it, TEST_DEPTH levels: where the tests that reach it are."""
+    return set(start).union(*_levels(graph, start, TEST_DEPTH))
+
+
+def _tests(graph: nx.DiGraph, touched: set[str], listed: bool) -> None:
+    """T-0125: the tests that reach a touched node by the graph's calls (by file if `listed`), a line to run them; and,
+    when the change touches code outside the test files, how many of the host's tests reach none of it in the graph (a
+    subprocess, a dynamic call): a change there never lists them."""
+    files, _ = _test_patterns()
+    tests = _host_tests(graph)
     if not tests:
         return
-
-    def back(start) -> set[str]:
-        return set(start).union(*_levels(graph, start, TEST_DEPTH))
-
-    reaching = sorted(back(touched) & tests, key=lambda n: (graph.nodes[n]["source_file"], _line(graph, n)))
+    reaching = sorted(_back(graph, touched) & tests, key=lambda n: (graph.nodes[n]["source_file"], _line(graph, n)))
     if reaching:
         print(f"tests ({len(reaching)}):")
-        for line in _by_file(graph, reaching):
+        for line in _by_file(graph, reaching) if listed else ():
             print(f"  {line}")
         print(_run_tests(graph, reaching))
 
@@ -1110,7 +1432,7 @@ def _tests(graph: nx.DiGraph, touched: set[str]) -> None:
         return graph.nodes[n]["kind"] not in NO_CODE and not files.search(graph.nodes[n]["source_file"])
 
     if any(code(n) for n in touched):
-        blind = len(tests - back([n for n in graph if code(n)]))
+        blind = len(tests - _back(graph, [n for n in graph if code(n)]))
         if blind:
             print(f"{blind} of the host's {len(tests)} tests reach no code outside the test files in the graph (a "
                   "subprocess, a dynamic call): a change there never lists them")
@@ -1149,8 +1471,35 @@ def _innermost(bodies: list[tuple[int, int, str]], whole: str | None, line: int)
     return min(holding)[1] if holding else whole
 
 
-def affected(graph: nx.DiGraph, rev: str, depth: int) -> int:
-    """T-0075: the nodes a diff touches, the definitions it removes, then the callers of each touched node."""
+def _by_area(graph: nx.DiGraph, touched: set[str], depth: int) -> list[str]:
+    """T-0172: a line per area (T-0171's, the host's cut) of the touched nodes, the largest first: how many, their
+    callers `depth` levels up summed by the area they lie in, the tests that reach them; the test files and what is not
+    code (documents, tickets) last, each a line of its own."""
+    area, patterns = areas(graph), _test_patterns()
+    tests = _host_tests(graph)
+
+    def where(n: str) -> str:
+        return _area_of(graph.nodes[n], area, patterns)
+
+    groups, last = defaultdict(set), (TESTS, NOT_CODE)
+    for n in touched:
+        groups[where(n)].add(n)
+
+    def many(n: int, word: str) -> str:
+        return f"{n} {word}{'s' * (n != 1)}"
+
+    lines = [f"touched {many(len(touched), 'node')}; by area, the nodes touched, their callers (--depth {depth}) by "
+             "area, the tests that reach them. `--all` lists each node and its callers:"]
+    for name, mine in sorted(groups.items(), key=lambda p: (last.index(p[0]) if p[0] in last else -1, -len(p[1]), p[0])):
+        callers = set().union(*_levels(graph, mine, depth)) - touched
+        lying = _ranked(Counter(where(c) for c in callers), SHOWN_LINKS)
+        lines.append(f"- {name}: {many(len(mine), 'node')}; {many(len(callers), 'caller')}"
+                     f"{': ' + lying if lying else ''}; {many(len(_back(graph, mine) & tests), 'test')}")
+    return lines
+
+
+def _touched(graph: nx.DiGraph, rev: str) -> tuple[set[str], dict[str, list[str]]]:
+    """T-0075: the nodes the working tree's diff against `rev` touches, and by file the definitions it removes."""
     by_file = defaultdict(list)
     also = defaultdict(list)  # T-0102: file -> (line, node) of a body's block there, from another file (`also`)
     for n, d in graph.nodes(data=True):
@@ -1186,11 +1535,19 @@ def affected(graph: nx.DiGraph, rev: str, depth: int) -> int:
         gone[file] -= {graph.nodes[n]["name"].rsplit(".", 1)[-1] for n in nodes}  # edited, not removed
     touched.discard(None)
     moved = {graph.nodes[n]["name"].rsplit(".", 1)[-1] for n in touched}  # to another file
-    gone = {file: sorted(names - moved) for file, names in gone.items() if names - moved}
+    return touched, {file: sorted(names - moved) for file, names in gone.items() if names - moved}
+
+
+def affected(graph: nx.DiGraph, rev: str, depth: int, all_: bool = False) -> int:
+    """T-0075: the nodes a diff touches, the definitions it removes, then the callers of each touched node; T-0172:
+    summed by area first, the nodes and their callers one by one with `all_`."""
+    touched, gone = _touched(graph, rev)
     if not touched and not gone:
         print(f"nothing touched against {rev} (in what the graph reads)")
         return 0
     if touched:
+        print("\n".join(_by_area(graph, touched, depth)))
+    if touched and all_:
         print(f"touched ({len(touched)}):")
         for line in _by_file(graph, touched):
             print(f"  {line}")
@@ -1198,7 +1555,9 @@ def affected(graph: nx.DiGraph, rev: str, depth: int) -> int:
         print("removed (no longer in the graph):")
         for file, names in sorted(gone.items()):
             print(f"  {file}: {', '.join(names)}")
-    _tests(graph, touched)
+    _tests(graph, touched, all_)
+    if not all_:
+        return 0
     uncalled = {n for n in touched if not _called(graph, n)}
     for n in sorted(touched - uncalled, key=lambda n: (graph.nodes[n]["source_file"], _line(graph, n))):
         print(f"\n{_label(graph, n)}:")
@@ -1340,7 +1699,7 @@ def _option(arguments: list[str], name: str, default: int) -> int:
     return int(arguments[arguments.index(name) + 1]) if name in arguments else default
 
 
-FLAGS = {"--quiet", "--undirected", "--all", "--source", "--depth", "--remove"}
+FLAGS = {"--quiet", "--undirected", "--all", "--source", "--depth", "--remove", "--affected"}
 
 
 def main(arguments: list[str] | None = None) -> int:
@@ -1393,10 +1752,13 @@ def _command(arguments: list[str]) -> int:
     if command == "callers" and len(positionals) == 1:
         return callers(load(), positionals[0], _option(rest, "--depth", 2))
     if command == "affected" and len(positionals) <= 1:
-        return affected(load(), positionals[0] if positionals else "HEAD", _option(rest, "--depth", 1))
+        return affected(load(), positionals[0] if positionals else "HEAD", _option(rest, "--depth", 1),
+                        all_="--all" in rest)
     if command == "search" and len(positionals) == 1:
         return search(load(), positionals[0])
     if command == "view" and len(positionals) <= 1:
+        if "--affected" in rest:
+            return view(load(), None, positionals[0] if positionals else "HEAD")
         return view(load(), positionals[0] if positionals else None)
     print(__doc__)
     return 2

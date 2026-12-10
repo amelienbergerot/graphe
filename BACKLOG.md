@@ -23,6 +23,16 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Roadmap (T-0167, 2026-12-09): the shape is T-0162's; T-0156
   (`ready-for-agent`) builds the harness and runs the pilot, T-0175
   (`ready-for-human`) the full set on Django and gitea.
+  Pilot (T-0156, 2026-12-10): `scripts/agent_gain.py`, 10 Django tasks ×
+  2 arms × 3 runs, Sonnet 5.5 headless. Resolved 53% (16/30) in both
+  arms; with graphe, $0.205 more per task, cache-adjusted (+43%, paired
+  Wilcoxon p = 0.010), dearer on 8 of 10 tasks: the hook's line and the
+  skill's description add 1.6k tokens a turn, and the runs take more
+  turns and tool calls. Miller's sizing, for a 20% cost difference: 67
+  tasks × 2 arms × 3 runs, about 400 runs, $230 cache-adjusted, 7
+  five-hour windows of the subscription. T-0175 held until T-0176 is
+  answered (the user, 2026-12-10): its answer is a third arm, which the
+  full set then measures; budget and size are decided then.
 - **How right the graph is, nobody measures: neither its false links nor
   its missed ones.** [T-0168] (All hosts, the user's request, 2026-12-07) A
   direction: a benchmark that gives, per reader and per relation (`calls`,
@@ -45,6 +55,22 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `evidence` waits on its scores: a ticket if the links narrowing chose
   and those a unique name gave differ by more than 10 points of precision
   on a host, else ruled out.
+  Built (T-0168): `scripts/accuracy.py`, 96 labelled sites per host;
+  `calls` precision and recall: django 100% and 62%, gitea 100% and
+  100%, guava 100% and 17%. No false link; the missed in-host sites
+  mostly need a receiver's type (39 of 162), then a framework's link
+  (10, all Django's managers), guava's two source trees (11), a star
+  re-export (5), a file that does not parse (2). `INFERRED` by
+  narrowing 8/8 (guava only), by a unique name 6/6. Left: `imports`, `contains`.
+  Measured, final only after the user's audit of the 60 sites drawn (20
+  per host; more than 2 disagreements in 20 redo a host's labels,
+  T-0160): `evidence` would be ruled out, its halves not differing by
+  more than 10 points (guava 8/8 and 1/1; django and gitea have no
+  narrowing half). A receiver's type is the largest cause of the missed
+  sites, 39 of the 162 in-host (24%; django 13%, guava 58%). A
+  framework's link is 16% of django's in-host sites but 6% over the three
+  hosts: whether the bar of about 10% is read per host or pooled is the
+  user's call.
 - **What a change probably breaks is not told: only who calls what.** [T-0172, T-0174] (graphe,
   the user's request, 2026-12-03) A direction: an impact graph that gives a
   change's likely consequences, the functions it affects, the tests that
@@ -70,47 +96,14 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   pilot shows whether an agent calls `affected`. The API a change may
   break is set aside until a library host (protobuf, guava, libsignal)
   asks what a change breaks for its users.
-- **The graph does not tell a host's architecture.** [T-0170, T-0171] (graphe, the user's
-  request, 2026-12-03) A direction: detect a host's modules, bounded
-  contexts and layers, its circular dependencies and its boundary
-  violations, unasked. The communities group nodes for the layout and
-  `explain`'s `community:` line only; no command names a cycle between
-  modules or a call across a layer. To weigh: cycles from the graph's
-  module-level dependencies (cheap), layers and contexts from the folders
-  and the communities, and the rules a boundary violation breaks, the
-  host's or guessed.
-  Widened (the user's request, 2026-12-07): beyond functions and methods,
-  the components, the APIs, the events, the databases and the flows
-  between services. The graph's nodes are code definitions; an HTTP route,
-  an event, a table or a call to another service is at best a literal in
-  a body (T-0113's `strings`). To weigh, per kind, the node and the link
-  that would carry it: a route to its handler and to the clients that call
-  its URL, an event from its emitter to its listeners, a table or an ORM
-  model to the code that reads and writes it, a service to another by
-  their HTTP, gRPC or queue clients. Several are the framework's links of
-  "The links a framework creates are outside the graph" (T-0047).
-  Roadmap (T-0167, 2026-12-09, from T-0164): a host's overview by area,
-  T-0171; REPORT.md's cycles without re-exports, T-0170. Set aside:
-  cycles between areas until a host asks for them; layers and boundary
-  violations until a host writes its layers down or asks why a call
-  crosses one. Routes, events, tables and services go with the `[keys]`
-  presets (the entry below).
-- **The graph's page shows nodes, not an architecture nor a change.** [T-0173]
-  (graphe, the user's request, 2026-12-07) A direction: a page on which a
-  developer understands quickly a host's architecture or a change's
-  impact. `graphe view` draws every node, coloured by community, with a
-  search and a card of the picked node's neighbours (T-0046); on a large
-  host the map is a cloud, and neither `affected` nor `path` shows on it.
-  To weigh: levels of zoom (folders, then communities or modules as boxes
-  with their links summed, opened on a click); an impact view
-  (`graphe view --affected [REV]`: the changed nodes, their callers by
-  depth, the tests reached, the rest faded); a path from A to B drawn;
-  filters by kind, relation and confidence. What the page shows should
-  follow the answers of "The graph does not tell a host's architecture"
-  and "What a change probably breaks", not run ahead of them.
-  Roadmap (T-0167, 2026-12-09): T-0173 draws the areas as boxes and
-  `--affected`, after T-0171 and T-0172.
-- **The agent consults the graph only when it thinks of it.** (graphe, the
+  Partly settled by T-0172 (05f187b): `affected` opens with a line per
+  area, `explain .`'s: the nodes touched, their callers summed by the area
+  they lie in, the tests that reach them; the nodes and each one's callers
+  with `--all`. Left: the behaviours (T-0174) and the API.
+  T-0156's pilot (2026-12-10): no run called `affected` (13 of the 30
+  runs with graphe called it, every call an `explain`), so T-0174 goes
+  back to triage, its gate unmet.
+- **The agent consults the graph only when it thinks of it.** [T-0176] (graphe, the
   user's request, 2026-12-03) A direction: the agent uses the graph during
   its work, without the developer naming a command. The PreToolUse hook
   (T-0077, `graphe hook`) goes that way: before a Grep, or a `grep` or `rg`
@@ -123,6 +116,10 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Set aside (T-0167, 2026-12-09) until T-0156's pilot: a grilling ticket if
   the agent with graphe calls it in fewer than half of its runs, its
   answer then a third arm on the harness.
+  The trigger fired (T-0156's pilot, 2026-12-10): the agent with graphe
+  called it in 13 of its 30 runs, every call an `explain`; the skill was
+  never loaded. T-0176 (#233), a grilling ticket: how graphe reaches the
+  agent without a named command, its answer a third arm.
 - **The hook points to the nodes of a name, not to where a word is used.**
   (graphe, 2026-12-08, T-0155) Looking for how a contribution's
   `generated` key reaches REPORT.md, a grep for `generated` was held:
@@ -344,21 +341,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   captured as the `impl`'s method, and a bare call reaches it (17 right
   links of the 452). Capturing a nested `fn` as `@local` (Swift's, T-0104),
   then making Rust `apart`, would leave the methods to the sends.
-- **Only its author can install the tool.** [T-0169] (All hosts, 2026-11-18, the
-  user's request) The install depends on a local clone, an editable
-  `uv tool install` and PowerShell (README); ADR 0001 says "for a single
-  user". The direction is other people's repositories: a published package,
-  any OS, and ADR 0001 revisited. A separate effort, after the readers; until
-  then a reader holds nothing specific to this machine.
-  graphe, a review the user passed on, 2026-12-08: Python 3.13 minimum may
-  hold its adoption back. Set at T-0003 (2026-11-17), never revisited;
-  on 3.12 the first blocker is `PurePath.full_match` (root.py, every
-  build; 98 of 241 tests fail), what else fails unknown until it is
-  replaced.
-  Roadmap (T-0167, 2026-12-09, from T-0166): strangers are a target, not
-  courted. The 3.12 minimum is T-0169; the entry moves to Settled when
-  it merges. Promotion is set aside until the agent-gain measure's first
-  win (T-0175); telemetry is ruled out.
 - **The links a framework creates are outside the graph.** [T-0047] (All
   hosts, 2026-11-18, the user's request) A Django URL to its view, a JSX
   `<Component/>`, a Spring injection, a Rails route: no call carries them.
@@ -449,6 +431,80 @@ Ruled out by T-0167 (2026-12-09, the roadmap of T-0158):
   guava) has no such call, so no measure could ever bring it back, and a
   set-aside that never fires is a silent "never". It returns only as a
   fresh effort.
+
+Settled by tickets (2026-12-09):
+
+- **The graph's page shows nodes, not an architecture nor a change.** [T-0173]
+  (graphe, the user's request, 2026-12-07) A direction: a page on which a
+  developer understands quickly a host's architecture or a change's
+  impact. `graphe view` draws every node, coloured by community, with a
+  search and a card of the picked node's neighbours (T-0046); on a large
+  host the map is a cloud, and neither `affected` nor `path` shows on it.
+  To weigh: levels of zoom (folders, then communities or modules as boxes
+  with their links summed, opened on a click); an impact view
+  (`graphe view --affected [REV]`: the changed nodes, their callers by
+  depth, the tests reached, the rest faded); a path from A to B drawn;
+  filters by kind, relation and confidence. What the page shows should
+  follow the answers of "The graph does not tell a host's architecture"
+  and "What a change probably breaks", not run ahead of them.
+  Roadmap (T-0167, 2026-12-09): T-0173 draws the areas as boxes and
+  `--affected`, after T-0171 and T-0172.
+  Settled by T-0173 (5351696), 2026-12-09: `graphe view` draws the areas,
+  `explain .`'s, as boxes with their links summed, the tests and what is
+  not code two boxes more; a click opens a box to `explain FOLDER/`'s
+  areas, a file's to its nodes laid out by community; `graphe view
+  --affected [REV]` lights the boxes holding a touched node, and those
+  nodes. Not built: a path from A to B drawn, the callers by depth,
+  filters by kind, relation and confidence.
+
+- **The graph does not tell a host's architecture.** [T-0170, T-0171] (graphe, the user's
+  request, 2026-12-03) A direction: detect a host's modules, bounded
+  contexts and layers, its circular dependencies and its boundary
+  violations, unasked. The communities group nodes for the layout and
+  `explain`'s `community:` line only; no command names a cycle between
+  modules or a call across a layer. To weigh: cycles from the graph's
+  module-level dependencies (cheap), layers and contexts from the folders
+  and the communities, and the rules a boundary violation breaks, the
+  host's or guessed.
+  Widened (the user's request, 2026-12-07): beyond functions and methods,
+  the components, the APIs, the events, the databases and the flows
+  between services. The graph's nodes are code definitions; an HTTP route,
+  an event, a table or a call to another service is at best a literal in
+  a body (T-0113's `strings`). To weigh, per kind, the node and the link
+  that would carry it: a route to its handler and to the clients that call
+  its URL, an event from its emitter to its listeners, a table or an ORM
+  model to the code that reads and writes it, a service to another by
+  their HTTP, gRPC or queue clients. Several are the framework's links of
+  "The links a framework creates are outside the graph" (T-0047).
+  Roadmap (T-0167, 2026-12-09, from T-0164): a host's overview by area,
+  T-0171; REPORT.md's cycles without re-exports, T-0170. Set aside:
+  cycles between areas until a host asks for them; layers and boundary
+  violations until a host writes its layers down or asks why a call
+  crosses one. Routes, events, tables and services go with the `[keys]`
+  presets (the entry below).
+  Settled by T-0170 (d2e9c6b) and T-0171 (cdfcbc4), 2026-12-09: REPORT.md's
+  cycles skip a package's re-exports (Django 97 to 6); `explain .`,
+  `explain FOLDER/`, REPORT.md's `## Areas` and the session-start line give
+  a host's areas. The set-asides above stay, each with its trigger.
+- **Only its author can install the tool.** [T-0169] (All hosts, 2026-11-18, the
+  user's request) The install depends on a local clone, an editable
+  `uv tool install` and PowerShell (README); ADR 0001 says "for a single
+  user". The direction is other people's repositories: a published package,
+  any OS, and ADR 0001 revisited. A separate effort, after the readers; until
+  then a reader holds nothing specific to this machine.
+  graphe, a review the user passed on, 2026-12-08: Python 3.13 minimum may
+  hold its adoption back. Set at T-0003 (2026-11-17), never revisited;
+  on 3.12 the first blocker is `PurePath.full_match` (root.py, every
+  build; 98 of 241 tests fail), what else fails unknown until it is
+  replaced.
+  Roadmap (T-0167, 2026-12-09, from T-0166): strangers are a target, not
+  courted. The 3.12 minimum is T-0169; the entry moves to Settled when
+  it merges. Promotion is set aside until the agent-gain measure's first
+  win (T-0175); telemetry is ruled out.
+  Settled by ADR 0004 (uv the one promised install, `graphe-code` on PyPI),
+  T-0154 and T-0169 (2026-12-09, be55201): Python 3.12 minimum, graphe's
+  own glob in place of `full_match` (fb6586c: its classes too), the only
+  blocker: on 3.12, the 249 tests pass, Grid Zero's included. pip and pipx install it on a stock 3.12, tolerated, not promised.
 
 Settled by tickets (2026-12-08):
 

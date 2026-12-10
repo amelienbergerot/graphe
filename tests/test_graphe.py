@@ -723,6 +723,27 @@ def test_a_leaf_stays_in_its_neighbours_community():
     assert cli.communities(g) == (community_of, names)
 
 
+def test_the_area_cut_opens_a_folder_holding_more_than_an_eighth_of_the_code():
+    """T-0171, T-0164: from the root, a folder holding more than an eighth of the code and more than one child is
+    opened, each file directly inside it an area; a folder of one child is skipped; the tests and what is no code are in
+    no area. A folder is cut against its own code."""
+    import networkx as nx
+    g = nx.DiGraph()
+    sizes = {"src/app/core/a.py": 6, "src/app/core/b.py": 4, "src/app/web/views/v.py": 2, "src/app/web/views/w.py": 1,
+             "src/app/db/m.py": 1, "src/app/db/n.py": 1, "src/app/main.py": 1, "tests/test_a.py": 9}
+    for file, n in sizes.items():
+        g.add_node(file, kind="file", source_file=file)
+        for i in range(n):
+            g.add_node(f"{file}:{i}", kind="function", name=f"f{i}", source_file=file)
+    g.add_node("doc", kind="document", source_file="src/app/notes/README.md")
+    assert cli.areas(g) == {"src/app/core/a.py": "src/app/core/a.py", "src/app/core/b.py": "src/app/core/b.py",
+                            "src/app/web/views/v.py": "src/app/web/views/v.py",
+                            "src/app/web/views/w.py": "src/app/web/views/w.py",
+                            "src/app/db/m.py": "src/app/db/", "src/app/db/n.py": "src/app/db/",
+                            "src/app/main.py": "src/app/main.py"}
+    assert cli.areas(g, "src/app/db/") == {"src/app/db/m.py": "src/app/db/m.py", "src/app/db/n.py": "src/app/db/n.py"}
+
+
 def test_undirected_the_path_prefers_the_code(capsys):
     """T-0354: a value links everything that writes it; undirected, the
     path goes through it only for want of a path through the code."""

@@ -6,6 +6,24 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
+`graphe view` draws the areas, `explain .`'s, as boxes sized by their code, with their links summed between them; the tests and what is not code are two boxes more. A click opens a box to its own areas, `explain FOLDER/`'s, and a file's to its nodes, laid out by community; a path at the side leads back up. `graphe view --affected [REV]` lights the boxes holding a node the change touches, and those nodes (T-0173).
+
+`graphe affected` opens with a line per area, `explain .`'s: the nodes the change touches there, their callers (`--depth`) summed by the area they lie in, the tests that reach them; the test files and what is not code (documents, tickets) on lines of their own. The removed definitions and the line to run the tests follow; the nodes and the tests one by one, and each node's callers, only with `--all` (T-0172).
+
+`graphe explain .` cuts the host into areas, `graphe explain FOLDER/` a folder against its own code: from the root, a folder holding more than an eighth of the code and more than one child is opened, each file directly inside it an area, a folder of one child skipped (`src/` -> `src/graphe/`). Each area gives its code nodes and its links summed out to the other areas and in from them, the 3 largest; within an opened folder, the areas under 1 % of the code fold into one line; the tests, apart as `affected` detects them, close on a line with the areas their links reach. gitea: 17311 nodes of code in 172 areas. The same overview opens `REPORT.md` (`## Areas`), and the session's first line names the host's largest areas, computed at build (T-0171).
+
+`REPORT.md`'s import cycles skip those through a package's re-exports (`__init__.py`, a JS/TS `index`): Django's 97 cycles of length 4 at most become 6, its database backends' `base.py` and their parts (T-0170).
+
+graphe runs on Python 3.12 (was 3.13): `pip` and `pipx` install it on a stock 3.12; uv stays the promised install (ADR 0004). The patterns of `exclude` and `[documents] patterns` go through graphe's own glob in place of `PurePath.full_match` (3.13 only), `**` zero or more folders and `[...]` classes as before (T-0169).
+
+`scripts/accuracy.py` measures how right the graph's `calls` are, outside CI: 96 call sites per host drawn without graphe's readers (Python's `ast`, tree-sitter's Go and Java grammars), each labelled with the definition it reaches by an agent without access to graphe (`claude -p` in a fresh configuration, `tests/accuracy/prompt.md`), kept in `tests/accuracy/<host>.jsonl`. Precision and recall per confidence, `INFERRED` split by narrowing and unique name, `dynamic` sites apart. First scores: django 100% and 62%, gitea 100% and 100%, guava 100% and 17%; no false link, every error a missed site, most of them a receiver's type (T-0168).
+
+`scripts/agent_gain.py` measures whether an agent works better with the graph, outside CI: Django tasks drawn from its "Fixed #N" commits after the model's cutoff, each kept if one of its tests goes from fail to pass (`tests/agent_gain/tasks.jsonl`), the Trac ticket's text as prompt; Claude Code headless on each, with and without graphe, its patch scored by the task's tests; a report of the cost per arm, the resolve rate, the paired Wilcoxon test and Miller's sizing of a full set. Its pilot, 10 tasks × 2 arms × 3 runs: 53% resolved in both arms, graphe $0.205 more per task (+43%, p = 0.010), called in 13 of its 30 runs, `affected` in none (T-0156).
+
+### Contract
+
+`graphe.json` gains `areas`, the host's largest areas for the session's line, `[[area, [its first areas, named within it]]]`, `[]` for a file (T-0171). A tool that reads the file's fields by name is unaffected.
+
 ## 0.11.0
 
 22 sample hosts more, pinned in `docs/sample-hosts.md`: C#, Ruby, Swift, Kotlin, Rust, Java and C++ each at about 50 files, 500 and the largest a public repository of it reasonably holds, and flatbuffers, whose documents cite code of several languages; all under MIT, Apache-2.0 or BSD. `scripts/sample_hosts.py` clones every sample host at its commit, builds it and diffs its graph against the last one kept: nodes and links gained and lost per relation, dangling links, the build's time; `--keep` keeps a baseline for the branches measured after it. Their first build: 0 dangling on each of the 26; ktor skips 84 of its 2653 Kotlin files, guava 13 of its 3254 Java files (BACKLOG.md) (T-0146).
