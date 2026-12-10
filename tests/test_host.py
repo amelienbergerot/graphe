@@ -1435,6 +1435,27 @@ def test_affected_opens_with_a_line_per_area_and_lists_each_node_with_all(tmp_pa
         r.stdout
 
 
+def test_a_test_outside_the_test_files_is_apart_in_the_areas_as_affected_counts_it(tmp_path: Path):
+    """T-0164: the tests apart as `affected` detects them: a JS `test(...)` written beside its code (in-source) is a
+    test there, so `explain .`, `affected`'s areas and the page put it with the tests, its file's function in the code."""
+    inline = "export function f() {\n  return 1\n}\n\ntest('f', () => {\n  f()\n})\n"
+    host = _host(tmp_path, {**AREAS, "web/app.js": inline}, tracked=".")
+    _commit(host)
+    r = _run(host, "explain", ".")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.startswith(".: 6 nodes of code in 5 areas"), r.stdout
+    assert "\n- web/app.js: 1 node\n" in r.stdout, r.stdout
+    assert r.stdout.endswith("\ntests: 5 nodes; their links reach travail.py 4, web/app.js 1\n"), r.stdout
+    _write(host, "web/app.js", inline.replace("return 1", "return 2"))
+    r = _run(host, "affected")
+    assert r.returncode == 0, r.stderr
+    assert "\n- web/app.js: 1 node; 1 caller: tests 1; 1 test\n" in r.stdout, r.stdout
+    assert _run(host, "view").returncode == 0
+    boxes, links = _boxes(_page_data(host))
+    assert boxes["tests"] == (None, 5) and boxes["web/app.js"] == (None, 1), boxes
+    assert links[("tests", "web/app.js")] == 1, links
+
+
 def _page_data(host: Path) -> dict:
     html = (host / "graphe" / "graphe.html").read_text(encoding="utf-8")
     return json.loads(re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.S)[1])

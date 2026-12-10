@@ -86,6 +86,7 @@ import tempfile
 import time
 import webbrowser
 from collections import Counter, defaultdict
+from collections.abc import Set
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import nullcontext
 from pathlib import Path
@@ -585,18 +586,43 @@ def build(quiet: bool = False, listed: set[str] | None = None) -> int:
 # and 17 to 31 areas hold 1 % of it or more; a quarter leaves blocks of 19 to 24 % (tokio's runtime, bevy_ecs,
 # duckdb's src/include), a twelfth doubles Django's areas for no folder an agent would name.
 AREA_SHARE = 1 / 8
-SHOWN_LINKS = 3  # per area, the largest of its links out and in
+# What one screen holds (T-0171): an area's links, the largest out and in; the overview folds, within an opened folder,
+# the areas under FOLDED % of the code into one line (gitea's 172 areas, 17 to 31 at 1 % or more on 18 hosts); the
+# tests' line its REACHED largest areas; the session's line the host's SESSION_AREAS first areas, an opened one with
+# its SESSION_KIDS own.
+SHOWN_LINKS = 3
+FOLDED = 1
+REACHED = 5
+SESSION_AREAS, SESSION_KIDS = 5, 3
+TESTS, NOT_CODE = "tests", "outside the code"  # what no area holds, as `affected` and the page name it
+CONTAINMENT = {"contains", "method"}  # file, class -> function: no link between areas
+
+
+def _real(relations) -> bool:
+    """A link other than containment; a loaded graph's relations are a list."""
+    return bool(set(relations) - CONTAINMENT)
+
+
+def _apart(d: dict, patterns: tuple[re.Pattern, re.Pattern]) -> bool:
+    """T-0164: the tests apart from the cut, as `affected` detects them: a test file's nodes, and a test elsewhere (a JS
+    `test(...)` beside its code)."""
+    return bool(patterns[0].search(d["source_file"])) or _is_test(d, *patterns)
+
+
+def _area_of(d: dict, area: dict[str, str], patterns: tuple[re.Pattern, re.Pattern]) -> str:
+    """A node's area: TESTS, else its file's in `area`, else NOT_CODE (a document, a file no area holds)."""
+    return TESTS if _apart(d, patterns) else area.get(d["source_file"], NOT_CODE)
 
 
 def _code_sizes(graph: nx.DiGraph, under: str = "") -> tuple[Counter, int]:
-    """The code nodes of each file under `under` (a folder ending in /, "" the host), and those of the test files apart:
+    """The code nodes of each file under `under` (a folder ending in /, "" the host), and the tests' apart (`_apart`):
     the kinds outside the code (files, documents, tickets, values, `[communities] separate`) count in neither."""
-    files, _ = _test_patterns()
+    patterns = _test_patterns()
     off = set(NO_CODE) | set(_communities_config()[0])
     sizes, tests = Counter(), 0
     for _, d in graph.nodes(data=True):
         if d["kind"] not in off and d["source_file"].startswith(under):
-            if files.search(d["source_file"]):
+            if _apart(d, patterns):
                 tests += 1
             else:
                 sizes[d["source_file"]] += 1
@@ -686,18 +712,19 @@ def overview(graph: nx.DiGraph, under: str = "") -> list[str]:
     code folded; a last line for the tests, the areas they reach. Outside `under`, a node counts in the host's area."""
     area, parent, size, tests = _shape(graph, under)
     outer = areas(graph) if under else {}
-    files, _ = _test_patterns()
+    patterns = _test_patterns()
     root = _within(parent, size, None)[0]  # under, or the folder its single children lead to
-    total, tests_ = size[root], "(tests)"
+    total = size[root]
     where = {}
     for n, d in graph.nodes(data=True):
-        f = d["source_file"]
-        where[n] = area.get(f) or (tests_ if f.startswith(under) and files.search(f) else outer.get(f))
+        inside = d["source_file"].startswith(under)
+        a = _area_of(d, area if inside else outer, patterns)
+        where[n] = None if a == NOT_CODE or (a == TESTS and not inside) else a  # the tests under `under` only
     out, into, reach = defaultdict(Counter), defaultdict(Counter), Counter()
     for s, t, d in graph.edges(data=True):
         a, b = where[s], where[t]
-        if a and b and a != b and b != tests_ and set(d["relations"]) - {"contains", "method"}:
-            if a == tests_:
+        if a and b and a != b and b != TESTS and _real(d["relations"]):
+            if a == TESTS:
                 reach[b] += 1
                 continue
             if a in parent:
@@ -717,7 +744,7 @@ def overview(graph: nx.DiGraph, under: str = "") -> list[str]:
 
     def show(folder: str | None, indent: str) -> None:
         within = _within(parent, size, folder)
-        small = [p for p in within if size[p] * 100 < total]
+        small = [p for p in within if size[p] * 100 < total * FOLDED]
         for p in within:
             if len(small) > 1 and p in small:
                 continue
@@ -727,12 +754,12 @@ def overview(graph: nx.DiGraph, under: str = "") -> list[str]:
                 lines.append(f"{indent}- {p}: {nodes(size[p])}, opened:")
                 show(p, indent + "  ")
         if len(small) > 1:
-            lines.append(f"{indent}- and {len(small)} smaller areas, under 1 % of the code each: "
+            lines.append(f"{indent}- and {len(small)} smaller areas, under {FOLDED} % of the code each: "
                          f"{nodes(sum(size[p] for p in small))}")
 
     show(None if root in named else root, "")  # a host of one file: that file, its one area
     if tests:
-        lines.append(f"tests: {nodes(tests)}; their links reach {_ranked(reach, 5) or 'no area'}")
+        lines.append(f"tests: {nodes(tests)}; their links reach {_ranked(reach, REACHED) or 'no area'}")
     else:
         lines.append(f"tests: none under {under}" if under else "tests: none (`[tests]` of graphe.toml names them)")
     return lines
@@ -742,7 +769,8 @@ def _largest(graph: nx.DiGraph) -> list:
     """For the session's line (T-0171): the host's first areas, the largest first, an opened one with its own."""
     _, parent, size, _ = _shape(graph)
     top = _within(parent, size, None)[0]
-    return [[p, [c.removeprefix(p) for c in _within(parent, size, p)[:3]]] for p in _within(parent, size, top)[:5]]
+    return [[p, [c.removeprefix(p) for c in _within(parent, size, p)[:SESSION_KIDS]]]
+            for p in _within(parent, size, top)[:SESSION_AREAS]]
 
 
 # ---------- the report
@@ -771,8 +799,8 @@ def report(graph: nx.DiGraph, data: dict, community_of: dict, names: dict,
         "## Areas", "", *overview(graph), "",
         "## Most connected", "",
     ]
-    def real(links) -> int:  # without containment (file, class -> function)
-        return sum(1 for *_, d in links if d["relations"] - {"contains", "method"})
+    def real(links) -> int:
+        return sum(1 for *_, d in links if _real(d["relations"]))
     incoming = {n: real(graph.in_edges(n, data=True)) for n in graph.nodes}
     outgoing = {n: real(graph.out_edges(n, data=True)) for n in graph.nodes}
     central = sorted((n for n in graph.nodes if graph.nodes[n]["kind"] != "file"),
@@ -841,7 +869,7 @@ def boxes(graph: nx.DiGraph) -> tuple[list[list], dict[str, int], list[list[int]
     count], between the two boxes of a level they cross, containment aside and none into the tests (`overview`'s);
     unlike `overview`, those to and from what is not code too (a document citing a function), the page showing its box."""
     sizes, tests = _code_sizes(graph)
-    files, _ = _test_patterns()
+    patterns = _test_patterns()
     out, leaf = [], {}
 
     def open_(under: str, above: int) -> None:
@@ -855,15 +883,15 @@ def boxes(graph: nx.DiGraph) -> tuple[list[list], dict[str, int], list[list[int]
                 leaf[item] = len(out) - 1
 
     open_("", -1)
+    files = {f: f for f in leaf}  # each code file its own leaf
     box = {}
     for n, d in graph.nodes(data=True):
-        f = d["source_file"]
-        name = "tests" if files.search(f) else f if f in leaf else "outside the code"
+        name = _area_of(d, files, patterns)
         if name not in leaf:  # the first node of the tests or of what is not code: their box
-            out.append([name, -1, tests if name == "tests" else 0])
+            out.append([name, -1, tests if name == TESTS else 0])
             leaf[name] = len(out) - 1
         box[n] = leaf[name]
-    outside = leaf.get("outside the code")
+    outside = leaf.get(NOT_CODE)
     if outside is not None:
         out[outside][2] = sum(b == outside for b in box.values())
 
@@ -872,14 +900,16 @@ def boxes(graph: nx.DiGraph) -> tuple[list[list], dict[str, int], list[list[int]
 
     chains, summed = {b: chain(b) for b in set(box.values())}, Counter()
     for s, t, d in graph.edges(data=True):
-        if box[s] != box[t] and box[t] != leaf.get("tests") and set(d["relations"]) - {"contains", "method"}:
+        if box[s] != box[t] and box[t] != leaf.get(TESTS) and _real(d["relations"]):
             a, b = chains[box[s]], chains[box[t]]
-            i = next(i for i, (x, y) in enumerate(zip(a, b)) if x != y)
-            summed[a[i], b[i]] += 1
+            # None: one box holds the other, no level where they cross (a node's box is a leaf, so not reached)
+            i = next((i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), None)
+            if i is not None:
+                summed[a[i], b[i]] += 1
     return out, box, [[a, b, k] for (a, b), k in sorted(summed.items())]
 
 
-def page(data: dict, graph: nx.DiGraph, touched: set[str] = frozenset(), rev: str = "") -> str:
+def page(data: dict, graph: nx.DiGraph, touched: Set[str] = frozenset(), rev: str = "") -> str:
     nodes = data["nodes"]
     index = {n["id"]: i for i, n in enumerate(nodes)}
     out, box, summed = boxes(graph)
@@ -1445,14 +1475,13 @@ def _by_area(graph: nx.DiGraph, touched: set[str], depth: int) -> list[str]:
     """T-0172: a line per area (T-0171's, the host's cut) of the touched nodes, the largest first: how many, their
     callers `depth` levels up summed by the area they lie in, the tests that reach them; the test files and what is not
     code (documents, tickets) last, each a line of its own."""
-    area, (files, _) = areas(graph), _test_patterns()
+    area, patterns = areas(graph), _test_patterns()
     tests = _host_tests(graph)
 
     def where(n: str) -> str:
-        file = graph.nodes[n]["source_file"]
-        return "tests" if files.search(file) else area.get(file, "outside the code")
+        return _area_of(graph.nodes[n], area, patterns)
 
-    groups, last = defaultdict(set), ("tests", "outside the code")
+    groups, last = defaultdict(set), (TESTS, NOT_CODE)
     for n in touched:
         groups[where(n)].add(n)
 
