@@ -30,8 +30,9 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   skill's description add 1.6k tokens a turn, and the runs take more
   turns and tool calls. Miller's sizing, for a 20% cost difference: 67
   tasks × 2 arms × 3 runs, about 400 runs, $230 cache-adjusted, 7
-  five-hour windows of the subscription. T-0175 held, pending the user's
-  decision.
+  five-hour windows of the subscription. T-0175 held until T-0176 is
+  answered (the user, 2026-12-10): its answer is a third arm, which the
+  full set then measures; budget and size are decided then.
 - **How right the graph is, nobody measures: neither its false links nor
   its missed ones.** [T-0168] (All hosts, the user's request, 2026-12-07) A
   direction: a benchmark that gives, per reader and per relation (`calls`,
