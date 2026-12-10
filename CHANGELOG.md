@@ -22,7 +22,7 @@ graphe runs on Python 3.12 (was 3.13): `pip` and `pipx` install it on a stock 3.
 
 ### Contract
 
-`graphe.json` gains `areas`, the host's largest areas for the session's line, `[[area, [its first areas]]]` (T-0171). A tool that reads the file's fields by name is unaffected.
+`graphe.json` gains `areas`, the host's largest areas for the session's line, `[[area, [its first areas, named within it]]]`, `[]` for a file (T-0171). A tool that reads the file's fields by name is unaffected.
 
 ## 0.11.0
 
