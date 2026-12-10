@@ -173,6 +173,10 @@ def score(graph: dict, sites: list[dict]) -> dict:
             counts["in-host"] += 1
             node = labelled(target)
             counts["no node"] += node is None
+        # shortcut: a link's location has no column, so a site's links are those of its lines whose target bears its
+        # callee's name: an aliased import's link (`bar()` -> `foo`) would count missed, a wrongly named one go unseen.
+        # On T-0168's graphs it drops 53 links: 52 another call's on the line, 1 a class passed as an argument
+        # (`references`); no labelled target bears another name than its callee. To match by column if links carry one.
         links = [x for line in range(site.get("start", site["line"]), site["line"] + 1)
                  for x in at[f"{site['file']}:{line}"] if _bare(nodes[x["target"]]["name"]) == site["callee"]]
         false = hit = False
