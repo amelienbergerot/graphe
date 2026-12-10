@@ -214,14 +214,17 @@ def _keys(node: dict) -> set[str]:
     return keys
 
 
-def _started(graph: Path, nodes: list[dict]) -> str:
-    """SessionStart's line (T-0123): the graph, its size, its age, the commands an agent would reach for."""
+def _started(graph: Path, nodes: list[dict], areas: list | None = None) -> str:
+    """SessionStart's line (T-0123): the graph, its size, its age, the commands an agent would reach for; the host's
+    largest areas, as the build named them (T-0171: no networkx here)."""
     minutes = (time.time() - graph.stat().st_mtime) / 60
     age = f"{minutes:.0f} min" if minutes < 90 else f"{minutes / 60:.0f} h" if minutes < 36 * 60 else \
         f"{minutes / 1440:.0f} days"
     return (f"graphe: this repository has a code graph ({len(nodes)} nodes, built {age} ago). Before a grep for a "
             "name, `graphe explain NAME` gives its definition, its callers and what it calls; `graphe callers NAME "
-            "--depth N` the reach of a change; `graphe affected` what the working tree's diff reaches.")
+            "--depth N` the reach of a change; `graphe affected` what the working tree's diff reaches." +
+            (" Its largest areas (`graphe explain .`): " + ", ".join(
+                area + (f" ({', '.join(within)})" if within else "") for area, within in areas) + "." if areas else ""))
 
 
 def hint(name: str, nodes: list[dict]) -> str | None:
@@ -269,9 +272,10 @@ def hook() -> int:
         graph = root / graphe_root.OUTPUT.name / "graphe.json"
         if not graph.is_file():
             return 0
-        nodes = json.loads(graph.read_bytes())["nodes"]
+        loaded = json.loads(graph.read_bytes())
+        nodes = loaded["nodes"]
         if event == "SessionStart":  # shortcut: the whole graph read for its size (0.5 s on protobuf's 83 MB); to
-            line = _started(graph, nodes)  # keep the count beside it if a session's start drags
+            line = _started(graph, nodes, loaded.get("areas"))  # keep the count beside it if a session's start drags
         else:  # shortcut: the first known names; to rank them if a long alternation's hints drown
             lines = [line for name in looked if (line := hint(name, nodes))]
             line = "\n".join(lines[:HINTED])

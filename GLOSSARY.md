@@ -12,6 +12,10 @@ _Avoid_: target project, client, consumer
 A public host project, pinned at a commit, against which a reader's change is measured before it lands.
 _Avoid_: test repo, benchmark, fixture
 
+**Labelled site**:
+A call expression drawn at random from a sample host at its pinned commit, without graphe's readers, with the definition it really reaches: its file and line, `outside` or `dynamic`, named by an agent that has no access to graphe (T-0160). The accuracy benchmark scores the graph's `calls` against labelled sites (`tests/accuracy/<host>.jsonl`).
+_Avoid_: ground-truth link, test case, gold edge
+
 **Core**:
 What the tool does for any host project, without knowing anything about it.
 _Avoid_: kernel, engine
@@ -78,6 +82,10 @@ _Avoid_: number (an issue's number is GitHub's, not its identifier), key
 
 **Citation**:
 The link from a document or an issue to a node it names, or to a ticket it designates by its identifier.
+
+**Area**:
+A folder of the host, or a file once its folder is opened, at the cut the overview chooses: from the root, a folder holding more than an eighth of the code and more than one child is opened (T-0164, T-0171). The unit of `graphe explain .`, not the community, which lays out the page.
+_Avoid_: module (Python's file, Go's repository), package, component, community
 
 **Keyed link**:
 A link from the place that names a **key** (a string shared by both ends: a route, a command, an action) to the code that answers that key, where no name in the code joins them.

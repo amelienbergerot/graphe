@@ -1069,7 +1069,7 @@ def test_affected_lists_a_changed_function_and_its_callers(tmp_path: Path):
     _commit(host)
     _write(host, "outils.py", "def aider():\n    return 2\n")
     _write(host, "neuf.py", "def neuf():\n    return 0\n\n\nneuf()\n")  # untracked: new as a whole
-    r = _run(host, "affected")
+    r = _run(host, "affected", "--all")
     assert r.returncode == 0, r.stderr
     assert "touched (3):\n  neuf.py: (file), neuf:1\n  outils.py: aider:1\n" in r.stdout, r.stdout
     assert "aider (outils.py:1):\nlevel 1 (1):\n  travail.py: travailler:4\n" in r.stdout, r.stdout
@@ -1097,7 +1097,7 @@ def test_affected_lists_the_tests_that_reach_a_change_and_counts_those_it_cannot
     _write(host, "tests/conftest.py", "from outils import aider\n\n\ndef test_db():\n    return aider()\n")
     _commit(host)
     _write(host, "outils.py", "def aider():\n    return 2\n")
-    r = _run(host, "affected")
+    r = _run(host, "affected", "--all")
     assert r.returncode == 0, r.stderr
     assert "tests (3):\n  tests/test_chaine.py: test_quatre:4\n" \
            "  tests/test_travail.py: test_travailler:4, TestJournee.test_matin:9\n" in r.stdout, r.stdout
@@ -1106,12 +1106,12 @@ def test_affected_lists_the_tests_that_reach_a_change_and_counts_those_it_cannot
     # test_seul, test_cli and test_dehors reach no code; test_cinq (5 calls) and test_modele reach some
     assert "3 of the host's 8 tests reach no code outside the test files" in r.stdout, r.stdout
     _write(host, "graphe.toml", '[tests]\nnames = "^test_(cli|seul)$"\n')  # replaces the default names alone
-    r = _run(host, "affected")
+    r = _run(host, "affected", "--all")
     assert "tests (" not in r.stdout and "2 of the host's 2 tests" in r.stdout, r.stdout
     _write(host, "graphe.toml", '[tests]\nfiles = "^tests/test_cli"\n')  # the default names, in that file only
-    assert "1 of the host's 1 tests" in _run(host, "affected").stdout
+    assert "1 of the host's 1 tests" in _run(host, "affected", "--all").stdout
     _write(host, "graphe.toml", '[tests]\nnames = "^(test"\n')
-    r = _run(host, "affected")
+    r = _run(host, "affected", "--all")
     assert r.returncode != 0 and "[tests] names (graphe.toml)" in r.stderr and "Traceback" not in r.stderr, r.stderr
 
 
@@ -1123,7 +1123,7 @@ def test_affected_gives_go_test_for_a_go_change(tmp_path: Path):
     _write(host, "a/a_test.go", 'package a\n\nimport "testing"\n\nfunc TestAider(t *testing.T) { Aider() }\n')
     _commit(host)
     _write(host, "a/a.go", "package a\n\nfunc Aider() int { return 2 }\n")
-    r = _run(host, "affected")
+    r = _run(host, "affected", "--all")
     assert r.returncode == 0, r.stderr
     assert "tests (1):\n  a/a_test.go: TestAider:5\n" in r.stdout and "go test ./a -run '^(TestAider)$'\n" in r.stdout, \
         r.stdout
@@ -1137,10 +1137,10 @@ def test_affected_against_a_revision_with_the_callers_callers(tmp_path: Path):
     base = _commit(host)
     _write(host, "outils.py", "def aider():\n    return 2\n")
     _commit(host)
-    assert "nothing touched against HEAD" in _run(host, "affected").stdout  # the tree is HEAD's
-    r = _run(host, "affected", base)
+    assert "nothing touched against HEAD" in _run(host, "affected", "--all").stdout  # the tree is HEAD's
+    r = _run(host, "affected", base, "--all")
     assert r.returncode == 0 and "travail.py: travailler:4" in r.stdout and "journee" not in r.stdout, r.stdout
-    r = _run(host, "affected", base, "--depth", "2")
+    r = _run(host, "affected", base, "--depth", "2", "--all")
     assert "level 2 (1):\n  travail.py: journee:8\n" in r.stdout, r.stdout
 
 
@@ -1151,7 +1151,7 @@ def test_affected_lists_a_top_level_change_by_its_file_and_a_removed_function_ap
     _write(host, "travail.py", CALLER)
     _commit(host)
     _write(host, "outils.py", "import os\n" + CALLEE)  # a line added at the top, `ancien` removed after `aider`
-    r = _run(host, "affected")
+    r = _run(host, "affected", "--all")
     assert r.returncode == 0, r.stderr
     assert "touched (1):\n  outils.py\n" in r.stdout, r.stdout
     assert "removed (no longer in the graph):\n  outils.py: ancien\n" in r.stdout, r.stdout
@@ -1180,7 +1180,7 @@ def test_affected_against_a_branch_that_moved_on_lists_only_the_changes_since_th
     _write(host, "travail.py", CALLER + "\n\ndef nouveau():\n    return 0\n")
     _commit(host)
     subprocess.run(["git", "checkout", "-q", "-"], cwd=host, check=True)
-    r = _run(host, "affected", "amont")
+    r = _run(host, "affected", "amont", "--all")
     assert r.returncode == 0 and "touched (1):\n  outils.py: aider:1\n" in r.stdout, r.stdout
     assert "nouveau" not in r.stdout and "removed" not in r.stdout, r.stdout
 
@@ -1200,7 +1200,7 @@ def test_affected_lists_the_definitions_of_a_deleted_file_and_a_method_removed_f
     _write(host, "outils.py", CALLEE)
     _write(host, "travail.py", CALLER + "\n\ndef bouge():\n    return 3\n")
     _write(host, "r.rb", "class R\n  def garde\n    2\n  end\nend\n")
-    r = _run(host, "affected")
+    r = _run(host, "affected", "--all")
     assert r.returncode == 0, r.stderr
     assert "\n  a b.py: K:1\n" in r.stdout and "\n  travail.py: bouge:8\n" in r.stdout, r.stdout
     assert "removed (no longer in the graph):\n  a b.py: n\n  r.rb: cree\n  vieux.py: ancien\n" in r.stdout, r.stdout
@@ -1214,7 +1214,7 @@ def test_affected_gives_a_method_removed_from_a_joined_impl_to_the_struct_s_clas
     _write(host, "a.rs", "impl Point {\n    fn new() {}\n\n    fn old() {}\n\n    fn last() {}\n}\n")
     _commit(host)
     _write(host, "a.rs", "impl Point {\n    fn new() {}\n\n    fn last() {}\n}\n")
-    r = _run(host, "affected")
+    r = _run(host, "affected", "--all")
     assert r.returncode == 0, r.stderr
     assert "touched (1):\n  b.rs: Point:1\n" in r.stdout, r.stdout
     assert "removed (no longer in the graph):\n  a.rs: old\n" in r.stdout, r.stdout
@@ -1223,7 +1223,7 @@ def test_affected_gives_a_method_removed_from_a_joined_impl_to_the_struct_s_clas
     _write(host, "a.rs", "impl Point {\n    fn new() {}\n}\nconst LIMIT: u32 = 3;\nimpl Point {\n    fn last() {}\n}\n")
     _commit(host)
     _write(host, "a.rs", "impl Point {\n    fn new() {}\n}\nconst LIMIT: u32 = 4;\nimpl Point {\n    fn last() {}\n}\n")
-    r = _run(host, "affected")
+    r = _run(host, "affected", "--all")
     assert r.returncode == 0 and "touched (1):\n  a.rs\n" in r.stdout, r.stdout
 
 
@@ -1254,7 +1254,7 @@ def test_affected_reads_a_diff_with_a_form_feed_and_a_removed_top_level_line(tmp
     _commit(host)
     _write(host, "o.py", "def a():\n    return 1\n")
     _write(host, "p.py", "def c():\n    return 1\n")
-    r = _run(host, "affected")
+    r = _run(host, "affected", "--all")
     assert r.returncode == 0, r.stderr
     assert "touched (2):\n  o.py\n  p.py\n" in r.stdout and "removed (no longer in the graph):\n  o.py: b\n" in r.stdout, \
         r.stdout
@@ -1348,6 +1348,91 @@ def test_the_hook_reads_each_name_of_an_alternation_and_each_grep_of_a_command(t
     for command in (r"grep -n 'graphe \(aider\|travailler\)' .", "grep -rnv aider .", "rg -i -- -v aider"):
         r = _hook(host, "Bash", {"command": command})  # a group within a branch, an inverted search, the pattern `-v`
         assert (r.returncode, r.stdout) == (0, ""), (command, r.stdout)
+
+
+AREAS = {"outils.py": CALLEE, "travail.py": CALLER, "tests/test_travail.py": TRAVAIL_TESTS,
+         "paquet/moteur.py": "from outils import aider\n\n\ndef un():\n    return aider()\n\n\ndef deux():\n    return un()\n",
+         "paquet/roues.py": "from paquet.moteur import deux\n\n\ndef rouler():\n    return deux()\n"}
+# A file's links to another: its import of the file, of the name, and the call (Python's reader, T-0164).
+OVERVIEW = ("- paquet/: 3 nodes, opened:\n"
+            "  - paquet/moteur.py: 2 nodes; out 3: outils.py 3; in 3: paquet/roues.py 3\n"
+            "  - paquet/roues.py: 1 node; out 3: paquet/moteur.py 3\n"
+            "- outils.py: 1 node; in 6: paquet/moteur.py 3, travail.py 3\n"
+            "- travail.py: 1 node; out 3: outils.py 3\n"
+            "tests: 4 nodes; their links reach travail.py 4\n")
+
+
+def test_explain_gives_the_areas_of_the_host_or_of_a_folder(tmp_path: Path):
+    """T-0171: `explain .` cuts the host into areas (T-0164), each its size and its links summed out and in, the tests
+    apart in a last line; `explain FOLDER` cuts the folder against its own code; a file or a name stays a node."""
+    host = _host(tmp_path, AREAS, tracked=".")
+    r = _run(host, "explain", ".")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.startswith(".: 5 nodes of code in 4 areas"), r.stdout
+    assert r.stdout.endswith("\n" + OVERVIEW), r.stdout
+    for folder in ("paquet/", "paquet", "./paquet"):
+        r = _run(host, "explain", folder)
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.startswith("paquet/: 3 nodes of code in 2 areas"), r.stdout
+        assert r.stdout.endswith("\n- paquet/moteur.py: 2 nodes; out 3: outils.py 3; in 3: paquet/roues.py 3\n"
+                                 "- paquet/roues.py: 1 node; out 3: paquet/moteur.py 3\n"
+                                 "tests: none under paquet/\n"), r.stdout
+    r = _run(host, "explain", "paquet/roues.py")
+    assert r.returncode == 0 and "[file]" in r.stdout, r.stdout
+    r = _run(host, "explain", "absent/")
+    assert r.returncode == 2 and "no node for 'absent/'" in r.stdout, r.stdout
+
+
+def test_the_report_opens_with_the_areas_and_the_session_names_the_largest(tmp_path: Path):
+    """T-0171: REPORT.md's first section is `explain .`'s overview; the session's first line names the host's largest
+    areas, computed at build: the hook loads no networkx (T-0084)."""
+    host = _host(tmp_path, AREAS, tracked=".")
+    assert _run(host, "build").returncode == 0
+    report = (host / "graphe" / "REPORT.md").read_text(encoding="utf-8")
+    assert report.index("## Areas") < report.index("## Most connected"), report
+    assert "\n" + OVERVIEW + "\n## Most connected" in report, report
+    line = json.loads(_started(host).stdout)["hookSpecificOutput"]["additionalContext"]
+    assert "largest areas (`graphe explain .`): paquet/ (moteur.py, roues.py), outils.py, travail.py." in line, line
+    assert "\n" not in line, line
+    _, modules = _imported(host, {"cwd": str(host), "hook_event_name": "SessionStart", "source": "startup"})
+    assert not modules & {"networkx", "graphe.cli", "graphe.core"}, modules
+
+
+def test_affected_opens_with_a_line_per_area_and_lists_each_node_with_all(tmp_path: Path):
+    """T-0172: `affected` sums the change by area, `explain .`'s (T-0171): the nodes touched, their callers at --depth by
+    the area they lie in, the tests that reach them; the test files and what is not code on lines of their own. The
+    nodes, the tests and each node's callers one by one with --all; the removed definitions and the run line always."""
+    host = _host(tmp_path, {**AREAS, "outils.py": CALLEE + "\n\ndef ancien():\n    return 0\n", "README.md": "# Hote\n"},
+                 tracked=".")
+    _commit(host)
+    _write(host, "outils.py", "def aider():\n    return 2\n")  # `ancien` removed
+    _write(host, "tests/test_travail.py", TRAVAIL_TESTS.replace("assert True", "assert 1"))
+    _write(host, "README.md", "# Hote\n\nUn hote.\n")
+    run = ("pytest tests/test_travail.py::test_travailler tests/test_travail.py::TestJournee::test_matin "
+           "tests/test_travail.py::test_seul\n")
+    r = _run(host, "affected")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.startswith(
+        "touched 3 nodes; by area, the nodes touched, their callers (--depth 1) by area, the tests that reach them. "
+        "`--all` lists each node and its callers:\n"
+        "- outils.py: 1 node; 2 callers: paquet/moteur.py 1, travail.py 1; 2 tests\n"
+        "- tests: 1 node; 0 callers; 1 test\n"
+        "- outside the code: 1 node; 0 callers; 0 tests\n"
+        "removed (no longer in the graph):\n  outils.py: ancien\n"
+        "tests (3):\n" + run), r.stdout
+    assert "touched (" not in r.stdout and "level 1" not in r.stdout, r.stdout
+    assert "\n- outils.py: 1 node;" in _run(host, "explain", ".").stdout  # the same areas
+    r = _run(host, "affected", "--depth", "2")
+    assert "\n- outils.py: 1 node; 5 callers: paquet/moteur.py 2, tests 2, travail.py 1; 2 tests\n" in r.stdout, \
+        r.stdout
+    r = _run(host, "affected", "--all")
+    assert "\n- tests: 1 node; 0 callers; 1 test\n" in r.stdout, r.stdout
+    assert "touched (3):\n  README.md\n  outils.py: aider:1\n  tests/test_travail.py: test_seul:13\n" \
+           in r.stdout, r.stdout
+    assert "tests (3):\n  tests/test_travail.py: test_travailler:4, TestJournee.test_matin:9, test_seul:13\n" + run \
+           in r.stdout, r.stdout
+    assert "aider (outils.py:1):\nlevel 1 (2):\n  paquet/moteur.py: un:4\n  travail.py: travailler:4\n" in r.stdout, \
+        r.stdout
 
 
 def _started(host: Path, cwd: Path | None = None) -> subprocess.CompletedProcess:
