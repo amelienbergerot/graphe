@@ -41,6 +41,9 @@ from pathlib import Path
 
 from agent_usage import QUERY  # the graphe queries, as T-0123 counts them
 
+# shortcut: the venv's Windows layout (`Scripts/python.exe`), to read `bin/python` too if the pilot runs elsewhere
+VENV_PYTHON = Path("venv/Scripts/python.exe")
+
 REPO = Path(__file__).resolve().parent.parent
 TASKS = REPO / "tests" / "agent_gain" / "tasks.jsonl"
 SINCE = "2026-07-01"  # after Sonnet 5.5's cutoff (June 2026): a fix the model cannot remember
@@ -137,7 +140,7 @@ def cost(usage: dict) -> float:
 def summarize(records: list[dict]) -> dict:
     """Per arm: cost, resolve rate, calls, time, the share of runs that queried graphe. Paired by task, "with" minus
     "without": the mean cost difference, Wilcoxon's p, and Miller's n for the full set (arXiv 2411.00640, eq. 9)."""
-    from scipy import stats  # noqa: PLC0415 - only the report needs it
+    from scipy import stats  # only the report needs it
 
     by = defaultdict(list)
     for r in records:
@@ -247,12 +250,15 @@ def candidates(clone: Path) -> list[dict]:
 def trac(ticket: str) -> str:
     """The ticket's summary and description, never its comments: they quote the fix."""
     url = f"https://code.djangoproject.com/ticket/{ticket}?format=tab"
-    with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310 - a fixed https host
-        row = next(csv.DictReader(io.StringIO(response.read().decode("utf-8-sig")), delimiter="\t"))
+    with urllib.request.urlopen(url, timeout=60) as response:
+        row = next(csv.DictReader(io.StringIO(response.read().decode("utf-8-sig")), delimiter="\t"), None)
+    if row is None:
+        raise ValueError(f"Trac returned no row for ticket {ticket} ({url})")
     return f"{row['summary']}\n\n{row['description']}".replace("\r\n", "\n").strip()
 
 
 def pull_request(sha: str) -> int | None:
+    # shortcut: gh off the PATH found at its Windows install only, to take a path if another machine runs this
     gh = shutil.which("gh") or r"C:\Program Files\GitHub CLI\gh.exe"
     p = subprocess.run([gh, "api", f"repos/django/django/commits/{sha}/pulls", "--jq", ".[0].number"],
                        capture_output=True, text=True)
@@ -268,7 +274,7 @@ def validate(work: Path, candidate: dict) -> dict | str:
     labels = test_labels(candidate["paths"])
     tree = work / "mine" / sha[:12]
     checkout(clone, parent, tree)
-    python = work / "venv" / "Scripts" / "python.exe"
+    python = work / VENV_PYTHON
     task = {"test_patch": test_patch.decode(), "test_labels": labels}
     before = evaluate(tree, task, b"", python)
     after = evaluate(tree, task, gold, python)  # the gold patch scored as an agent's would be
@@ -325,14 +331,14 @@ def arm_env(work: Path, arm: str, config: Path, tree: Path) -> dict[str, str]:
     """A fresh config directory, auto memory off, the venv that runs Django's tests first; graphe only in "with"."""
     path = [d for d in os.environ["PATH"].split(os.pathsep) if d and not any(
         (Path(d) / name).exists() for name in ("graphe", "graphe.exe"))]
-    first = [str(work / "venv" / "Scripts")] + ([str(work / "bin")] if arm == "with" else [])
+    first = [str(work / VENV_PYTHON.parent)] + ([str(work / "bin")] if arm == "with" else [])
     return dict(os.environ, CLAUDE_CONFIG_DIR=str(config), CLAUDE_CODE_DISABLE_AUTO_MEMORY="1",
                 PATH=os.pathsep.join(first + path), PYTHONPATH=str(tree), VIRTUAL_ENV=str(work / "venv"))
 
 
-def run_one(work: Path, task: dict, arm: str, rep: int, plugin: Path, claude: str) -> dict | None:
-    """One run: the agent on the task in a one-commit checkout of its parent, then its patch scored. None when the
-    subscription's limit stopped it (to rerun), the record otherwise; a cap (turns, budget) counts unresolved."""
+def run_one(work: Path, task: dict, arm: str, rep: int, plugin: Path, claude: str) -> dict:
+    """One run: the agent on the task in a one-commit checkout of its parent, then its patch scored: its record, with
+    `retry` when the subscription's limit stopped it (to rerun, unscored); a cap (turns, budget) counts unresolved."""
     name = f"{task['id']}/{arm}-{rep}"
     tree, config = work / "runs" / name, work / "config" / name
     checkout(work / "django", task["parent"], tree)
@@ -367,7 +373,7 @@ def run_one(work: Path, task: dict, arm: str, rep: int, plugin: Path, claude: st
     patch = git(tree, "diff", "--cached", "--binary", "HEAD")
     (transcript.with_suffix(".patch")).write_bytes(patch)
     capped = bool(record["is_error"])  # a cap (turns, budget) or another error: unresolved, its cost kept
-    statuses = {} if capped else evaluate(tree, task, patch, work / "venv" / "Scripts" / "python.exe")
+    statuses = {} if capped else evaluate(tree, task, patch, work / VENV_PYTHON)
     wanted = task["FAIL_TO_PASS"] + task["PASS_TO_PASS"]
     record |= {"capped": capped, "patch_lines": patch.count(b"\n"),
                "fail_to_pass": sum(statuses.get(t) == "pass" for t in task["FAIL_TO_PASS"]),
@@ -378,13 +384,12 @@ def run_one(work: Path, task: dict, arm: str, rep: int, plugin: Path, claude: st
     return record
 
 
-def run(work: Path, runs: int, jobs: int, plugin: Path, graphe: Path) -> None:
+def run(work: Path, runs: int, jobs: int, plugin: Path, graphe: Path, claude: str) -> None:
     """Every task × arm × run not yet in runs.jsonl, task by task, the arms alternating; a run stopped by the
     subscription's limit waits for its reset and starts over."""
     tasks = [json.loads(line) for line in TASKS.read_text(encoding="utf-8").splitlines()]
     (work / "bin").mkdir(exist_ok=True)
     shutil.copy(graphe, work / "bin")  # the "with" arm's graphe, alone in its folder
-    claude = shutil.which("claude")
     records = work / "runs.jsonl"
     done = {(r["task"], r["arm"], r["rep"]) for r in _records(records)}
     todo = [(t, arm, rep) for t in tasks for rep in range(runs)
@@ -458,7 +463,10 @@ def main(argv: list[str]) -> int:
     if args.step == "mine":
         mine(args.work, args.count, args.seed)
     elif args.step == "run":
-        run(args.work, args.runs, args.jobs, args.plugin, args.graphe)
+        claude = shutil.which("claude")
+        if claude is None or args.graphe is None:
+            parser.error("run needs `claude` on the PATH, and `graphe` on it or --graphe")
+        run(args.work, args.runs, args.jobs, args.plugin, args.graphe, claude)
     else:
         sys.stdout.reconfigure(encoding="utf-8")  # ω, σ, δ on a Windows console
         print(report(args.work))

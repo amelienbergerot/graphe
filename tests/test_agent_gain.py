@@ -4,8 +4,11 @@ test runner's output to FAIL_TO_PASS and PASS_TO_PASS, one run's stream to its r
 from __future__ import annotations
 
 import importlib.util
+import io
 import sys
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))  # agent_gain imports agent_usage, its sibling
@@ -141,3 +144,10 @@ def test_the_test_labels_are_the_touched_test_modules_or_their_app():
                                    "tests/gis_tests/geoapp/test_regress.py", "tests/basic/models.py",
                                    "tests/templates/x.html", "django/db/models/query.py"]) == [
         "auth_tests.test_views", "basic", "gis_tests.geoapp.test_regress"]
+
+
+def test_a_ticket_trac_returns_no_row_for_is_a_clear_error(monkeypatch):
+    """Trac's tab export with its header alone (a ticket it does not serve) names the ticket, not a StopIteration."""
+    monkeypatch.setattr(agent_gain.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(b"summary\tdescription\n"))
+    with pytest.raises(ValueError, match="ticket 37499"):
+        agent_gain.trac("37499")
