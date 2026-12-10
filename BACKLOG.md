@@ -23,6 +23,15 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Roadmap (T-0167, 2026-12-09): the shape is T-0162's; T-0156
   (`ready-for-agent`) builds the harness and runs the pilot, T-0175
   (`ready-for-human`) the full set on Django and gitea.
+  Pilot (T-0156, 2026-12-10): `scripts/agent_gain.py`, 10 Django tasks ×
+  2 arms × 3 runs, Sonnet 5.5 headless. Resolved 53% (16/30) in both
+  arms; with graphe, $0.205 more per task, cache-adjusted (+43%, paired
+  Wilcoxon p = 0.010), dearer on 8 of 10 tasks: the hook's line and the
+  skill's description add 1.6k tokens a turn, and the runs take more
+  turns and tool calls. Miller's sizing, for a 20% cost difference: 67
+  tasks × 2 arms × 3 runs, about 400 runs, $230 cache-adjusted, 7
+  five-hour windows of the subscription. T-0175 held, pending the user's
+  decision.
 - **How right the graph is, nobody measures: neither its false links nor
   its missed ones.** [T-0168] (All hosts, the user's request, 2026-12-07) A
   direction: a benchmark that gives, per reader and per relation (`calls`,
@@ -52,6 +61,15 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   (10, all Django's managers), guava's two source trees (11), a star
   re-export (5), a file that does not parse (2). `INFERRED` by
   narrowing 8/8 (guava only), by a unique name 6/6. Left: `imports`, `contains`.
+  Measured, final only after the user's audit of the 60 sites drawn (20
+  per host; more than 2 disagreements in 20 redo a host's labels,
+  T-0160): `evidence` would be ruled out, its halves not differing by
+  more than 10 points (guava 8/8 and 1/1; django and gitea have no
+  narrowing half). A receiver's type is the largest cause of the missed
+  sites, 39 of the 162 in-host (24%; django 13%, guava 58%). A
+  framework's link is 16% of django's in-host sites but 6% over the three
+  hosts: whether the bar of about 10% is read per host or pooled is the
+  user's call.
 - **What a change probably breaks is not told: only who calls what.** [T-0172, T-0174] (graphe,
   the user's request, 2026-12-03) A direction: an impact graph that gives a
   change's likely consequences, the functions it affects, the tests that
@@ -81,7 +99,10 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   area, `explain .`'s: the nodes touched, their callers summed by the area
   they lie in, the tests that reach them; the nodes and each one's callers
   with `--all`. Left: the behaviours (T-0174) and the API.
-- **The agent consults the graph only when it thinks of it.** (graphe, the
+  T-0156's pilot (2026-12-10): no run called `affected` (13 of the 30
+  runs with graphe called it, every call an `explain`), so T-0174 goes
+  back to triage, its gate unmet.
+- **The agent consults the graph only when it thinks of it.** [T-0176] (graphe, the
   user's request, 2026-12-03) A direction: the agent uses the graph during
   its work, without the developer naming a command. The PreToolUse hook
   (T-0077, `graphe hook`) goes that way: before a Grep, or a `grep` or `rg`
@@ -94,6 +115,10 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Set aside (T-0167, 2026-12-09) until T-0156's pilot: a grilling ticket if
   the agent with graphe calls it in fewer than half of its runs, its
   answer then a third arm on the harness.
+  The trigger fired (T-0156's pilot, 2026-12-10): the agent with graphe
+  called it in 13 of its 30 runs, every call an `explain`; the skill was
+  never loaded. T-0176 (#233), a grilling ticket: how graphe reaches the
+  agent without a named command, its answer a third arm.
 - **The hook points to the nodes of a name, not to where a word is used.**
   (graphe, 2026-12-08, T-0155) Looking for how a contribution's
   `generated` key reaches REPORT.md, a grep for `generated` was held:
