@@ -1435,6 +1435,61 @@ def test_affected_opens_with_a_line_per_area_and_lists_each_node_with_all(tmp_pa
         r.stdout
 
 
+def _page_data(host: Path) -> dict:
+    html = (host / "graphe" / "graphe.html").read_text(encoding="utf-8")
+    return json.loads(re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.S)[1])
+
+
+def _boxes(data: dict) -> tuple[dict, dict]:
+    """The page's boxes, {name: (parent's name, size)}, and its links summed, {(box, box): count}."""
+    names = [b[0] for b in data["b"]]
+    return ({name: (names[parent] if parent >= 0 else None, size) for name, parent, size in data["b"]},
+            {(names[a], names[b]): k for a, b, k in data["s"]})
+
+
+def test_the_page_draws_the_areas_as_boxes_that_open_down_to_their_nodes(tmp_path: Path):
+    """T-0173: the page's boxes are `explain .`'s first items (T-0171), the tests and what is not code two more, as
+    `affected` names them (T-0172); a folder's box opens to `explain FOLDER/`'s, a file's or those two to their nodes;
+    the links summed between two boxes of a level where they cross, containment aside, as `explain .` sums them."""
+    host = _host(tmp_path, {**AREAS, "README.md": "# Hote\n"}, tracked=".")
+    r = _run(host, "view")
+    assert r.returncode == 0, r.stderr
+    data = _page_data(host)
+    boxes, links = _boxes(data)
+    assert boxes == {"paquet/": (None, 3), "outils.py": (None, 1), "travail.py": (None, 1), "tests": (None, 4),
+                     "outside the code": (None, 1),
+                     "paquet/moteur.py": ("paquet/", 2), "paquet/roues.py": ("paquet/", 1)}
+    assert links == {("paquet/", "outils.py"): 3, ("travail.py", "outils.py"): 3, ("tests", "travail.py"): 4,
+                     ("paquet/roues.py", "paquet/moteur.py"): 3}
+    leaf = {n[7]: data["b"][n[8]][0] for n in data["n"]}
+    assert leaf["outils_aider"] == leaf["outils"] == "outils.py"
+    assert {leaf[n[7]] for n in data["n"] if n[1] == "paquet/moteur.py"} == {"paquet/moteur.py"}
+    assert {leaf[n[7]] for n in data["n"] if n[1] == "README.md"} == {"outside the code"}
+    assert data["x"] == []  # nothing touched without --affected
+
+
+def test_view_affected_lights_the_nodes_a_change_touches(tmp_path: Path):
+    """T-0173: `view --affected [REV]` gives the page the nodes `affected` touches (T-0172), its boxes lit through them;
+    with the flag, the one argument is REV, not a node."""
+    host = _host(tmp_path, {**AREAS, "README.md": "# Hote\n"}, tracked=".")
+    _commit(host)
+    _write(host, "paquet/roues.py", AREAS["paquet/roues.py"].replace("return deux()", "return deux() + 1"))
+    _write(host, "README.md", "# Hote\n\nUn hote.\n")
+    page = (host / "graphe" / "graphe.html").resolve().as_uri()
+    for arguments in (("--affected",), ("--affected", "HEAD"), ("HEAD", "--affected")):
+        r = _run(host, "view", *arguments)
+        assert (r.returncode, r.stdout.strip()) == (0, page), (arguments, r.stdout, r.stderr)
+        data = _page_data(host)
+        assert {data["n"][i][1] for i in data["x"]} == {"paquet/roues.py", "README.md"}, arguments
+        assert data["r"] == "HEAD"
+    _commit(host)
+    r = _run(host, "view", "--affected", "HEAD~1")
+    assert {_page_data(host)["n"][i][1] for i in _page_data(host)["x"]} == {"paquet/roues.py", "README.md"}
+    assert _page_data(host)["r"] == "HEAD~1"
+    r = _run(host, "view", "--affected")
+    assert r.returncode == 0 and "nothing touched against HEAD" in r.stdout, r.stdout
+
+
 def _started(host: Path, cwd: Path | None = None) -> subprocess.CompletedProcess:
     return _run(host, "hook", input=json.dumps({"hook_event_name": "SessionStart", "source": "startup",
                                                 "cwd": str(cwd or host)}))
