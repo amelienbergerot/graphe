@@ -734,7 +734,7 @@ def test_the_area_cut_opens_a_folder_holding_more_than_an_eighth_of_the_code():
     for file, n in sizes.items():
         g.add_node(file, kind="file", source_file=file)
         for i in range(n):
-            g.add_node(f"{file}:{i}", kind="function", source_file=file)
+            g.add_node(f"{file}:{i}", kind="function", name=f"f{i}", source_file=file)
     g.add_node("doc", kind="document", source_file="src/app/notes/README.md")
     assert cli.areas(g) == {"src/app/core/a.py": "src/app/core/a.py", "src/app/core/b.py": "src/app/core/b.py",
                             "src/app/web/views/v.py": "src/app/web/views/v.py",
