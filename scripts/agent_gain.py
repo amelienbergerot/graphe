@@ -460,6 +460,7 @@ def main(argv: list[str]) -> int:
     elif args.step == "run":
         run(args.work, args.runs, args.jobs, args.plugin, args.graphe)
     else:
+        sys.stdout.reconfigure(encoding="utf-8")  # ω, σ, δ on a Windows console
         print(report(args.work))
     return 0
 
