@@ -1,7 +1,7 @@
 """Whether an agent works better with the graph: Django tasks, an agent with and without graphe (T-0156, T-0162).
 
     uv run python scripts/agent_gain.py mine  --work E:/dev/hosts/agent-gain [--count 10] [--seed 156]
-    uv run python scripts/agent_gain.py run   --work E:/dev/hosts/agent-gain [--runs 3] [--ceiling 0.5] [--week-ceiling 0.5]
+    uv run python scripts/agent_gain.py run   --work E:/dev/hosts/agent-gain [--runs 3] [--jobs 1] [--ceiling 0.5] [--week-ceiling 0.5]
     uv run python scripts/agent_gain.py score --work E:/dev/hosts/agent-gain
 
 A task is a commit "Fixed #N" on Django's main after the model's cutoff, replayed from its parent: the Trac ticket's
@@ -113,7 +113,7 @@ def measure(events: list[dict]) -> dict:
                     uses[block["id"]] = block  # a block repeated by the stream counts once
         elif e.get("type") == "user":
             holds += sum(m.get("refused_by") == "hook" for m in e.get("tool_result_meta") or ())
-            rebuilds += sum(REBUILT in str(b.get("content")) for b in e["message"].get("content") or ()
+            rebuilds += sum(REBUILT in str(b.get("content")) for b in (e.get("message") or {}).get("content") or ()
                             if isinstance(b, dict) and b.get("type") == "tool_result")
         elif e.get("type") == "system" and e.get("subtype") == "init":
             init = e
@@ -337,8 +337,10 @@ def build_graph(tree: Path, graphe: Path) -> float:
     """The run's graph, built in its own checkout: a copy built elsewhere is rebuilt by the agent's first query, the
     graph's file listing holding absolute paths (T-0177). Its seconds kept apart (not the agent's)."""
     start = time.monotonic()
-    subprocess.run([str(graphe), "build", "--quiet"], cwd=tree, check=True, stdin=subprocess.DEVNULL,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # Django's unparsable test files, told aside
+    p = subprocess.run([str(graphe), "build", "--quiet"], cwd=tree, stdin=subprocess.DEVNULL, capture_output=True,
+                       text=True, encoding="utf-8", errors="replace")  # Django's unparsable test files, told aside
+    if p.returncode:
+        raise RuntimeError(f"graphe build in {tree}: {p.stderr[-2000:]}")
     return round(time.monotonic() - start, 1)
 
 
