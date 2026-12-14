@@ -81,19 +81,33 @@ def _use(name: str, uid: str, parent: str | None = None, **given) -> dict:
 
 
 def test_a_run_s_stream_gives_its_tool_calls_graphe_calls_and_usage():
+    hint = '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "graphe: `x` is known"}}'
+    hold = '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny"}}'
+    refused = [{"id": "t4", "refused_by": "hook", "permission_decision": {"decision": "reject", "source": "hook"}}]
     events = [
+        {"type": "system", "subtype": "init", "claude_code_version": "2.1.346",
+         "skills": ["graphe:graphe", "debug", "anthropic-skills:pdf"]},
         {"type": "system", "subtype": "hook_response", "hook_event": "SessionStart", "output": "graphe: a graph"},
         _use("Read", "t1", file_path="django/a.py"),
         _use("Read", "t1", file_path="django/a.py"),  # the same block again: counted once
         _use("Read", "t2", file_path="django/a.py"),
         _use("Bash", "t3", command="graphe explain QuerySet.contains && graphe affected"),
-        {"type": "system", "subtype": "hook_response", "hook_event": "PreToolUse", "output": "graphe: `x` is known"},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t3", "content":
+            "(the graph is older than the code or the tool: rebuilding)\r\nQuerySet.contains: django/db/models/query.py"}]}},
+        {"type": "system", "subtype": "hook_response", "hook_event": "PreToolUse", "output": hint + "\r\n"},
+        {"type": "system", "subtype": "hook_response", "hook_event": "PreToolUse", "output": hold + "\r\n"},
         _use("Grep", "t4", pattern="contains"),
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t4", "is_error": True,
+                                                  "content": "Error: PreToolUse:Grep hook error: graphe: held"}]},
+         "tool_result_meta": refused},
         _use("Skill", "t5", skill="graphe:graphe"),
         _use("PowerShell", "t6", parent="t9", command="uv run graphe callers x"),  # a subagent's call
         _use("Bash", "t7", command="ls graphe/ && python tests/runtests.py basic"),
         _use("Bash", "t8", command="cd django\ngraphe affected"),  # a query on its own line
-        {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 1796844000}},
+        {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 1796844000, "unifiedWindows": {
+            "five_hour": {"utilization": 0.3, "resetsAt": 1796844000}, "seven_day": {"utilization": 0.6, "resetsAt": 1797253200}}}},
+        {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 1796844000, "unifiedWindows": {
+            "five_hour": {"utilization": 0.32, "resetsAt": 1796844000}, "seven_day": {"utilization": 0.61, "resetsAt": 1797253200}}}},
         {"type": "result", "subtype": "success", "is_error": False, "num_turns": 9, "duration_ms": 61000,
          "total_cost_usd": 0.5, "api_error_status": None,
          "modelUsage": {"claude-sonnet-5-5": {"inputTokens": 10, "outputTokens": 1000, "cacheReadInputTokens": 900_000,
@@ -101,9 +115,10 @@ def test_a_run_s_stream_gives_its_tool_calls_graphe_calls_and_usage():
     ]
     assert agent_gain.measure(events) == {
         "tool_calls": 8, "tools": {"Read": 2, "Bash": 3, "Grep": 1, "Skill": 1, "PowerShell": 1}, "files_read": 1,
-        "graphe_calls": 4, "affected_calls": 2, "graphe_skill": 1, "hints": 1,
+        "graphe_calls": 4, "affected_calls": 2, "graphe_skill": 1, "hints": 1, "holds": 1, "rebuilds": 1,
+        "version": "2.1.346", "skills": ["anthropic-skills:pdf", "debug", "graphe:graphe"],
         "turns": 9, "duration_ms": 61000, "total_cost_usd": 0.5, "subtype": "success", "is_error": False,
-        "rate_limited": None,
+        "rate_limited": None, "windows": {"five_hour": [0.32, 1796844000], "seven_day": [0.61, 1797253200]},
         "usage": {"claude-sonnet-5-5": {"input": 900_100, "output": 1000}}}
 
 
@@ -117,7 +132,8 @@ def test_a_rejected_rate_limit_is_told_apart_from_a_cap():
 
 def _record(task: str, arm: str, dollars: float, resolved: bool, graphe: int = 0, affected: int = 0) -> dict:
     return {"task": task, "arm": arm, "resolved": resolved, "graphe_calls": graphe, "affected_calls": affected,
-            "tool_calls": 10, "files_read": 4, "duration_ms": 120_000,
+            "tool_calls": 10, "files_read": 4, "duration_ms": 120_000, "holds": graphe, "hints": 2 * graphe,
+            "rebuilds": 0, "version": "2.1.346", "skills": ["debug", *(["graphe:graphe"] if arm == "with" else [])],
             "usage": {"claude-sonnet-5-5": {"input": int(dollars * 500_000), "output": 0}}}  # $2 per MTok in
 
 
@@ -129,8 +145,12 @@ def test_the_report_pairs_the_arms_by_task_and_sizes_the_full_set_by_miller():
     report = agent_gain.summarize(records)
     assert report["arms"]["without"] == {"runs": 4, "cost": 2.0, "cost_sd": 0.8165, "resolved": 0.75,
                                          "tool_calls": 10.0, "files_read": 4.0, "minutes": 2.0,
-                                         "graphe_share": 0.0, "affected_calls": 0}
+                                         "graphe_share": 0.0, "affected_calls": 0, "holds": 0.0, "hints": 0.0,
+                                         "rebuilds": 0}
     assert report["arms"]["with"]["cost"] == 1.5
+    assert (report["arms"]["with"]["holds"], report["arms"]["with"]["hints"]) == (0.75, 1.5)
+    # graphe's own skill apart, every run had the same skills and Claude Code: nothing drifted
+    assert report["versions"] == ["2.1.346"] and report["skill_sets"] == 1
     assert report["arms"]["with"]["graphe_share"] == 0.5 and report["arms"]["with"]["affected_calls"] == 1
     # Per task, with minus without: A -1, B 0. Within-task variances average 1 in each arm, K = 2 runs, so
     # omega² = max(0, 0.5 - 1/2 - 1/2) = 0 and n = (1.96 + 0.84)² × (1/2 + 1/2) / delta², delta a share of $2.

@@ -1,7 +1,7 @@
 """Whether an agent works better with the graph: Django tasks, an agent with and without graphe (T-0156, T-0162).
 
     uv run python scripts/agent_gain.py mine  --work E:/dev/hosts/agent-gain [--count 10] [--seed 156]
-    uv run python scripts/agent_gain.py run   --work E:/dev/hosts/agent-gain [--runs 3] [--jobs 2]
+    uv run python scripts/agent_gain.py run   --work E:/dev/hosts/agent-gain [--runs 3] [--ceiling 0.5] [--week-ceiling 0.5]
     uv run python scripts/agent_gain.py score --work E:/dev/hosts/agent-gain
 
 A task is a commit "Fixed #N" on Django's main after the model's cutoff, replayed from its parent: the Trac ticket's
@@ -56,6 +56,7 @@ FIXED = re.compile(r"^Fixed #(\d+) -- ")
 MAX_CODE_FILES = 5  # T-0162: out, the PRs touching more code files
 HEAD = re.compile(r"^\w+ \(([\w.]+)\)")  # `test_x (app.tests.Case.test_x)`, Python 3.11's form
 STATUS = re.compile(r" \.\.\. (ok|FAIL|ERROR|skipped|expected failure|unexpected success)\b")
+REBUILT = "(the graph is older than the code or the tool: rebuilding)"  # graphe's line when a query rebuilds
 OUTCOME = {"ok": "pass", "expected failure": "pass", "skipped": "skip", "FAIL": "fail", "ERROR": "fail",
            "unexpected success": "fail"}
 
@@ -101,18 +102,27 @@ def classify(before: dict[str, str], after: dict[str, str]) -> tuple[list[str], 
 
 def measure(events: list[dict]) -> dict:
     """One run's record from its stream-json events: its tool calls (a subagent's included), its graphe queries
-    (`affected` apart) and skill loads, the hook's hints, and the tokens per model, every input token in `input`."""
-    uses, hints, resets, rejected = {}, 0, 0, False
+    (`affected` apart) and skill loads, the hook's hints (with --include-hook-events) and holds, the graph's rebuilds,
+    Claude Code's version and skills, the subscription's windows (utilization, reset) and the tokens per model,
+    every input token in `input`."""
+    uses, hints, holds, rebuilds, init, windows, resets, rejected = {}, 0, 0, 0, {}, {}, 0, False
     for e in events:
         if e.get("type") == "assistant":
             for block in e["message"].get("content") or ():
                 if block.get("type") == "tool_use":
                     uses[block["id"]] = block  # a block repeated by the stream counts once
+        elif e.get("type") == "user":
+            holds += sum(m.get("refused_by") == "hook" for m in e.get("tool_result_meta") or ())
+            rebuilds += sum(REBUILT in str(b.get("content")) for b in e["message"].get("content") or ()
+                            if isinstance(b, dict) and b.get("type") == "tool_result")
+        elif e.get("type") == "system" and e.get("subtype") == "init":
+            init = e
         elif e.get("type") == "system" and e.get("subtype") == "hook_response":
-            hints += e.get("hook_event") == "PreToolUse" and "graphe" in (e.get("output") or "")
+            hints += e.get("hook_event") == "PreToolUse" and '"additionalContext"' in (e.get("output") or "")
         elif e.get("type") == "rate_limit_event":
             info = e.get("rate_limit_info") or {}
             resets, rejected = info.get("resetsAt") or resets, rejected or info.get("status") == "rejected"
+            windows |= {k: [w.get("utilization"), w.get("resetsAt")] for k, w in (info.get("unifiedWindows") or {}).items()}
     result = next((e for e in reversed(events) if e.get("type") == "result"), {})
     queries = [m.group(3) for b in uses.values() if b["name"] in ("Bash", "PowerShell")
                for line in b["input"].get("command", "").splitlines()  # QUERY's `^` is the command's start
@@ -122,10 +132,12 @@ def measure(events: list[dict]) -> dict:
         "files_read": len({b["input"].get("file_path") for b in uses.values() if b["name"] == "Read"}),
         "graphe_calls": len(queries), "affected_calls": queries.count("affected"),
         "graphe_skill": sum(b["name"] == "Skill" and "graphe" in str(b["input"].get("skill")) for b in uses.values()),
-        "hints": hints, "turns": result.get("num_turns"), "duration_ms": result.get("duration_ms"),
+        "hints": hints, "holds": holds, "rebuilds": rebuilds,
+        "version": init.get("claude_code_version"), "skills": sorted(init.get("skills") or ()),
+        "turns": result.get("num_turns"), "duration_ms": result.get("duration_ms"),
         "total_cost_usd": result.get("total_cost_usd"), "subtype": result.get("subtype"),
         "is_error": result.get("is_error"),
-        "rate_limited": resets if rejected or result.get("api_error_status") == 429 else None,
+        "rate_limited": resets if rejected or result.get("api_error_status") == 429 else None, "windows": windows,
         "usage": {model: {"input": u["inputTokens"] + u["cacheReadInputTokens"] + u["cacheCreationInputTokens"],
                           "output": u["outputTokens"]} for model, u in (result.get("modelUsage") or {}).items()},
     }
@@ -155,7 +167,9 @@ def summarize(records: list[dict]) -> dict:
                      "files_read": statistics.mean(r["files_read"] for r in rs),
                      "minutes": round(statistics.mean(r["duration_ms"] for r in rs) / 60_000, 2),
                      "graphe_share": round(sum(r["graphe_calls"] > 0 for r in rs) / len(rs), 4),
-                     "affected_calls": sum(r["affected_calls"] for r in rs)}
+                     "affected_calls": sum(r["affected_calls"] for r in rs),
+                     "holds": statistics.mean(r["holds"] for r in rs), "hints": statistics.mean(r["hints"] for r in rs),
+                     "rebuilds": sum(r["rebuilds"] for r in rs)}
     tasks = sorted({t for a, t in by if (("with", t) in by and ("without", t) in by)})
     diffs = [statistics.mean(by["with", t]) - statistics.mean(by["without", t]) for t in tasks]
     k = min(len(by[key]) for key in by)  # shortcut: one K for both arms; per arm if a campaign mixes them
@@ -167,7 +181,10 @@ def summarize(records: list[dict]) -> dict:
     nonzero = [d for d in diffs if d]
     return {"arms": arms, "tasks": len(tasks), "k": k, "paired_diff": round(statistics.mean(diffs), 4),
             "p": float(stats.wilcoxon(nonzero).pvalue) if len(nonzero) > 1 else None,
-            "omega2": omega2, "sigma2": sigma2, "n": n}
+            "omega2": omega2, "sigma2": sigma2, "n": n,
+            # T-0177: one Claude Code and one skill list (graphe's own apart) for every run, or the arms are not alike
+            "versions": sorted({r["version"] for r in records}),
+            "skill_sets": len({tuple(s for s in r["skills"] if s != "graphe:graphe") for r in records})}
 
 
 def _share(records: list[dict], key: str) -> float:
@@ -316,15 +333,13 @@ def mine(work: Path, count: int, seed: int) -> None:
 # Running
 
 
-def build_graph(work: Path, task: dict, graphe: Path) -> Path:
-    """The task's graph, built once at its parent commit, its time kept apart (not the agent's)."""
-    tree = work / "graphs" / task["id"]
-    if not (tree / "graphe" / "graphe.json").exists():
-        checkout(work / "django", task["parent"], tree)
-        start = time.monotonic()
-        subprocess.run([str(graphe), "build", "--quiet"], cwd=tree, check=True, stdin=subprocess.DEVNULL)
-        (tree / "build.json").write_text(json.dumps({"seconds": round(time.monotonic() - start, 1)}))
-    return tree / "graphe"
+def build_graph(tree: Path, graphe: Path) -> float:
+    """The run's graph, built in its own checkout: a copy built elsewhere is rebuilt by the agent's first query, the
+    graph's file listing holding absolute paths (T-0177). Its seconds kept apart (not the agent's)."""
+    start = time.monotonic()
+    subprocess.run([str(graphe), "build", "--quiet"], cwd=tree, check=True, stdin=subprocess.DEVNULL,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # Django's unparsable test files, told aside
+    return round(time.monotonic() - start, 1)
 
 
 def arm_env(work: Path, arm: str, config: Path, tree: Path) -> dict[str, str]:
@@ -333,25 +348,30 @@ def arm_env(work: Path, arm: str, config: Path, tree: Path) -> dict[str, str]:
         (Path(d) / name).exists() for name in ("graphe", "graphe.exe"))]
     first = [str(work / VENV_PYTHON.parent)] + ([str(work / "bin")] if arm == "with" else [])
     return dict(os.environ, CLAUDE_CONFIG_DIR=str(config), CLAUDE_CODE_DISABLE_AUTO_MEMORY="1",
+                DISABLE_AUTOUPDATER="1",  # T-0177: one Claude Code for the whole campaign
                 PATH=os.pathsep.join(first + path), PYTHONPATH=str(tree), VIRTUAL_ENV=str(work / "venv"))
 
 
-def run_one(work: Path, task: dict, arm: str, rep: int, plugin: Path, claude: str) -> dict:
+def run_one(work: Path, task: dict, arm: str, rep: int, plugin: Path, claude: str, graphe: Path) -> dict:
     """One run: the agent on the task in a one-commit checkout of its parent, then its patch scored: its record, with
     `retry` when the subscription's limit stopped it (to rerun, unscored); a cap (turns, budget) counts unresolved."""
     name = f"{task['id']}/{arm}-{rep}"
     tree, config = work / "runs" / name, work / "config" / name
     checkout(work / "django", task["parent"], tree)
+    build_s = None
     if arm == "with":
-        shutil.copytree(work / "graphs" / task["id"] / "graphe", tree / "graphe")
         with open(tree / ".git" / "info" / "exclude", "a") as exclude:
             exclude.write("graphe/\n")  # out of the agent's diff and of `git status`
+        build_s = build_graph(tree, graphe)
     remove(config)
     config.mkdir(parents=True)
     shutil.copy(Path.home() / ".claude" / ".credentials.json", config)  # T-0162: the subscription, per run
+    # T-0177: the account's skills, frozen by run(): a fresh config starts before the account's sync ends
+    shutil.copytree(work / "skills", config / "skills")
     transcript = work / "transcripts" / f"{name}.jsonl"
     transcript.parent.mkdir(parents=True, exist_ok=True)
     command = [claude, "-p", task["problem_statement"], "--output-format", "stream-json", "--verbose",
+               "--include-hook-events",  # T-0177: the PreToolUse hints, absent from the stream otherwise
                "--model", MODEL, "--max-turns", "100", "--max-budget-usd", "5", "--dangerously-skip-permissions",
                "--strict-mcp-config", "--disallowedTools", "WebFetch", "WebSearch"]  # the web holds the fix
     if arm == "with":
@@ -366,7 +386,8 @@ def run_one(work: Path, task: dict, arm: str, rep: int, plugin: Path, claude: st
             events.append(json.loads(line))
         except ValueError:
             continue
-    record = {"task": task["id"], "arm": arm, "rep": rep, "wall_s": round(time.monotonic() - start), **measure(events)}
+    record = {"task": task["id"], "arm": arm, "rep": rep, "wall_s": round(time.monotonic() - start),
+              "build_s": build_s, **measure(events)}
     if record["rate_limited"] is not None:
         return record | {"retry": True}
     git(tree, "add", "-A")
@@ -384,25 +405,38 @@ def run_one(work: Path, task: dict, arm: str, rep: int, plugin: Path, claude: st
     return record
 
 
-def run(work: Path, runs: int, jobs: int, plugin: Path, graphe: Path, claude: str) -> None:
+def run(work: Path, runs: int, jobs: int, plugin: Path, graphe: Path, claude: str, ceiling: float,
+        week_ceiling: float) -> None:
     """Every task × arm × run not yet in runs.jsonl, task by task, the arms alternating; a run stopped by the
-    subscription's limit waits for its reset and starts over."""
+    subscription's limit waits for its reset and starts over. Gently (T-0177): past `ceiling` of the five-hour window
+    the next run waits for its reset, past `week_ceiling` of the week's the campaign stops, to resume later."""
     tasks = [json.loads(line) for line in TASKS.read_text(encoding="utf-8").splitlines()]
     (work / "bin").mkdir(exist_ok=True)
     shutil.copy(graphe, work / "bin")  # the "with" arm's graphe, alone in its folder
+    if not (work / "skills").exists():  # T-0177: the account's skills frozen at the campaign's start, for every run
+        shutil.copytree(Path.home() / ".claude" / "skills" / "synced", work / "skills" / "synced")
     records = work / "runs.jsonl"
     done = {(r["task"], r["arm"], r["rep"]) for r in _records(records)}
     todo = [(t, arm, rep) for t in tasks for rep in range(runs)
             for arm in (("without", "with") if rep % 2 == 0 else ("with", "without"))
             if (t["id"], arm, rep) not in done]
-    for t in tasks:
-        build_graph(work, t, work / "bin" / graphe.name)
-    lock = threading.Lock()
+    lock, windows, stopped = threading.Lock(), {}, []
 
     def one(job):
         task, arm, rep = job
+        with lock:
+            five, week = windows.get("five_hour") or [0, 0], windows.get("seven_day") or [0, 0]
+            if stopped or (week[0] or 0) >= week_ceiling and (week[1] or 0) > time.time():
+                if not stopped:
+                    print(f"the week's window at {week[0]:.0%}: stopped, {len(todo)} runs left at most; "
+                          "`run` again resumes", flush=True)
+                stopped.append(job)
+                return
+        if (five[0] or 0) >= ceiling and (wait := (five[1] or 0) - time.time() + 60) > 0:
+            print(f"the five-hour window at {five[0]:.0%}: waiting {wait / 60:.0f} min for its reset", flush=True)
+            time.sleep(wait)
         while True:
-            record = run_one(work, task, arm, rep, plugin, claude)
+            record = run_one(work, task, arm, rep, plugin, claude, work / "bin" / graphe.name)
             if not record.get("retry"):
                 break
             wait = max(60, (record["rate_limited"] or 0) - time.time() + 60)
@@ -411,9 +445,11 @@ def run(work: Path, runs: int, jobs: int, plugin: Path, graphe: Path, claude: st
             time.sleep(min(wait, 5 * 3600))
         with lock, open(records, "a", encoding="utf-8") as out:
             out.write(json.dumps(record) + "\n")
+            windows.update(record["windows"])
         print(f"{task['id']} {arm}-{rep}: resolved {record['resolved']}, ${cost(record['usage']):.2f}, "
-              f"{record['tool_calls']} calls, graphe {record['graphe_calls']} (affected {record['affected_calls']})",
-              flush=True)
+              f"{record['tool_calls']} calls, graphe {record['graphe_calls']} (affected {record['affected_calls']}), "
+              f"holds {record['holds']}, hints {record['hints']}, rebuilds {record['rebuilds']}; windows "
+              + ", ".join(f"{k} {u:.0%}" for k, (u, _) in record["windows"].items() if u is not None), flush=True)
 
     with ThreadPoolExecutor(jobs) as pool:
         list(pool.map(one, todo))
@@ -427,13 +463,16 @@ def report(work: Path) -> str:
     records = _records(work / "runs.jsonl")
     s = summarize(records)
     lines = ["| arm | runs | cost $ (mean ± sd) | resolved | tool calls | files read | minutes | runs calling "
-             "graphe | `affected` calls |", "|---|---|---|---|---|---|---|---|---|"]
+             "graphe | `affected` calls | holds / run | hints / run | rebuilds |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for arm, a in s["arms"].items():
         lines.append(f"| {arm} | {a['runs']} | {a['cost']:.3f} ± {a['cost_sd']:.3f} | {a['resolved']:.0%} | "
                      f"{a['tool_calls']:.1f} | {a['files_read']:.1f} | {a['minutes']:.1f} | {a['graphe_share']:.0%} | "
-                     f"{a['affected_calls']} |")
+                     f"{a['affected_calls']} | {a['holds']:.2f} | {a['hints']:.2f} | {a['rebuilds']} |")
     p = "n/a" if s["p"] is None else f"{s['p']:.3f}"
-    lines += ["", f"{s['tasks']} tasks, {s['k']} runs per task and arm. Paired cost difference (with − without, "
+    lines += ["", f"Claude Code {', '.join(map(str, s['versions']))}; {s['skill_sets']} skill list(s) across the runs "
+              "(graphe's own apart: 1 when the arms are alike).",
+              f"{s['tasks']} tasks, {s['k']} runs per task and arm. Paired cost difference (with − without, "
               f"mean of per-task means): ${s['paired_diff']:+.3f}, Wilcoxon p = {p}.",
               f"Variances: ω² = {s['omega2']:.4f} (between tasks), σ²(with) = {s['sigma2']['with']:.4f}, "
               f"σ²(without) = {s['sigma2']['without']:.4f} (within a task).",
@@ -457,6 +496,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--seed", type=int, default=156, help="mine: the draw's seed")
     parser.add_argument("--runs", type=int, default=3, help="run: the runs per task and arm")
     parser.add_argument("--jobs", type=int, default=1, help="run: the runs at once")
+    parser.add_argument("--ceiling", type=float, default=0.5,
+                        help="run: the five-hour window's share past which the next run waits for its reset")
+    parser.add_argument("--week-ceiling", type=float, default=0.5,
+                        help="run: the week's window's share past which the campaign stops")
     parser.add_argument("--plugin", type=Path, default=REPO, help="run: the graphe plugin of the \"with\" arm")
     parser.add_argument("--graphe", type=Path, default=shutil.which("graphe"), help="run: the graphe it calls")
     args = parser.parse_args(argv)
@@ -466,7 +509,7 @@ def main(argv: list[str]) -> int:
         claude = shutil.which("claude")
         if claude is None or args.graphe is None:
             parser.error("run needs `claude` on the PATH, and `graphe` on it or --graphe")
-        run(args.work, args.runs, args.jobs, args.plugin, args.graphe, claude)
+        run(args.work, args.runs, args.jobs, args.plugin, args.graphe, claude, args.ceiling, args.week_ceiling)
     else:
         sys.stdout.reconfigure(encoding="utf-8")  # ω, σ, δ on a Windows console
         print(report(args.work))
