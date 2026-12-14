@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import os
 import sys
 from pathlib import Path
 
@@ -95,6 +96,8 @@ def test_a_run_s_stream_gives_its_tool_calls_graphe_calls_and_usage():
         {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t3", "content":
             "(the graph is older than the code or the tool: rebuilding)\r\nQuerySet.contains: django/db/models/query.py"}]}},
         {"type": "system", "subtype": "hook_response", "hook_event": "PreToolUse", "output": hint + "\r\n"},
+        {"type": "system", "subtype": "hook_response", "hook_event": "PreToolUse", "hook_name": "PreToolUse:Edit",
+         "output": hint + "\r\n"},  # T-0178: before an edit
         {"type": "system", "subtype": "hook_response", "hook_event": "PreToolUse", "output": hold + "\r\n"},
         _use("Grep", "t4", pattern="contains"),
         {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t4", "is_error": True,
@@ -115,7 +118,7 @@ def test_a_run_s_stream_gives_its_tool_calls_graphe_calls_and_usage():
     ]
     assert agent_gain.measure(events) == {
         "tool_calls": 8, "tools": {"Read": 2, "Bash": 3, "Grep": 1, "Skill": 1, "PowerShell": 1}, "files_read": 1,
-        "graphe_calls": 4, "affected_calls": 2, "graphe_skill": 1, "hints": 1, "holds": 1, "rebuilds": 1,
+        "graphe_calls": 4, "affected_calls": 2, "graphe_skill": 1, "hints": 2, "edit_hints": 1, "holds": 1, "rebuilds": 1,
         "version": "2.1.346", "skills": ["anthropic-skills:pdf", "debug", "graphe:graphe"],
         "turns": 9, "duration_ms": 61000, "total_cost_usd": 0.5, "subtype": "success", "is_error": False,
         "rate_limited": None, "windows": {"five_hour": [0.32, 1796844000], "seven_day": [0.61, 1797253200]},
@@ -145,7 +148,7 @@ def test_the_report_pairs_the_arms_by_task_and_sizes_the_full_set_by_miller():
     report = agent_gain.summarize(records)
     assert report["arms"]["without"] == {"runs": 4, "cost": 2.0, "cost_sd": 0.8165, "resolved": 0.75,
                                          "tool_calls": 10.0, "files_read": 4.0, "minutes": 2.0,
-                                         "graphe_share": 0.0, "affected_calls": 0, "holds": 0.0, "hints": 0.0,
+                                         "graphe_share": 0.0, "affected_calls": 0, "holds": 0.0, "hints": 0.0, "edit_hints": 0.0,
                                          "rebuilds": 0}
     assert report["arms"]["with"]["cost"] == 1.5
     assert (report["arms"]["with"]["holds"], report["arms"]["with"]["hints"]) == (0.75, 1.5)
@@ -157,6 +160,55 @@ def test_the_report_pairs_the_arms_by_task_and_sizes_the_full_set_by_miller():
     assert report["tasks"] == 2 and report["k"] == 2 and report["paired_diff"] == -0.5
     assert report["omega2"] == 0.0 and report["sigma2"] == {"with": 1.0, "without": 1.0}
     assert report["n"] == {0.1: 197, 0.2: 50, 0.3: 22}
+
+
+def test_the_third_arm_is_paired_with_each_of_the_others(tmp_path: Path):
+    """T-0178: the hook arm's runs beside the redone pilot's; each pair the later arm minus the earlier."""
+    records = [_record(task, arm, dollars + i, True) for task in ("A", "B")
+               for arm, dollars in (("without", 2.0), ("with", 1.5), ("hook", 1.0)) for i in (0, 1)]
+    s = agent_gain.summarize(records, "hook", "with")
+    assert list(s["arms"]) == ["without", "with", "hook"] and s["paired_diff"] == -0.5, s
+    assert s["sigma2"] == {"hook": 0.5, "with": 0.5}
+    (tmp_path / "runs.jsonl").write_text("".join(agent_gain.json.dumps(r) + "\n" for r in records), encoding="utf-8")
+    text = agent_gain.report(tmp_path)
+    assert [line.split("**")[1] for line in text.splitlines() if line.startswith("**")] == [
+        "with − without", "hook − without", "hook − with"], text
+    assert "| hook | 4 | 1.500 ± 0.577 |" in text, text
+
+
+def test_a_campaign_runs_its_arms_alternating_with_their_own_graphe(tmp_path: Path, monkeypatch):
+    """T-0178: `run --arms` fills the missing (task, arm, rep), the arms' order reversed every other run, each graphe
+    arm its copy in bin/<arm>; refused when Claude Code is not the earlier runs' version."""
+    (tmp_path / "tasks.jsonl").write_text('{"id": "A"}\n{"id": "B"}\n', encoding="utf-8")
+    monkeypatch.setattr(agent_gain, "TASKS", tmp_path / "tasks.jsonl")
+    work, graphe = tmp_path / "work", tmp_path / "graphe.exe"
+    (work / "skills").mkdir(parents=True)
+    graphe.write_text("x", encoding="utf-8")
+    # claude stands in a script, copied whole into work/claude/ as run() pins it
+    claude = tmp_path / ("claude.bat" if os.name == "nt" else "claude")
+    claude.write_text("@echo 2.1.0 (Claude Code)\n" if os.name == "nt" else "#!/bin/sh\necho '2.1.0 (Claude Code)'\n",
+                      encoding="utf-8")
+    claude.chmod(0o755)
+    done = {"task": "A", "arm": "with", "rep": 0, "version": "2.1.0"}
+    (work / "runs.jsonl").write_text(agent_gain.json.dumps(done) + "\n", encoding="utf-8")
+    calls = []
+
+    def run_one(work_, task, arm, rep, plugin, claude, exe, commit):
+        calls.append((task["id"], arm, rep, exe.relative_to(work).as_posix(), commit))
+        return {"task": task["id"], "arm": arm, "rep": rep, "resolved": True, "usage": {}, "tool_calls": 0,
+                "graphe_calls": 0, "affected_calls": 0, "holds": 0, "hints": 0, "edit_hints": 0, "rebuilds": 0,
+                "windows": {}}
+
+    monkeypatch.setattr(agent_gain, "run_one", run_one)
+    agent_gain.run(work, 2, 1, tmp_path, graphe, str(claude), 1.0, 1.0, ("without", "hook"))
+    assert [c[:3] for c in calls] == [("A", "without", 0), ("A", "hook", 0), ("A", "hook", 1), ("A", "without", 1),
+                                      ("B", "without", 0), ("B", "hook", 0), ("B", "hook", 1), ("B", "without", 1)]
+    assert {c[3] for c in calls if c[1] == "hook"} == {"bin/hook/graphe.exe"} and (work / "bin" / "hook" / "graphe.exe").is_file()
+    assert calls[0][4] is None  # the plugin no git checkout: no commit
+    assert (work / "claude" / claude.name).is_file()  # pinned for the campaign
+    (work / "runs.jsonl").write_text(agent_gain.json.dumps(done | {"version": "0.0.1"}) + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="install"):
+        agent_gain.run(work, 2, 1, tmp_path, graphe, str(claude), 1.0, 1.0, ("hook",))
 
 
 def test_the_test_labels_are_the_touched_test_modules_or_their_app():

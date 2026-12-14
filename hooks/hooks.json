@@ -1,9 +1,9 @@
 {
-  "description": "A grep for a name the code graph knows is pointed to graphe explain (T-0077); a session starts with a line on the graph (T-0123).",
+  "description": "A grep for a name the code graph knows gets its answer, a file's first edit what it changes (T-0178); a session starts with a line on the graph (T-0123).",
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Grep|Bash|PowerShell",
+        "matcher": "Grep|Bash|PowerShell|Edit|MultiEdit",
         "hooks": [{ "type": "command", "command": "graphe hook; exit 0", "timeout": 10 }]
       }
     ],
