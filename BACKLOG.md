@@ -33,6 +33,11 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   five-hour windows of the subscription. T-0175 held until T-0176 is
   answered (the user, 2026-12-10): its answer is a third arm, which the
   full set then measures; budget and size are decided then.
+  T-0176 answered (2026-12-14): two of the pilot's flaws bias its cost
+  against graphe (the skill list varied between runs, each `explain`
+  rebuilt the graph); T-0177 (#234) fixes the harness and redoes the
+  pilot, the new reference. T-0175 now waits for T-0178 (#235), then
+  runs two arms: without graphe, and T-0178's hook if it merged.
 - **How right the graph is, nobody measures: neither its false links nor
   its missed ones.** [T-0168] (All hosts, the user's request, 2026-12-07) A
   direction: a benchmark that gives, per reader and per relation (`calls`,
@@ -103,7 +108,7 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   T-0156's pilot (2026-12-10): no run called `affected` (13 of the 30
   runs with graphe called it, every call an `explain`), so T-0174 goes
   back to triage, its gate unmet.
-- **The agent consults the graph only when it thinks of it.** [T-0176] (graphe, the
+- **The agent consults the graph only when it thinks of it.** [T-0177, T-0178] (graphe, the
   user's request, 2026-12-03) A direction: the agent uses the graph during
   its work, without the developer naming a command. The PreToolUse hook
   (T-0077, `graphe hook`) goes that way: before a Grep, or a `grep` or `rg`
@@ -120,6 +125,16 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   called it in 13 of its 30 runs, every call an `explain`; the skill was
   never loaded. T-0176 (#233), a grilling ticket: how graphe reaches the
   agent without a named command, its answer a third arm.
+  Answered (T-0176, 2026-12-14): every one of the 13 calls came right
+  after a grep the hook held; the plain hints, the session-start line and
+  the skill drove none. The third arm, judged on cost: before a Grep on a
+  name the graph knows, the hook lets it run and adds the answer (the
+  definition's file:line, its callers by area); before a file's first
+  Edit, what the change reaches; both from an index computed at build.
+  Read, Glob, the session-start line and the skill unchanged. T-0177
+  (#234) redoes the pilot first, T-0178 (#235) builds the hook and runs
+  the arm; it joins master if it costs no more than the redone pilot and
+  resolves no fewer tasks.
 - **The hook points to the nodes of a name, not to where a word is used.**
   (graphe, 2026-12-08, T-0155) Looking for how a contribution's
   `generated` key reaches REPORT.md, a grep for `generated` was held:
