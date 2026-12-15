@@ -25,8 +25,8 @@
                                      declares, as they are now (T-0154)
     graphe hook                   Claude Code's hook (the plugin's): a line on the
                                      graph at a session's start; a grep for a node's
-                                     name pointed to explain, held once a session when
-                                     it looks for a definition ([hook] strict = false)
+                                     name answered, its file:line and callers; a file's
+                                     first edit, what it changes (T-0178)
 
 A node is designated by its id, its name (`help`, `Class.method`),
 `file::name` (`tools.py::help`), a file by its path, or, in GDScript, by the
@@ -95,7 +95,7 @@ import networkx as nx
 
 from graphe import core, godot, issues
 from graphe import root as graphe_root  # `root` is the host's path in this module's signatures
-from graphe.hook import HEAD_WORDS, hook
+from graphe.hook import HEAD_WORDS, INDEX, hook, keys
 from graphe.readers import READERS, SUFFIXES, Project, run_reader
 from graphe.root import CONFIGURATION, OUTPUT, ROOT
 
@@ -570,6 +570,7 @@ def build(quiet: bool = False, listed: set[str] | None = None) -> int:
     }
     _write(JSON, json.dumps(data, ensure_ascii=False))
     _write(OUTPUT / "REPORT.md", report(graph, data, community_of, names, generated))
+    _write(OUTPUT / INDEX, json.dumps(hook_index(graph), ensure_ascii=False))
     os.utime(JSON, (began, began))  # T-0153: as old as its start, so a file edited during the build is newer than it
     if not quiet:
         print(f"{graph.number_of_nodes()} nodes, {graph.number_of_edges()} links, {len(names)} communities, "
@@ -771,6 +772,32 @@ def _largest(graph: nx.DiGraph) -> list:
     top = _within(parent, size, None)[0]
     return [[p, [c.removeprefix(p) for c in _within(parent, size, p)[:SESSION_KIDS]]]
             for p in _within(parent, size, top)[:SESSION_AREAS]]
+
+
+def hook_index(graph: nx.DiGraph) -> dict:
+    """T-0178: what the hook answers, computed at build so that it loads no networkx (T-0084). `nodes`: each node of
+    code as [designation, file, first line, last line, callers one level up, their areas ranked, the tests that reach
+    it (None for a test), their folders ranked]; `names`: each name a node is designated by (hook.keys) -> its rows."""
+    area, patterns = areas(graph), _test_patterns()
+    tests = _host_tests(graph)
+    code = [n for n, d in graph.nodes(data=True) if d["kind"] not in NO_CODE]
+    names = defaultdict(list)
+    for i, n in enumerate(code):
+        for key in keys(graph.nodes[n]):
+            names[key].append(i)
+    rows = []
+    for n in code:
+        d, line = graph.nodes[n], _line(graph, n)
+        callers = next(_levels(graph, [n], 1), [])
+        # As `explain` takes it: its name when no other node bears that name, else `file::name` (hook.py, T-0085)
+        designation = d["name"] if len(names[d["name"]]) == 1 else f"{d['source_file']}::{d['name']}"
+        reaching = set() if _apart(d, patterns) else _back(graph, [n]) & tests
+        rows.append([designation, d["source_file"], line, int(d.get("end") or line), len(callers),
+                     _ranked(Counter(_area_of(graph.nodes[c], area, patterns) for c in callers), SHOWN_LINKS),
+                     None if _apart(d, patterns) else len(reaching),
+                     _ranked(Counter(posixpath.dirname(graph.nodes[t]["source_file"]) + "/" for t in reaching),
+                             SHOWN_LINKS)])  # the folder to run
+    return {"nodes": rows, "names": names}
 
 
 # ---------- the report

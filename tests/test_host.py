@@ -1273,18 +1273,28 @@ def _hint(r: subprocess.CompletedProcess) -> str:
     return output["additionalContext"]
 
 
-def test_the_hook_points_a_grep_for_a_node_s_name_to_explain(tmp_path: Path):
-    """T-0077: the Grep tool, then grep and rg through Bash and PowerShell; one line naming `graphe explain`."""
-    host = _host(tmp_path, {"outils.py": CALLEE, "travail.py": CALLER})
+AIDER = "graphe: `aider`: aider at outils.py:1, 2 callers: paquet/moteur.py 1, travail.py 1."
+
+
+def test_the_hook_answers_a_grep_for_a_node_s_name(tmp_path: Path):
+    """T-0077, T-0178: the Grep tool, then grep and rg through Bash and PowerShell, not held; the answer added, the
+    node's file:line and its callers by area, from the index the build wrote."""
+    host = _host(tmp_path, AREAS, tracked=".")
     assert _run(host, "build").returncode == 0
     hint = _hint(_hook(host, "Grep", {"pattern": "aider", "output_mode": "content"}))
-    assert "graphe explain aider" in hint and "\n" not in hint, hint
+    assert hint == AIDER, hint
     assert _hint(_hook(host, "Grep", {"pattern": r"def aider\b"})) == hint
+    assert _hint(_hook(host, "Grep", {"pattern": "rouler"})) == "graphe: `rouler`: rouler at paquet/roues.py:4, no " \
+                                                                 "caller in the graph."
     for tool, command in (("Bash", "grep -rn aider ."), ("PowerShell", "rg aider"),
                           ("Bash", "cd src && rg -t py -n 'def aider' | head -5"), ("Bash", "grep -e aider -r ."),
                           ("Bash", "grep -rn --include '*.py' aider ."), ("Bash", "grep -rn aider . | head"),
-                          ("Bash", "false || grep -rn aider ."), ("Bash", "git log | grep x; grep -rn aider .")):
+                          ("Bash", "false || grep -rn aider ."), ("Bash", "git log | grep x; grep -rn aider ."),
+                          ("Bash", "grep -c aider outils.py"), ("Bash", "rg -l aider"),  # a count, a list: answered
+                          ("Bash", "grep -n aider README.md"), ("Bash", "cat > t.py <<'EOF'\nx\nEOF\ngrep -rn aider .")):
         assert _hint(_hook(host, tool, {"command": command})) == hint, command
+    r = _hook(host, "Bash", {"command": "cat > t.py <<'EOF'\ngrep -rn aider .\nEOF"})  # a heredoc's text: no grep
+    assert (r.returncode, r.stdout) == (0, ""), r.stdout
 
 
 def test_the_hook_is_silent_unless_a_grep_names_a_node(tmp_path: Path):
@@ -1315,21 +1325,22 @@ def test_the_hook_reads_the_graph_of_the_session_s_directory(tmp_path: Path):
     r = subprocess.run([sys.executable, "-c", "import sys, graphe.cli; sys.exit(graphe.cli.main(['hook']))"],
                        cwd=tmp_path / "ailleurs", env=env, capture_output=True, text=True, encoding="utf-8",
                        input=json.dumps({"cwd": str(host), "tool_name": "Grep", "tool_input": {"pattern": "aider"}}))
-    assert "graphe explain aider" in _hint(r)
+    assert "`aider`: aider at outils.py:1" in _hint(r)
 
 
-def test_the_hook_names_the_nodes_of_a_name_that_designates_several(tmp_path: Path):
-    """T-0085: each by the designation `explain` takes; five at most, the rest counted."""
+def test_the_hook_answers_each_node_of_a_name_that_designates_several(tmp_path: Path):
+    """T-0085, T-0178: a line per node, by the designation `explain` takes; five lines at most, the rest counted."""
     host = _host(tmp_path, {"outils.py": CALLEE, "autre.py": CALLEE, "travail.py": CALLER,
                             **{f"m{i}.py": "def f():\n    return 0\n" for i in range(6)}})
     assert _run(host, "build").returncode == 0
-    hint = _hint(_hook(host, "Grep", {"pattern": "aider"}))
-    assert "`aider` designates 2 nodes" in hint and "autre.py::aider, outils.py::aider" in hint, hint
+    lines = _hint(_hook(host, "Grep", {"pattern": "aider"})).splitlines()
+    assert sorted(lines) == ["graphe: `aider`: autre.py::aider at autre.py:1, no caller in the graph.",
+                             "graphe: `aider`: outils.py::aider at outils.py:1, 1 caller: travail.py 1."], lines
     for designation in ("autre.py::aider", "outils.py::aider"):
         assert _run(host, "explain", designation).returncode == 0
-    hint = _hint(_hook(host, "Grep", {"pattern": "f"}))
-    assert "`f` designates 6 nodes" in hint and "m4.py::f" in hint and "m5.py::f" not in hint, hint
-    assert hint.endswith("and 1 more."), hint
+    lines = _hint(_hook(host, "Grep", {"pattern": "f"})).splitlines()
+    assert len(lines) == 5 and lines[0].startswith("graphe: `f`: m0.py::f at m0.py:1"), lines
+    assert lines[-1] == "graphe: and 2 more nodes (`graphe explain NAME` lists them).", lines
 
 
 def test_the_hook_reads_each_name_of_an_alternation_and_each_grep_of_a_command(tmp_path: Path):
@@ -1539,64 +1550,75 @@ def _search(host: Path, command: str, session: str | None = "s1") -> subprocess.
                                                 "tool_name": "Bash", "tool_input": {"command": command}}))
 
 
-def _held(r: subprocess.CompletedProcess) -> str:
-    assert r.returncode == 0, r.stderr
-    output = json.loads(r.stdout)["hookSpecificOutput"]
-    assert (output["hookEventName"], output["permissionDecision"]) == ("PreToolUse", "deny"), output
-    return output["permissionDecisionReason"]
+def _edit(host: Path, file: str, old: str, session: str | None = "s1", tool: str = "Edit") -> subprocess.CompletedProcess:
+    """T-0178: an Edit of a Claude Code session, or a MultiEdit of each line of `old`."""
+    given = {"file_path": str(host / file)} | ({"edits": [{"old_string": o, "new_string": ""} for o in old.split("\n")]}
+                                               if tool == "MultiEdit" else {"old_string": old, "new_string": ""})
+    return _run(host, "hook", input=json.dumps({"hook_event_name": "PreToolUse", "cwd": str(host), "session_id": session,
+                                                "tool_name": tool, "tool_input": given}))
 
 
-def test_a_grep_for_nodes_in_code_is_held_once_a_session(tmp_path: Path):
-    """T-0124: denied with the queries to run; a search for a name held passes with the hint, in that session only."""
-    host = _host(tmp_path, {"outils.py": CALLEE, "travail.py": CALLER, "README.md": "# Outils\n\n`aider`\n"})
+def _silent(r: subprocess.CompletedProcess) -> None:
+    assert (r.returncode, r.stdout) == (0, ""), (r.stdout, r.stderr)
+
+
+def test_the_hook_answers_each_name_once_a_session(tmp_path: Path):
+    """T-0178: a name answered is not answered again in that session; an alternation answers the names left."""
+    host = _host(tmp_path, AREAS, tracked=".")
     assert _run(host, "build").returncode == 0
-    reason = _held(_search(host, "grep -rn 'def aider' ."))
-    assert "graphe explain aider" in reason and "strict = false" in reason, reason
-    assert "graphe explain aider" in _hint(_search(host, "grep -rn aider ."))  # again: through
-    _held(_search(host, "rg aider", session="s2"))
-    _held(_search(host, "cd . && grep -n 'aider\\|travailler' outils.py travail.py", session="s3"))
-    assert "graphe explain travailler" in _hint(_search(host, "rg travailler", session="s3"))  # held once, by name
-    assert "graphe explain travailler" in _hint(_search(host, "grep -rn 'aider\\|travailler' ."))  # `aider` held in s1
-    _held(_search(host, "grep -rn --include='*.py' travailler .", session="s4"))
-    _held(_search(host, f"cd {host.as_posix()} && grep -rn aider .", session="s5"))  # the repository itself
+    assert _hint(_search(host, "grep -rn 'def aider' .")) == AIDER
+    _silent(_search(host, "rg aider"))
+    assert _hint(_search(host, "rg aider", session="s2")) == AIDER
+    lines = _hint(_search(host, "grep -rn 'aider\\|travailler' .")).splitlines()
+    assert len(lines) == 1 and lines[0].startswith("graphe: `travailler`: travailler at travail.py:4, 2 callers"), lines
+    assert _hint(_search(host, "grep -rn aider .", session=None)) == AIDER  # no session: every time
 
 
-def test_a_grep_is_not_held_unless_it_looks_for_nodes_in_code(tmp_path: Path):
-    """T-0124: a document or a file outside the code, a count or a list, a name no node bears, no session, a path the
-    graph does not read: the hint alone."""
-    host = _host(tmp_path, {"outils.py": CALLEE + "\n\nclass Outil:\n    nom: str = 'x'\n", "travail.py": CALLER,
-                            "README.md": "# Outils\n\n`aider`\n"})
+def test_a_name_the_five_lines_cut_out_is_answered_later(tmp_path: Path):
+    """T-0178: only the names the kept lines show are remembered; one cut out is answered by a later search."""
+    host = _host(tmp_path, {**{f"m{i}.py": "def f():\n    return 0\n" for i in range(5)}, "g.py": "def g():\n    return 0\n"},
+                 tracked=".")
     assert _run(host, "build").returncode == 0
-    assert "graphe explain nom" in _hint(_search(host, "grep -rn nom ."))  # a field: a word grep finds as well
-    r = _search(host, "cat > t.py <<'EOF'\ngrep -rn aider .\nEOF")  # a heredoc's text
-    assert (r.returncode, r.stdout) == (0, ""), r.stdout
-    _held(_search(host, "cat > t.py <<'EOF'\nx\nEOF\ngrep -rn aider .", session="after"))  # the grep after it
-    for i, command in enumerate(("grep -n aider README.md", "grep -rn --include='*.md' aider .", "grep -c aider outils.py",
-                                 "rg -l aider", "grep -rn 'aider\\|nothing' .", "grep -rn aider /elsewhere",
-                                 "grep -rn aider $f", "cd /elsewhere && grep -rn aider .",
-                                 "cd docs; rg aider", 'grep aider <<< "$x"', "grep -n aider < notes.txt",
-                                 "find . | xargs grep -n aider", "rg -t md aider", "grep -q aider outils.py && echo",
-                                 "grep -rn aider . | wc -l", "grep -rcm1 aider .")):
-        assert "graphe explain aider" in _hint(_search(host, command, session=f"s{i}")), command
-    assert "graphe explain aider" in _hint(_search(host, "grep -rn aider .", session=None))
+    lines = _hint(_search(host, "rg 'f|g'")).splitlines()
+    assert len(lines) == 5 and "`g`" not in "".join(lines) and lines[-1].startswith("graphe: and 2 more"), lines
+    assert _hint(_search(host, "rg g")) == "graphe: `g`: g at g.py:1, no caller in the graph."
+    _silent(_search(host, "rg f"))
 
 
-def test_holding_a_grep_is_turned_off_by_graphe_toml_and_fails_open(tmp_path: Path):
-    """T-0124: `[hook] strict = false`; a memory it cannot write, a malformed graphe.toml: the grep goes through,
-    the hint stays."""
-    host = _host(tmp_path, {"outils.py": CALLEE, "travail.py": CALLER})
+def test_the_hook_tells_what_a_file_s_first_edit_changes(tmp_path: Path):
+    """T-0178: before an Edit, the innermost nodes whose body holds the replaced text, their callers by area and the
+    tests that reach them; once a file and session, an edit that changes no node of code leaving the file unanswered.
+    Silent on a test file, a text not in the file, a file outside the repository."""
+    host = _host(tmp_path, AREAS, tracked=".")  # CRLF files on Windows (write_text): the edit's text in \n
     assert _run(host, "build").returncode == 0
-    (host / "graphe" / "hook-held.json").write_text("not json", encoding="utf-8")
-    _held(_search(host, "grep -rn aider ."))  # a memory it cannot read: started afresh
-    (host / "graphe.toml").write_text("[hook]\nstrict = false\n", encoding="utf-8")
-    assert "graphe explain aider" in _hint(_search(host, "grep -rn aider .", session="s2"))
-    (host / "graphe.toml").unlink()
-    (host / "graphe" / "hook-held.json").unlink()
-    (host / "graphe" / "hook-held.json").mkdir()
-    assert "graphe explain aider" in _hint(_search(host, "grep -rn aider .", session="s3"))
-    (host / "graphe" / "hook-held.json").rmdir()
-    (host / "graphe.toml").write_text("[hook\n", encoding="utf-8")
-    assert "graphe explain aider" in _hint(_search(host, "grep -rn aider .", session="s4"))
+    _silent(_edit(host, "travail.py", "from outils import aider"))  # an import: no node
+    _silent(_edit(host, "tests/test_travail.py", "assert travailler() == 1"))
+    assert _hint(_edit(host, "travail.py", "    return aider()")) == (
+        "graphe: this edit changes travailler (travail.py:4-5): 2 callers: tests 2; 2 tests reach it: tests/ 2.")
+    _silent(_edit(host, "travail.py", "    return aider()"))  # once a file
+    _silent(_edit(host, "outils.py", "return 3", session="s2"))  # not in the file: the edit fails
+    lines = _hint(_edit(host, "paquet/moteur.py", "aider()\n\n\ndef deux():\n    return un()", session="s2",
+                        tool="MultiEdit")).splitlines()  # two nodes
+    assert lines == ["graphe: this edit changes un (paquet/moteur.py:4-5): 1 caller: paquet/moteur.py 1; no test "
+                     "reaches it in the graph.", "graphe: this edit changes deux (paquet/moteur.py:8-9): 1 caller: "
+                     "paquet/roues.py 1; no test reaches it in the graph."], lines
+    (tmp_path.parent / f"{tmp_path.name}-ailleurs.py").write_text("x = 1\n", encoding="utf-8")
+    _silent(_edit(host, f"../{tmp_path.name}-ailleurs.py", "x = 1", session="s3"))
+
+
+def test_the_hook_s_memory_fails_open(tmp_path: Path):
+    """T-0178: a memory it cannot read starts afresh, one it cannot write answers every time; an index missing (a graph
+    an older graphe built) leaves the hook silent."""
+    host = _host(tmp_path, AREAS, tracked=".")
+    assert _run(host, "build").returncode == 0
+    memory = host / "graphe" / "hook-seen.json"
+    memory.write_text("not json", encoding="utf-8")
+    assert _hint(_search(host, "grep -rn aider .")) == AIDER
+    memory.unlink()
+    memory.mkdir()
+    assert _hint(_search(host, "grep -rn aider .")) == _hint(_search(host, "grep -rn aider .")) == AIDER
+    (host / "graphe" / "hook.json").unlink()
+    _silent(_search(host, "grep -rn aider .", session="s2"))
 
 
 def _imported(host: Path, stdin: dict) -> tuple[str, set[str]]:
@@ -1617,7 +1639,10 @@ def test_the_hook_loads_neither_networkx_nor_a_reader(tmp_path: Path):
     output, modules = _imported(host, {"cwd": str(host), "tool_name": "Bash", "tool_input": {"command": "git status"}})
     assert output == "" and not modules & (heavy | {"graphe.root"}), modules & (heavy | {"graphe.root"})
     output, modules = _imported(host, {"cwd": str(host), "tool_name": "Grep", "tool_input": {"pattern": "aider"}})
-    assert "graphe explain aider" in output and not modules & heavy, modules & heavy
+    assert "`aider`: aider at outils.py:1" in output and not modules & heavy, modules & heavy
+    output, modules = _imported(host, {"cwd": str(host), "tool_name": "Edit", "tool_input": {
+        "file_path": str(host / "outils.py"), "old_string": "return 1", "new_string": "return 2"}})
+    assert "this edit changes aider" in output and not modules & heavy, modules & heavy
 
 
 def test_the_hook_reads_a_stale_graph_as_it_is(tmp_path: Path):
@@ -1629,7 +1654,7 @@ def test_the_hook_reads_a_stale_graph_as_it_is(tmp_path: Path):
     _write(host, "neuf.py", "def neuf():\n    return 0\n")
     r = _hook(host, "Grep", {"pattern": "neuf"})
     assert (r.returncode, r.stdout) == (0, "") and REBUILDING not in r.stderr, r.stderr
-    assert "graphe explain aider" in _hint(_hook(host, "Grep", {"pattern": "aider"}))
+    assert "`aider`: aider at outils.py:1" in _hint(_hook(host, "Grep", {"pattern": "aider"}))
     assert graph.stat().st_mtime == 0
 
 
