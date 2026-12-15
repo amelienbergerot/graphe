@@ -417,6 +417,12 @@ def run(work: Path, runs: int, jobs: int, plugin: Path, graphe: Path, claude: st
     shutil.copy(graphe, work / "bin")  # the "with" arm's graphe, alone in its folder
     if not (work / "skills").exists():  # T-0177: the account's skills frozen at the campaign's start, for every run
         shutil.copytree(Path.home() / ".claude" / "skills" / "synced", work / "skills" / "synced")
+    # T-0177: Claude Code frozen too, its binary copied: another session's update moved the shared one mid-campaign
+    pinned = work / "claude" / Path(claude).name
+    if not pinned.exists():
+        pinned.parent.mkdir(exist_ok=True)
+        shutil.copy(Path(claude).resolve(), pinned)
+    claude = str(pinned)
     records = work / "runs.jsonl"
     done = {(r["task"], r["arm"], r["rep"]) for r in _records(records)}
     todo = [(t, arm, rep) for t in tasks for rep in range(runs)
