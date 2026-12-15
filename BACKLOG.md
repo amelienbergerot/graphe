@@ -43,6 +43,12 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `--work`. Resolved 53% without, 57% with; with graphe, $0.137 more
   per task (p = 0.020), the fixed overhead +231 tokens (not 1.6k).
   Miller's sizing for a 20% cost difference: 15 tasks (not 67).
+  Full set (T-0175, 2026-12-15; #230's results comment): 20 new Django
+  tasks, without graphe and T-0178's hook, 3 runs each. Without $0.564
+  a run, 43% resolved; hook $0.578, 40%, the same tasks resolved;
+  paired +$0.014 a task (p = 0.76). Graphe does not win: promotion
+  (T-0166) and the incremental build stay set aside. Left: gitea,
+  waiting for a Go miner in the harness.
 - **How right the graph is, nobody measures: neither its false links nor
   its missed ones.** [T-0168] (All hosts, the user's request, 2026-12-07) A
   direction: a benchmark that gives, per reader and per relation (`calls`,
@@ -144,6 +150,12 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   resolved; 13 of its 30 runs called graphe again, all `explain`, the
   skill never loaded; 1.40 holds and 1.83 hints a run (a hint reaches
   the model in `claude -p`: verified).
+  T-0178's hook (merged, #238): on the pilot's tasks $0.618 a run, 60%
+  resolved, $0.130 less than "with" (p = 0.037). On T-0175's full set
+  (2026-12-15): 2.6 hints a run, 0.7 before a first Edit, no hold; the
+  agent called graphe in 5 of 60 runs. It costs what no graphe costs
+  (+$0.014 a task, p = 0.76) and resolves the same tasks: the hints
+  neither save nor hurt.
 - **The hook points to the nodes of a name, not to where a word is used.**
   (graphe, 2026-12-08, T-0155) Looking for how a contribution's
   `generated` key reaches REPORT.md, a grep for `generated` was held:

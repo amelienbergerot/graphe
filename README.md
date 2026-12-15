@@ -140,6 +140,8 @@ Public sample hosts, pinned in `docs/sample-hosts.md` with 22 more, each languag
 | libsignal | Rust, Java/Kotlin, Swift, TypeScript | 1852 (612 `.rs`, 344 `.java`, 218 `.swift`, 125 `.kt`) | 5.3 s | `explain Timestamp.from_epoch_millis`: 57 callers, 4 by name, 1585 bytes; grep `from_epoch_millis(`: 81 lines in 30 files, 8260 bytes | not measured |
 | protobuf | C/C++, Java/Kotlin, C#, Ruby, Python, Rust, PHP, Go | 3795 (1363 C/C++, 293 `.java`, 224 `.cs`, 158 `.php`, 54 `.rb`) | 12.9 s | `callers ByteString.copyFromUtf8`: 128 callers, none by name, 13757 bytes; grep `copyFromUtf8(` in `.java` and `.kt`: 176 lines in 44 files, 26514 bytes | not measured |
 
+Whether an agent works better with graphe (T-0175, `scripts/agent_gain.py`): 20 Django tasks replayed from their merged pull request, 3 runs each, Sonnet 5.5 through Claude Code headless, without graphe and with its hook (T-0178). Without: $0.564 a run, cache-adjusted, 43% resolved; with: $0.578, 40%, the same tasks resolved; paired difference +$0.014 a task, Wilcoxon p = 0.76. No gain measured, in cost or in tasks resolved.
+
 ## Developing graphe
 
 The author's install, from the root of a clone, editable, so that a change in the clone serves every host at once ([ADR 0004](docs/adr/0004-published-install-editable-for-the-author.md)):

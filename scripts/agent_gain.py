@@ -7,7 +7,8 @@
 
 A task is a commit "Fixed #N" on Django's main after the model's cutoff, replayed from its parent: the Trac ticket's
 text as prompt, its tests hidden until scoring, kept only if one test goes from fail to pass (SWE-bench's recipe).
-`mine` draws the candidates in a seeded order and validates them until --count pass, into tests/agent_gain/tasks.jsonl.
+`mine` draws the candidates in a seeded order and validates them until --count pass, into --tasks
+(tests/agent_gain/tasks.jsonl, the pilot's; T-0175's full set: tests/agent_gain/full.jsonl).
 `run` runs Claude Code headless per task, arm and run, in a one-commit checkout of the parent, and scores the patch
 by the task's tests (runs.jsonl, transcripts/ under --work). The arms: "without" graphe, "with" it (T-0156), "hook"
 (T-0178: graphe from that branch, its hook answering); a graphe arm takes --graphe and --plugin, so a campaign of
@@ -318,13 +319,17 @@ def validate(work: Path, candidate: dict) -> dict | str:
             "FAIL_TO_PASS": fail_to_pass, "PASS_TO_PASS": pass_to_pass, "test_patch": test_patch.decode()}
 
 
-def mine(work: Path, count: int, seed: int) -> None:
+def mine(work: Path, count: int, seed: int, tasks_file: Path | None = None) -> None:
     """Draws the candidates in a seeded order and validates them until `count` pass: a seeded random draw among
-    the validated candidates, without validating them all. Each verdict goes to mine.jsonl under --work."""
-    pool = candidates(work / "django")
+    the validated candidates, without validating them all. Each verdict goes to mine.jsonl under --work; a commit
+    another seed drew there is not drawn again (T-0175: the full set leaves out the pilot's tasks)."""
+    tasks_file, log_path = tasks_file or TASKS, work / "mine.jsonl"
+    drawn = {e["commit"] for e in map(json.loads, log_path.read_text(encoding="utf-8").splitlines())
+             if e["seed"] != seed} if log_path.exists() else set()
+    pool = [c for c in candidates(work / "django") if c["commit"] not in drawn]
     random.Random(seed).shuffle(pool)
     tasks = []
-    with open(work / "mine.jsonl", "a", encoding="utf-8") as log:
+    with open(log_path, "a", encoding="utf-8") as log:
         for c in pool:
             if len(tasks) == count:
                 break
@@ -335,9 +340,9 @@ def mine(work: Path, count: int, seed: int) -> None:
                                   "why": verdict if isinstance(verdict, str) else None}) + "\n")
             if not isinstance(verdict, str):
                 tasks.append(verdict)
-    TASKS.parent.mkdir(exist_ok=True)
-    TASKS.write_text("".join(json.dumps(t) + "\n" for t in tasks), encoding="utf-8")
-    print(f"{len(tasks)} tasks of {len(pool)} candidates ({count} asked), seed {seed}: {TASKS}")
+    tasks_file.parent.mkdir(exist_ok=True)
+    tasks_file.write_text("".join(json.dumps(t) + "\n" for t in tasks), encoding="utf-8")
+    print(f"{len(tasks)} tasks of {len(pool)} candidates ({count} asked), seed {seed}: {tasks_file}")
 
 
 # Running
@@ -420,13 +425,13 @@ def run_one(work: Path, task: dict, arm: str, rep: int, plugin: Path, claude: st
 
 
 def run(work: Path, runs: int, jobs: int, plugin: Path, graphe: Path, claude: str, ceiling: float,
-        week_ceiling: float, arms: tuple[str, ...] = ("without", "with")) -> None:
+        week_ceiling: float, arms: tuple[str, ...] = ("without", "with"), tasks_file: Path | None = None) -> None:
     """Every task × arm × run not yet in runs.jsonl, task by task, the arms alternating; a run stopped by the
     subscription's limit waits for its reset and starts over. Gently (T-0177): past `ceiling` of the five-hour window
     the next run waits for its reset, past `week_ceiling` of the week's the campaign stops, to resume later. The graphe
     arms of this campaign share `graphe` and `plugin`, each its own copy in bin/ (T-0178). Refused when Claude Code is
     not the version the earlier runs had: the arms would not be alike."""
-    tasks = [json.loads(line) for line in TASKS.read_text(encoding="utf-8").splitlines()]
+    tasks = [json.loads(line) for line in (tasks_file or TASKS).read_text(encoding="utf-8").splitlines()]
     records = work / "runs.jsonl"
     earlier = _records(records)
     # T-0177: Claude Code frozen too, its binary copied: another session's update moved the shared one mid-campaign
@@ -531,6 +536,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--work", type=Path, required=True, help="the Django clone, the venv, the runs' output")
     parser.add_argument("--count", type=int, default=10, help="mine: the tasks to keep (T-0162's pilot: 10)")
     parser.add_argument("--seed", type=int, default=156, help="mine: the draw's seed")
+    parser.add_argument("--tasks", type=Path, default=TASKS, help="mine: where the tasks go; run: the tasks it runs")
     parser.add_argument("--arms", default="without,with", help=f"run: the arms of this campaign, among {', '.join(ARMS)}")
     parser.add_argument("--runs", type=int, default=3, help="run: the runs per task and arm")
     parser.add_argument("--jobs", type=int, default=1, help="run: the runs at once")
@@ -542,13 +548,14 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--graphe", type=Path, default=shutil.which("graphe"), help="run: the graphe they call")
     args = parser.parse_args(argv)
     if args.step == "mine":
-        mine(args.work, args.count, args.seed)
+        mine(args.work, args.count, args.seed, args.tasks)
     elif args.step == "run":
         claude = shutil.which("claude")
         arms = tuple(args.arms.split(","))
         if claude is None or args.graphe is None or not set(arms) <= set(ARMS):
             parser.error(f"run needs `claude` on the PATH, `graphe` on it or --graphe, and --arms among {ARMS}")
-        run(args.work, args.runs, args.jobs, args.plugin, args.graphe, claude, args.ceiling, args.week_ceiling, arms)
+        run(args.work, args.runs, args.jobs, args.plugin, args.graphe, claude, args.ceiling, args.week_ceiling, arms,
+            args.tasks)
     else:
         sys.stdout.reconfigure(encoding="utf-8")  # ω, σ, δ on a Windows console
         print(report(args.work))
