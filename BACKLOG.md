@@ -38,6 +38,11 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   rebuilt the graph); T-0177 (#234) fixes the harness and redoes the
   pilot, the new reference. T-0175 now waits for T-0178 (#235), then
   runs two arms: without graphe, and T-0178's hook if it merged.
+  Pilot redone (T-0177, 2026-12-15; #234's results comment): one skill
+  list, the graph built in each run's tree, Claude Code frozen in
+  `--work`. Resolved 53% without, 57% with; with graphe, $0.137 more
+  per task (p = 0.020), the fixed overhead +231 tokens (not 1.6k).
+  Miller's sizing for a 20% cost difference: 15 tasks (not 67).
 - **How right the graph is, nobody measures: neither its false links nor
   its missed ones.** [T-0168] (All hosts, the user's request, 2026-12-07) A
   direction: a benchmark that gives, per reader and per relation (`calls`,
@@ -135,6 +140,10 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   (#234) redoes the pilot first, T-0178 (#235) builds the hook and runs
   the arm; it joins master if it costs no more than the redone pilot and
   resolves no fewer tasks.
+  Pilot redone (T-0177, 2026-12-15): the "with" arm $0.748 a run, 57%
+  resolved; 13 of its 30 runs called graphe again, all `explain`, the
+  skill never loaded; 1.40 holds and 1.83 hints a run (a hint reaches
+  the model in `claude -p`: verified).
 - **The hook points to the nodes of a name, not to where a word is used.**
   (graphe, 2026-12-08, T-0155) Looking for how a contribution's
   `generated` key reaches REPORT.md, a grep for `generated` was held:
