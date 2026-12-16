@@ -119,6 +119,16 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   T-0156's pilot (2026-12-10): no run called `affected` (13 of the 30
   runs with graphe called it, every call an `explain`), so T-0174 goes
   back to triage, its gate unmet.
+  T-0174 set aside (#229 closed, the user, 2026-12-16): no `affected`
+  call in 150 runs with graphe (both pilots, T-0178's arm, T-0175), and
+  the hint before an Edit, the one channel left, changed neither cost nor
+  tasks resolved (T-0175). The reach it would build on is mostly empty on
+  Django: of the 17 nodes T-0175's agents edited, the hint said "no test
+  reaches it in the graph" for 13 and "no caller in the graph" for 7,
+  while each of those 13 tasks has a fail-to-pass test through the
+  changed code ("A receiver's type... is not used"). It returns as a
+  fresh ticket if an agent calls `affected`, or if a measure shows the
+  hint gains, once the tests a change reaches are found.
 - **The agent consults the graph only when it thinks of it.** [T-0177, T-0178] (graphe, the
   user's request, 2026-12-03) A direction: the agent uses the graph during
   its work, without the developer naming a command. The PreToolUse hook
@@ -452,6 +462,17 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   scores (T-0168). Sorted by cause, as for the presets above: a grilling
   ticket if a receiver's type covers the most missed or false sites, ruled
   out if it stays under about 10% of the in-host sites.
+  The tests a change reaches (Django, T-0175's runs, 2026-12-16): of the
+  17 nodes the agents edited, the hook's hint named tests for 4; for 13
+  it said "no test reaches it in the graph" (7 with no caller), while
+  each of those tasks has a fail-to-pass test through the changed code,
+  turned green by the agent's edit in 7. Read on one, django-37145:
+  `BaseModelFormSet._construct_form`'s one caller is a subclass's
+  override; `BaseFormSet.forms` calls `self._construct_form`, linked to
+  the base's method, not to the overrides a `self` call may reach. The
+  others, unread: the ORM's `self.query.add_ordering(...)` (a receiver
+  held in an attribute), `path()` through `partial(_path)`. Sorting the
+  13 by cause would say which link would give the hint its tests.
 
 ## Settled
 
