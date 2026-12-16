@@ -4,6 +4,12 @@ One entry per release, newest first. graphe follows [SemVer](https://semver.org)
 
 A release that changes `contribute(project)`, `Project`, the shape of the nodes and links, or another field of `graphe/graphe.json` carries a **Contract** section: what breaks, and how to adapt an extension or a tool that reads the file. Such a release is at least a minor bump in `0.x` (never a patch), a major from `1.0`.
 
+## Unreleased
+
+Java has a reader of its own, `graphe/java.py`, over the JVM family's nodes (Kotlin's untouched): a Java call is settled by the file's imports, its package and its classes' inheritance before the name decides. A bare `f()` goes, for sure, to the nearest class that has `f` up the enclosing class's `extends` and `implements`, then its outer classes, then the static imports; `Range.closed()` to the class `Range` the file sees. A class outside the host (`java.lang`'s `Math`, junit's `TestCase` up a chain) makes the call `external`, no longer linked to a host method of that name; a class two source trees declare (guava's `android/` and root) is the caller's nearest. On guava, the accuracy benchmark's `calls` recall goes from 17% to 49%, its precision staying at 100%; its `calls` pairs from 21378 to 59551, protobuf's 83961 to 88391; the nodes do not change (T-0180).
+
+`graphe build` computes the hook's index (T-0178) with each node's callers read once: on guava, 53 s to 13 s for the same index.
+
 ## 0.12.0
 
 The hook answers instead of holding: before a Grep, or a grep or rg through Bash or PowerShell, on a name the graph knows, the search runs and the hook adds each node the name designates, its file:line and its callers summed by area, five lines at most; before a file's first edit, the functions or classes the edit changes, their callers by area and the tests that reach them by folder (`169 tests reach it: tests/migrations/ 169`). Each name and file once a session. A name that only a document, a ticket, a file or a value bears no longer gets a line. The answers come from `graphe/hook.json`, computed at build (Django: 2.9 s more, 8 MB); the hook still loads no networkx. No grep is held any more, and `[hook] strict` of `graphe.toml` is gone with the holding; the skill reads a `graphe:` line as the answer, to query only for what it leaves out. `scripts/agent_gain.py run --arms` runs a campaign's arms, `hook` among them, each its own graphe; the report pairs every two arms (T-0178).

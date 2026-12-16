@@ -94,6 +94,10 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   ("A receiver's type, which a compiler-based indexer knows, is not
   used", below). A framework's link is ruled out, the bar read over
   the three hosts (6%).
+  guava's two source trees: T-0180 takes a class path's nearest
+  declaration (the longest shared folder, then the shortest source
+  root), the user's choice on 2026-12-16, since every class T-0180
+  resolves on guava is declared in both trees.
 - **What a change probably breaks is not told: only who calls what.** [T-0172, T-0174] (graphe,
   the user's request, 2026-12-03) A direction: an impact graph that gives a
   change's likely consequences, the functions it affects, the tests that
@@ -480,6 +484,10 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   cause; a ticket if a receiver's type or an override's dispatch covers
   most of them, else ruled out. SCIP returns if a dedicated reader
   plateaus on what only a compiler resolves.
+  T-0180 (2026-12-16): the Java reader's imports, package and inheritance
+  alone raise guava's recall from 17% to 49% (26/53), precision 100%;
+  whether T-0179's trigger fires (30 points, T-0180 and T-0181
+  together) is T-0181's closing comment to say.
 
 ## Settled
 

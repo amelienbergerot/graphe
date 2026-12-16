@@ -35,8 +35,9 @@ constant that preloads its script (`Script.function`).
 The readers: graphe/python.py (the ast, calls resolved by types),
 graphe/godot.py (GDScript, by patterns) and graphe/js.py
 (`.js`, `.mjs`, `.jsx`, `.ts`, `.tsx`, the script and markup of `.svelte` and `.vue`, by tree-sitter: calls
-resolved by the imports, by `new C()` or `f()` assigned, else by the name); generic.py reads
-Go, Rust, Java/Kotlin, C/C++, C#, Ruby, Swift and PHP (with the actions of a
+resolved by the imports, by `new C()` or `f()` assigned, else by the name), graphe/go.py and
+graphe/java.py (a call resolved by the imports and the inheritance, else by the name); generic.py reads
+Rust, Kotlin, C/C++, C#, Ruby, Swift and PHP (with the actions of a
 `switch ($action)`) by tree-sitter, a call linked by its name only when the
 language (or family) defines it once (docs/readers.md lists every reader). The core, core.py, then
 reads the text: the end of each function and class, the texts it displays
@@ -71,6 +72,7 @@ graph older than the host's code or than the tool rebuilds it first.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import importlib.util
 import itertools
@@ -786,12 +788,14 @@ def hook_index(graph: nx.DiGraph) -> dict:
         for key in keys(graph.nodes[n]):
             names[key].append(i)
     rows = []
+    # one walk back from each node: who calls a node, read once (guava: 53 s -> 13 s, with T-0180's links)
+    callers_of = functools.cache(functools.partial(_callers_of, graph))
     for n in code:
         d, line = graph.nodes[n], _line(graph, n)
-        callers = next(_levels(graph, [n], 1), [])
+        callers = next(_levels(graph, [n], 1, callers_of), [])
         # As `explain` takes it: its name when no other node bears that name, else `file::name` (hook.py, T-0085)
         designation = d["name"] if len(names[d["name"]]) == 1 else f"{d['source_file']}::{d['name']}"
-        reaching = set() if _apart(d, patterns) else _back(graph, [n]) & tests
+        reaching = set() if _apart(d, patterns) else _back(graph, [n], callers_of) & tests
         rows.append([designation, d["source_file"], line, int(d.get("end") or line), len(callers),
                      _ranked(Counter(_area_of(graph.nodes[c], area, patterns) for c in callers), SHOWN_LINKS),
                      None if _apart(d, patterns) else len(reaching),
@@ -1324,17 +1328,23 @@ def _reached(graph: nx.DiGraph, n: str) -> list[str]:
          and graph.nodes[g]["kind"] in CALLABLE]
 
 
-def _levels(graph: nx.DiGraph, start, depth: int):
-    """What calls `start`, level by level, `depth` levels at most: each a list, each node on its first level only."""
+def _callers_of(graph: nx.DiGraph, y: str) -> list[str]:
+    """What calls `y` one level up, through the declarations it overrides and its overload's group (`_reached`)."""
+    return [s for t in _reached(graph, y) for s in graph.predecessors(t) if CALLS & set(graph[s][t]["relations"])]
+
+
+def _levels(graph: nx.DiGraph, start, depth: int, callers_of=None):
+    """What calls `start`, level by level, `depth` levels at most: each a list, each node on its first level only.
+    `callers_of`, `_callers_of` memoized by a caller that walks from many nodes (`hook_index`)."""
+    callers_of = callers_of or functools.partial(_callers_of, graph)
     seen, front = set(start), list(start)
     for _ in range(depth):
         following = []
         for y in front:
-            for t in _reached(graph, y):
-                for s in graph.predecessors(t):
-                    if s not in seen and CALLS & set(graph[s][t]["relations"]):
-                        seen.add(s)
-                        following.append(s)
+            for s in callers_of(y):
+                if s not in seen:
+                    seen.add(s)
+                    following.append(s)
         if not following:
             return
         yield following
@@ -1435,9 +1445,9 @@ def _host_tests(graph: nx.DiGraph) -> set[str]:
     return {n for n, d in graph.nodes(data=True) if _is_test(d, files, names)}
 
 
-def _back(graph: nx.DiGraph, start) -> set[str]:
+def _back(graph: nx.DiGraph, start, callers_of=None) -> set[str]:
     """`start` and what calls it, TEST_DEPTH levels: where the tests that reach it are."""
-    return set(start).union(*_levels(graph, start, TEST_DEPTH))
+    return set(start).union(*_levels(graph, start, TEST_DEPTH, callers_of))
 
 
 def _tests(graph: nx.DiGraph, touched: set[str], listed: bool) -> None:
