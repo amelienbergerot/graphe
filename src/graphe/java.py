@@ -35,6 +35,8 @@ calls from one go to the other.
 shortcut: the nearest of several declarations of a class path is a guess on the folders, so a host whose twins are not
 flavours of one code (two unrelated `p.C` in two modules) may link to the wrong one; to read the build's modules if a
 host's do.
+shortcut: only calls are settled: the JVM data captures no method reference `C::f` nor a field `C.f`, so they stay
+unlinked as before; to capture them if a host's callers miss them.
 shortcut: the imports are read by a pattern before the file's first `{`, so a `{` in a leading comment hides them (the
 names then left to the name or `external`); and a cycle of `extends`, which Java rejects, leaves its walks' results
 cached half way; to read the imports from the tree if a host's are misread.
