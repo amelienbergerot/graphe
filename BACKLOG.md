@@ -87,6 +87,12 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   framework's link is 16% of django's in-host sites but 6% over the three
   hosts: whether the bar of about 10% is read per host or pooled is the
   user's call.
+  Audited (2026-12-16): the 60 sites agree with their labels, so the
+  scores are final (`audited: true` in `tests/accuracy/`). Claude did the
+  audit at the user's request, so an agent checked an agent's labels.
+  `evidence` is ruled out. The receiver's type opens T-0179's grilling
+  ("A receiver's type, which a compiler-based indexer knows, is not
+  used", below). A framework's link waits on the user's call on the bar.
 - **What a change probably breaks is not told: only who calls what.** [T-0172, T-0174] (graphe,
   the user's request, 2026-12-03) A direction: an impact graph that gives a
   change's likely consequences, the functions it affects, the tests that
@@ -446,7 +452,7 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Set aside (T-0167, 2026-12-09) until an agent without a shell is used by
   the user or reported by a user. The agent-gain harness skips
   permissions, so it cannot show this need.
-- **A receiver's type, which a compiler-based indexer knows, is not used.**
+- **A receiver's type, which a compiler-based indexer knows, is not used.** [T-0179]
   (graphe, comparison with similar tools, 2026-11-27) Most open entries on
   receivers (Java's abstract methods, C#, Go's packages, Kotlin's
   extensions) would be settled by a SCIP index (scip-java, scip-go,
@@ -462,6 +468,9 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   scores (T-0168). Sorted by cause, as for the presets above: a grilling
   ticket if a receiver's type covers the most missed or false sites, ruled
   out if it stays under about 10% of the in-host sites.
+  Fired (T-0168 audited, 2026-12-16): 39 of 162 in-host sites (24%), the
+  largest cause. T-0179 (#242) settles where a receiver's type comes
+  from, dedicated readers or a SCIP index, and answers T-0120 with it.
   The tests a change reaches (Django, T-0175's runs, 2026-12-16): of the
   17 nodes the agents edited, the hook's hint named tests for 4; for 13
   it said "no test reaches it in the graph" (7 with no caller), while
