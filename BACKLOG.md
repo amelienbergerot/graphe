@@ -92,7 +92,8 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   audit at the user's request, so an agent checked an agent's labels.
   `evidence` is ruled out. The receiver's type opens T-0179's grilling
   ("A receiver's type, which a compiler-based indexer knows, is not
-  used", below). A framework's link waits on the user's call on the bar.
+  used", below). A framework's link is ruled out, the bar read over
+  the three hosts (6%).
 - **What a change probably breaks is not told: only who calls what.** [T-0172, T-0174] (graphe,
   the user's request, 2026-12-03) A direction: an impact graph that gives a
   change's likely consequences, the functions it affects, the tests that
@@ -393,25 +394,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   captured as the `impl`'s method, and a bare call reaches it (17 right
   links of the 452). Capturing a nested `fn` as `@local` (Swift's, T-0104),
   then making Rust `apart`, would leave the methods to the sends.
-- **The links a framework creates are outside the graph.** [T-0047] (All
-  hosts, 2026-11-18, the user's request) A Django URL to its view, a JSX
-  `<Component/>`, a Spring injection, a Rails route: no call carries them.
-  Neither the core, nor a reader (one language), nor a local extension (one
-  host): a notion to name. Named (2026-11-25): a keyed link (GLOSSARY.md).
-  T-0047: the core makes it from the host's `[keys]` patterns (4cast's front
-  to its PHP routes: 22 of its 25 front calls linked, not the 3 to
-  `session`, answered at `api/index.php`'s top). Left: the frameworks, whose
-  key is no string on one line (a decorator, a JSX tag, an injection), with
-  the install effort; a route's HTTP method, no part of the key.
-  `docs/research/similar-tools.md` (idea 10): `[keys]` presets per framework
-  (Flask, Express, Gin, Django's `path()`), as CodeGraph's route table. Set
-  aside on 2026-11-27 (T-0071) until a host needs one.
-  Set aside (T-0167, 2026-12-09) until the accuracy benchmark's first
-  scores (T-0168). The missed and false sites are sorted by cause, and the
-  cause covering the most sites makes its direction a grilling ticket.
-  The presets also carry routes, events, tables and calls to other
-  services (T-0164). Ruled out if framework links stay under about 10%
-  of the in-host sites.
 - **The skill reaches Claude Code alone, and only for the questions it names.**
   [T-0077] (graphe, the user's request, 2026-11-27) Widen when the skill is used, and
   ship it to the other agents (Codex, Cursor, Copilot, Gemini CLI): today a
@@ -484,6 +466,31 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   13 by cause would say which link would give the hint its tests.
 
 ## Settled
+
+Ruled out by T-0168's audit (2026-12-16):
+
+- **The links a framework creates are outside the graph.** [T-0047] (All
+  hosts, 2026-11-18, the user's request) A Django URL to its view, a JSX
+  `<Component/>`, a Spring injection, a Rails route: no call carries them.
+  Neither the core, nor a reader (one language), nor a local extension (one
+  host): a notion to name. Named (2026-11-25): a keyed link (GLOSSARY.md).
+  T-0047: the core makes it from the host's `[keys]` patterns (4cast's front
+  to its PHP routes: 22 of its 25 front calls linked, not the 3 to
+  `session`, answered at `api/index.php`'s top). Left: the frameworks, whose
+  key is no string on one line (a decorator, a JSX tag, an injection), with
+  the install effort; a route's HTTP method, no part of the key.
+  `docs/research/similar-tools.md` (idea 10): `[keys]` presets per framework
+  (Flask, Express, Gin, Django's `path()`), as CodeGraph's route table. Set
+  aside on 2026-11-27 (T-0071) until a host needs one.
+  Set aside (T-0167, 2026-12-09) until the accuracy benchmark's first
+  scores (T-0168). The missed and false sites are sorted by cause, and the
+  cause covering the most sites makes its direction a grilling ticket.
+  The presets also carry routes, events, tables and calls to other
+  services (T-0164). Ruled out if framework links stay under about 10%
+  of the in-host sites.
+  Ruled out (`wontfix`, 2026-12-16): the bar is read over the three hosts
+  (amelienbergerot's call), and framework links are 10 of 162 in-host sites (6%;
+  django 16%, all of them its ORM managers). It returns only as a fresh effort.
 
 Ruled out by T-0167 (2026-12-09, the roadmap of T-0158):
 
