@@ -78,6 +78,7 @@ import importlib.util
 import itertools
 import json
 import math
+import operator
 import os
 import posixpath
 import re
@@ -364,6 +365,8 @@ def _exclude_line(generated: list[tuple[str, int]]) -> str | None:
 
 def _location_key(location: str) -> tuple[str, int]:
     file, _, line = location.rpartition(":")
+    if line.isascii() and line.isdigit():  # a line, as most: no pattern to run (T-0180's sort of guava's locations)
+        return file, int(line)
     digits = re.match(r"\d*", line).group()
     return file, int(digits or 0)
 
@@ -788,19 +791,33 @@ def hook_index(graph: nx.DiGraph) -> dict:
         for key in keys(graph.nodes[n]):
             names[key].append(i)
     rows = []
-    # one walk back from each node: who calls a node, read once (guava: 53 s -> 13 s, with T-0180's links)
+    # Who calls a node and its area, read once; the tests that reach each node (`_back`'s) as the bits of an int, a
+    # level from the one before, each test folder's bits from a byte of their own: guava's denser calls since T-0180
+    # (60k pairs) walked back from each node: the index 16 s, 7 s so.
     callers_of = functools.cache(functools.partial(_callers_of, graph))
+    area_of = functools.cache(lambda c: _area_of(graph.nodes[c], area, patterns))
+    folder = {t: posixpath.dirname(graph.nodes[t]["source_file"]) + "/" for t in tests}  # the folder to run
+    bit, spans, at = {}, [], 0  # a test's bit; each folder's bytes
+    for f in sorted(set(folder.values())):
+        members = sorted(t for t in tests if folder[t] == f)
+        bit.update((t, 1 << (at + i)) for i, t in enumerate(members))
+        spans.append((f, at // 8, (at + len(members) + 7) // 8))
+        at += (len(members) + 7) // 8 * 8
+    reach = {n: bit.get(n, 0) for n in graph}
+    for _ in range(TEST_DEPTH):
+        reach = {n: functools.reduce(operator.or_, map(reach.__getitem__, callers_of(n)), reach[n]) for n in graph}
     for n in code:
         d, line = graph.nodes[n], _line(graph, n)
         callers = next(_levels(graph, [n], 1, callers_of), [])
         # As `explain` takes it: its name when no other node bears that name, else `file::name` (hook.py, T-0085)
         designation = d["name"] if len(names[d["name"]]) == 1 else f"{d['source_file']}::{d['name']}"
-        reaching = set() if _apart(d, patterns) else _back(graph, [n], callers_of) & tests
+        apart = _apart(d, patterns)
+        bits = 0 if apart else reach[n]
+        held = bits.to_bytes(at // 8, "little")
         rows.append([designation, d["source_file"], line, int(d.get("end") or line), len(callers),
-                     _ranked(Counter(_area_of(graph.nodes[c], area, patterns) for c in callers), SHOWN_LINKS),
-                     None if _apart(d, patterns) else len(reaching),
-                     _ranked(Counter(posixpath.dirname(graph.nodes[t]["source_file"]) + "/" for t in reaching),
-                             SHOWN_LINKS)])  # the folder to run
+                     _ranked(Counter(map(area_of, callers)), SHOWN_LINKS), None if apart else bits.bit_count(),
+                     _ranked(Counter({f: c for f, a, b in spans if bits and (c := int.from_bytes(held[a:b]).bit_count())}),
+                             SHOWN_LINKS)])
     return {"nodes": rows, "names": names}
 
 
