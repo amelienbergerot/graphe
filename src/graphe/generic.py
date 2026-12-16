@@ -1228,7 +1228,7 @@ def contribute(language: Language, project, resolve=None) -> dict:
             # as before (a static method `C` inherits).
             # shortcut: no imports, so a library's type named like a declared one is taken for it (std's `Duration`,
             # libsignal's own `struct Duration`: about 42 of 50 `Duration::from_millis`), a variable so named too; to
-            # read Rust's `use` and Java's `import` if a host's `callers` suffer.
+            # read Rust's `use` if a host's `callers` suffer (Java's `import` is the Java reader's, T-0180).
             qualifier = fold(u.qualifier or "")
             named = methods.get((qualifier, fold(u.name)), []) if qualifier in declared else []
             settled = settle(rel, u) if settle and u.kind != "reference" else None

@@ -255,3 +255,63 @@ def test_a_class_whose_file_does_not_parse_is_no_outside_one(tmp_path: Path):
             """,
     })
     assert _verdicts(READERS["java"](project))["p/User.java:4"] == "ours?"
+
+
+def test_java_s_own_scoping_shadows_what_an_outer_class_or_the_package_declares(tmp_path: Path):
+    """Review of T-0180: an inner class's `toString()` is its own `Object`'s, not its outer class's override; a
+    supertype's nested class shadows the package's namesake; a single-type import of a host class the reader does not
+    know shadows the package's namesake too (left to the name)."""
+    project = Project(tmp_path, {
+        "b/Base.java": """\
+            package b;
+
+            public class Base {
+                public static class Builder {
+                    public static void make() {}
+                }
+            }
+            """,
+        "c/Builder.java": """\
+            package c;
+
+            class Builder {
+                static void make() {}
+            }
+            """,
+        "c/Gone.java": """\
+            package c;
+
+            class Gone {
+                static void f() {}
+            }
+            """,
+        "d/Known.java": """\
+            package d;
+
+            class Known {}
+            """,
+        "c/Child.java": """\
+            package c;
+
+            import b.Base;
+            import d.Gone;
+
+            class Child extends Base {
+                public String toString() { return ""; }
+                void t() {
+                    Builder.make();
+                    Gone.f();
+                }
+                class Inner {
+                    void i() { toString(); }
+                }
+            }
+            """,
+    })
+    java = READERS["java"](project)
+    calls = _calls(java)
+    assert calls[("c_child_java_child_t", "b_base_java_base_builder_make")] == "EXTRACTED"
+    assert ("c_child_java_child_t", "c_builder_java_builder_make") not in calls
+    assert calls.get(("c_child_java_child_t", "c_gone_java_gone_f")) != "EXTRACTED"
+    assert ("c_child_java_child_inner_i", "c_child_java_child_tostring") not in calls
+    assert _verdicts(java)["c/Child.java:13"] == "external"

@@ -13,13 +13,31 @@ call settled for sure by Java's own scopes (`resolve`):
   that shares the longest folder with the caller's file, else the shortest source root (its folder less its package's
   folders); a tie settles nothing.
 
-Anything else (a send on a variable `x.f()`, T-0181; a name it cannot resolve: a Kotlin file's class `FooKt`, a
-supertype's nested class, a file that does not parse) is left to the generic reader's name, as before.
+Anything else (a send on a variable `x.f()`, T-0181; a name it cannot resolve: a Kotlin file's class `FooKt` or its
+`@file:JvmName`, a file that does not parse) is left to the generic reader's name, as before. A class's member classes
+it inherits from the host shadow the imports and the package, as Java's; a bare call to `Object`'s method (`toString()`)
+no host class up the innermost class's chain declares is `external`, never an outer class's.
 shortcut: a variable or a field named like a class (`Foo.f()` with a local `Foo`) is taken for the class, and an
 upper-case name with no lower-case letter (`INSTANCE.f()`, but also `URL.f()`) for a variable; to read the names a
 method declares (T-0181) if a host's calls suffer.
-shortcut: the chain is walked by name, not by signature, so `f(int)` of a subclass hides `f()` of its base; to compare
-the arguments if a host's overloads up a chain are linked to the wrong class.
+shortcut: the chain is walked by name, not by signature, so `f(int)` of a subclass hides `f()` of its base; and what the
+generic reader keeps no node for is taken as absent (a `native` method, an enum's `name()`, a record's accessors), a
+static method of an interface as inherited; to compare the arguments and read the modifiers if a host's calls up a
+chain go to the wrong class.
+shortcut: a name a file imports statically one by one wins over a class outside the host up the chain, which may declare
+it too (guava's tests extend junit's `TestCase`); to read the JDK's and the libraries' members if a host's calls are
+misled.
+shortcut: a Kotlin class's members (a companion's, an extension) are left to the name, and a member class inherited from
+outside the host is not looked for; to read them if a host's Java calls to its Kotlin suffer (T-0181).
+shortcut: an anonymous class's type is its last name (`new Outer.Inner() {..}` resolved as `Inner`), and two anonymous
+bodies of one type in a class are one (the generic reader's, T-0103), their methods shared; to number them if a host's
+calls from one go to the other.
+shortcut: the nearest of several declarations of a class path is a guess on the folders, so a host whose twins are not
+flavours of one code (two unrelated `p.C` in two modules) may link to the wrong one; to read the build's modules if a
+host's do.
+shortcut: the imports are read by a pattern before the file's first `{`, so a `{` in a leading comment hides them (the
+names then left to the name or `external`); and a cycle of `extends`, which Java rejects, leaves its walks' results
+cached half way; to read the imports from the tree if a host's are misread.
 """
 from __future__ import annotations
 
@@ -34,6 +52,8 @@ OUTSIDE, NONE = "outside", "none"  # a walk's: maybe a class outside the host's;
 IMPORT = re.compile(rb"(?m)^\s*import\s+(static\s+)?([\w$.\s]+?)\s*(\.\s*\*)?\s*;")
 QUALIFIER = re.compile(r"[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*")
 CONSTANT = re.compile(r"[A-Z0-9_$]+")  # `INSTANCE`: a variable, by Java's naming
+# `Object`'s methods: every class has them, so a bare call to one is its innermost class's
+OBJECT = frozenset({"equals", "hashCode", "toString", "getClass", "notify", "notifyAll", "wait", "clone", "finalize"})
 JVM_NAME = re.compile(rb"@file:JvmName\(\s*\"(\w+)\"\s*\)")
 
 
@@ -148,13 +168,39 @@ def resolve(project, files: list) -> callable:
                 return candidates[0]
         return None
 
+    resolving = set()  # the types being resolved: a cycle of nested supertypes stops
+
+    def inherited(key: tuple[str, str], name: str, seen: set) -> Class | None:
+        """A member class `name` a class inherits: one nested in a host class up its chain."""
+        for c in (c for level in supertypes(key) for c in level if isinstance(c, Class) and c not in seen):
+            seen.add(c)
+            n = classes.get((c.rel, f"{c.whole}.{name}"))
+            if n is None or n.anonymous:
+                n = inherited((c.rel, c.whole), name, seen)
+            if n is not None:
+                return n
+        return None
+
     @functools.cache
     def type_of(rel: str, context: str, text: str) -> list[Class] | str | None:
-        """The classes a type's text names in a file's class `context`, OUTSIDE, or None (unknown)."""
+        """The classes a type's text names in a file's class `context`, OUTSIDE, or None (unknown): by Java's scopes,
+        each enclosing class's member classes (its own, then those it inherits from the host), the file's classes, its
+        single-type imports, its package, its on-demand imports."""
+        if (rel, context, text) in resolving:
+            return None
+        resolving.add((rel, context, text))
+        try:
+            return located(rel, context, text)
+        finally:
+            resolving.discard((rel, context, text))
+
+    def located(rel: str, context: str, text: str) -> list[Class] | str | None:
         first, *rest = text.split(".")
         base = None
         for scope in [*_enclosing(context), ""]:  # the file's own classes, nested ones from the innermost
             c = classes.get((rel, f"{scope}.{first}" if scope else first))
+            if c is None and scope and (rel, scope) in classes:
+                c = inherited((rel, scope), first, set())
             if c is not None and not c.anonymous:
                 base = [c]
                 break
@@ -163,6 +209,8 @@ def resolve(project, files: list) -> callable:
         if base is None and first in own.single:
             path = own.single[first]
             base = by_path.get(path) or (None if hosted(path) else OUTSIDE)
+            if base is None:  # a host class the reader does not know (a file that does not parse): it shadows the rest
+                return None
         if base is None:
             base = by_path.get(f"{package}.{first}" if package else first)
         if base is None:
@@ -265,6 +313,8 @@ def resolve(project, files: list) -> callable:
             r = walk((rel, whole), name)
             if isinstance(r, tuple):
                 return None if unknown or outside else verdict(r)
+            if name in OBJECT and whole == context and r is not None:  # `toString()` in an inner class: its own
+                return [], "external"
             unknown |= r is None
             outside |= r == OUTSIDE
         r = statically(rel, name)

@@ -1462,9 +1462,9 @@ def _host_tests(graph: nx.DiGraph) -> set[str]:
     return {n for n, d in graph.nodes(data=True) if _is_test(d, files, names)}
 
 
-def _back(graph: nx.DiGraph, start, callers_of=None) -> set[str]:
+def _back(graph: nx.DiGraph, start) -> set[str]:
     """`start` and what calls it, TEST_DEPTH levels: where the tests that reach it are."""
-    return set(start).union(*_levels(graph, start, TEST_DEPTH, callers_of))
+    return set(start).union(*_levels(graph, start, TEST_DEPTH))
 
 
 def _tests(graph: nx.DiGraph, touched: set[str], listed: bool) -> None:
