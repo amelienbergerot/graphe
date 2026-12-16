@@ -242,6 +242,9 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   40 of 206, bevy's `Mutex::new` 39 of 47; 190 of 608 sites on 10 such
   methods. tokio declares 114 of its 827 class names in several files, bevy
   459 of 6665. Blocked by T-0120, whose rule tokio and bevy meet.
+  T-0120 answered "not now" (T-0179, 2026-12-16): if the Java reader
+  raises guava's recall by 30 points or more, tokio joins the benchmark
+  and T-0131 starts the Rust reader. `needs-info` until then.
 - **A document's name loses its link when another language defines it too.** [T-0134]
   (protobuf, sample host, 2026-11-19, T-0034) The C/C++ definitions made 21
   `names` links of its documents (`cmake/README.md`, `docs/design/editions/*.md`) ambiguous (`has_presence`,
@@ -336,6 +339,9 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   to `FileHandle.position`); libsignal 140, mostly right. Three causes: a
   Kotlin property read as a Java getter, a skipped Kotlin file (T-0142), a
   JDK receiver. T-0139 `ready-for-human`.
+  Settled by T-0181 (#245) when it lands (T-0179, 2026-12-16): a Java
+  receiver of a type outside the host is `external`, one of a host type
+  without the method gets no link. T-0139 `needs-info` until then.
 - **A Kotlin extension function of one name on several types is
   ambiguous.** [T-0141] (libsignal, sample host, 2026-11-19, T-0038) Its 40
   `this.toFfiArgType()` (generated test code: `fun MyTestEnum.Unit.toFfiArgType()`
@@ -347,6 +353,8 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   ktor counting names members bear too. Written by hand and frequent: a
   dedicated Kotlin reader, T-0120's question for Kotlin. T-0141
   `ready-for-human`.
+  T-0179 (2026-12-16): Kotlin follows Rust's trigger, behind its own
+  labelled host (ktor or okio). T-0141 `needs-info` until then.
 - **A C# send qualified by a library's class is ambiguous among the
   host's methods of its name.** (efcore, sample host, 2026-12-08, T-0146)
   xUnit's `Assert.Equal` (36359 lines) gives 35855 `ambiguous` sites among
@@ -464,6 +472,14 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   others, unread: the ORM's `self.query.add_ordering(...)` (a receiver
   held in an attribute), `path()` through `partial(_path)`. Sorting the
   13 by cause would say which link would give the hint its tests.
+  Answered (T-0179, 2026-12-16): dedicated readers on tree-sitter, not
+  SCIP (ADR 0003, amended), each accepted on its host's recall in the
+  benchmark. Java first: T-0180 (#244), then T-0181 (#245). Rust and
+  Kotlin follow if Java raises guava's recall by 30 points or more.
+  Python: once T-0181 is accepted, the 13 nodes above are sorted by
+  cause; a ticket if a receiver's type or an override's dispatch covers
+  most of them, else ruled out. SCIP returns if a dedicated reader
+  plateaus on what only a compiler resolves.
 
 ## Settled
 
