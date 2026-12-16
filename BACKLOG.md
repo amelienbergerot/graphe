@@ -87,6 +87,13 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   framework's link is 16% of django's in-host sites but 6% over the three
   hosts: whether the bar of about 10% is read per host or pooled is the
   user's call.
+  Audited (2026-12-16): the 60 sites agree with their labels, so the
+  scores are final (`audited: true` in `tests/accuracy/`). Claude did the
+  audit at the user's request, so an agent checked an agent's labels.
+  `evidence` is ruled out. The receiver's type opens T-0179's grilling
+  ("A receiver's type, which a compiler-based indexer knows, is not
+  used", below). A framework's link is ruled out, the bar read over
+  the three hosts (6%).
 - **What a change probably breaks is not told: only who calls what.** [T-0172, T-0174] (graphe,
   the user's request, 2026-12-03) A direction: an impact graph that gives a
   change's likely consequences, the functions it affects, the tests that
@@ -235,6 +242,9 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   40 of 206, bevy's `Mutex::new` 39 of 47; 190 of 608 sites on 10 such
   methods. tokio declares 114 of its 827 class names in several files, bevy
   459 of 6665. Blocked by T-0120, whose rule tokio and bevy meet.
+  T-0120 answered "not now" (T-0179, 2026-12-16): if the Java reader
+  raises guava's recall by 30 points or more, tokio joins the benchmark
+  and T-0131 starts the Rust reader. `needs-info` until then.
 - **A document's name loses its link when another language defines it too.** [T-0134]
   (protobuf, sample host, 2026-11-19, T-0034) The C/C++ definitions made 21
   `names` links of its documents (`cmake/README.md`, `docs/design/editions/*.md`) ambiguous (`has_presence`,
@@ -329,6 +339,9 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   to `FileHandle.position`); libsignal 140, mostly right. Three causes: a
   Kotlin property read as a Java getter, a skipped Kotlin file (T-0142), a
   JDK receiver. T-0139 `ready-for-human`.
+  Settled by T-0181 (#245) when it lands (T-0179, 2026-12-16): a Java
+  receiver of a type outside the host is `external`, one of a host type
+  without the method gets no link. T-0139 `needs-info` until then.
 - **A Kotlin extension function of one name on several types is
   ambiguous.** [T-0141] (libsignal, sample host, 2026-11-19, T-0038) Its 40
   `this.toFfiArgType()` (generated test code: `fun MyTestEnum.Unit.toFfiArgType()`
@@ -340,6 +353,8 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   ktor counting names members bear too. Written by hand and frequent: a
   dedicated Kotlin reader, T-0120's question for Kotlin. T-0141
   `ready-for-human`.
+  T-0179 (2026-12-16): Kotlin follows Rust's trigger, behind its own
+  labelled host (ktor or okio). T-0141 `needs-info` until then.
 - **A C# send qualified by a library's class is ambiguous among the
   host's methods of its name.** (efcore, sample host, 2026-12-08, T-0146)
   xUnit's `Assert.Equal` (36359 lines) gives 35855 `ambiguous` sites among
@@ -387,25 +402,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   captured as the `impl`'s method, and a bare call reaches it (17 right
   links of the 452). Capturing a nested `fn` as `@local` (Swift's, T-0104),
   then making Rust `apart`, would leave the methods to the sends.
-- **The links a framework creates are outside the graph.** [T-0047] (All
-  hosts, 2026-11-18, the user's request) A Django URL to its view, a JSX
-  `<Component/>`, a Spring injection, a Rails route: no call carries them.
-  Neither the core, nor a reader (one language), nor a local extension (one
-  host): a notion to name. Named (2026-11-25): a keyed link (GLOSSARY.md).
-  T-0047: the core makes it from the host's `[keys]` patterns (4cast's front
-  to its PHP routes: 22 of its 25 front calls linked, not the 3 to
-  `session`, answered at `api/index.php`'s top). Left: the frameworks, whose
-  key is no string on one line (a decorator, a JSX tag, an injection), with
-  the install effort; a route's HTTP method, no part of the key.
-  `docs/research/similar-tools.md` (idea 10): `[keys]` presets per framework
-  (Flask, Express, Gin, Django's `path()`), as CodeGraph's route table. Set
-  aside on 2026-11-27 (T-0071) until a host needs one.
-  Set aside (T-0167, 2026-12-09) until the accuracy benchmark's first
-  scores (T-0168). The missed and false sites are sorted by cause, and the
-  cause covering the most sites makes its direction a grilling ticket.
-  The presets also carry routes, events, tables and calls to other
-  services (T-0164). Ruled out if framework links stay under about 10%
-  of the in-host sites.
 - **The skill reaches Claude Code alone, and only for the questions it names.**
   [T-0077] (graphe, the user's request, 2026-11-27) Widen when the skill is used, and
   ship it to the other agents (Codex, Cursor, Copilot, Gemini CLI): today a
@@ -446,7 +442,7 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Set aside (T-0167, 2026-12-09) until an agent without a shell is used by
   the user or reported by a user. The agent-gain harness skips
   permissions, so it cannot show this need.
-- **A receiver's type, which a compiler-based indexer knows, is not used.**
+- **A receiver's type, which a compiler-based indexer knows, is not used.** [T-0179]
   (graphe, comparison with similar tools, 2026-11-27) Most open entries on
   receivers (Java's abstract methods, C#, Go's packages, Kotlin's
   extensions) would be settled by a SCIP index (scip-java, scip-go,
@@ -462,6 +458,9 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   scores (T-0168). Sorted by cause, as for the presets above: a grilling
   ticket if a receiver's type covers the most missed or false sites, ruled
   out if it stays under about 10% of the in-host sites.
+  Fired (T-0168 audited, 2026-12-16): 39 of 162 in-host sites (24%), the
+  largest cause. T-0179 (#242) settles where a receiver's type comes
+  from, dedicated readers or a SCIP index, and answers T-0120 with it.
   The tests a change reaches (Django, T-0175's runs, 2026-12-16): of the
   17 nodes the agents edited, the hook's hint named tests for 4; for 13
   it said "no test reaches it in the graph" (7 with no caller), while
@@ -473,8 +472,41 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   others, unread: the ORM's `self.query.add_ordering(...)` (a receiver
   held in an attribute), `path()` through `partial(_path)`. Sorting the
   13 by cause would say which link would give the hint its tests.
+  Answered (T-0179, 2026-12-16): dedicated readers on tree-sitter, not
+  SCIP (ADR 0003, amended), each accepted on its host's recall in the
+  benchmark. Java first: T-0180 (#244), then T-0181 (#245). Rust and
+  Kotlin follow if Java raises guava's recall by 30 points or more.
+  Python: once T-0181 is accepted, the 13 nodes above are sorted by
+  cause; a ticket if a receiver's type or an override's dispatch covers
+  most of them, else ruled out. SCIP returns if a dedicated reader
+  plateaus on what only a compiler resolves.
 
 ## Settled
+
+Ruled out by T-0168's audit (2026-12-16):
+
+- **The links a framework creates are outside the graph.** [T-0047] (All
+  hosts, 2026-11-18, the user's request) A Django URL to its view, a JSX
+  `<Component/>`, a Spring injection, a Rails route: no call carries them.
+  Neither the core, nor a reader (one language), nor a local extension (one
+  host): a notion to name. Named (2026-11-25): a keyed link (GLOSSARY.md).
+  T-0047: the core makes it from the host's `[keys]` patterns (4cast's front
+  to its PHP routes: 22 of its 25 front calls linked, not the 3 to
+  `session`, answered at `api/index.php`'s top). Left: the frameworks, whose
+  key is no string on one line (a decorator, a JSX tag, an injection), with
+  the install effort; a route's HTTP method, no part of the key.
+  `docs/research/similar-tools.md` (idea 10): `[keys]` presets per framework
+  (Flask, Express, Gin, Django's `path()`), as CodeGraph's route table. Set
+  aside on 2026-11-27 (T-0071) until a host needs one.
+  Set aside (T-0167, 2026-12-09) until the accuracy benchmark's first
+  scores (T-0168). The missed and false sites are sorted by cause, and the
+  cause covering the most sites makes its direction a grilling ticket.
+  The presets also carry routes, events, tables and calls to other
+  services (T-0164). Ruled out if framework links stay under about 10%
+  of the in-host sites.
+  Ruled out (`wontfix`, 2026-12-16): the bar is read over the three hosts
+  (amelienbergerot's call), and framework links are 10 of 162 in-host sites (6%;
+  django 16%, all of them its ORM managers). It returns only as a fresh effort.
 
 Ruled out by T-0167 (2026-12-09, the roadmap of T-0158):
 
