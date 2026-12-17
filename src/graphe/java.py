@@ -11,11 +11,11 @@ call settled for sure by Java's own scopes (`resolve`):
   import of a package the host does not declare, `java.lang`'s `Math`) is `external`;
 - a class path declared in several files (guava's `android/` and root trees, T-0180) is the caller's nearest: the one
   that shares the longest folder with the caller's file, else the shortest source root (its folder less its package's
-  folders); a tie settles nothing.
-
+  folders); a tie settles nothing;
 - a send on a value `x.f()` by its type (T-0181, `_read`): the declared type of a local (by its block), a parameter, a
   field (its class's or one up its chain of host classes, then an outer class's), `this.x`; a call's declared return
-  type, chains of them, a builder's self type `B` (`B extends Builder<B>`) the receiver's; `new C()`, a cast, a string.
+  type, chains of them, a builder's self type `B` (`B extends Builder<B>` in `Builder`) the receiver's; `new C()`, a
+  cast, a string, a static field `C.X`; read from the tree over processes past the generic reader's threshold (ADR 0005).
   `f` on that type or up its chain, a Kotlin class's too (moshi's Java calls to its Kotlin); a host type without `f`
   (a Kotlin property's getter, `reader.getPath()`) or a type outside the host (the JDK's `String`, a library's) is
   `external`, never a namesake by name (T-0139).
@@ -25,12 +25,14 @@ parse; a value of a type parameter, of an implicit lambda parameter or of an enh
 from outside the host or of a type parameter) is left to the generic reader's name, as before. A class's member
 classes it inherits from the host shadow the imports and the package, as Java's; a bare call to `Object`'s method
 (`toString()`) no host class up the innermost class's chain declares is `external`, never an outer class's.
-shortcut: an upper-case name with no lower-case letter that is no field the reader knows (`INSTANCE.f()`, `URL.f()`) is
-taken for a variable of unknown type, and a field a local or anonymous class inherits does not hide a local of the
-enclosing method; to read the JDK's fields if a host's calls suffer.
-shortcut: a value's type is its declared one, its generic arguments dropped, so `list.get(0).f()` and a field of a
-generic class (`E value`) are left to the name, and an overloaded group whose declarations return different types gives
-no type; to read the type arguments and the overload's arguments if a host's chains suffer.
+shortcut: an upper-case name without a lower-case letter that is no field the reader knows (`INSTANCE.f()`, `URL.f()`)
+is taken for a variable of unknown type; a class's name (`Graph.f()`) for no field a library's class up the chain or a
+static import may bring; a field a local or anonymous class inherits does not hide a local of the enclosing method; to
+read the libraries' fields if a host's calls suffer.
+shortcut: a value's type is its declared one, its generic arguments dropped: `list.get(0).f()` and a field of a type
+parameter (`E value`) are left to the name, and an overloaded group whose declarations return different types gives no
+type; a bare call's self type `B` is unread (its method may be an outer class's); to read the type arguments, the
+overload's arguments and the class a bare call's method is found from if a host's chains suffer.
 shortcut: a switch's pattern (`case Foo f ->`) and a record pattern bind nothing the reader reads, so a field of that
 name may be taken for them; to read them if a host's calls suffer.
 shortcut: the chain is walked by name, not by signature, so `f(int)` of a subclass hides `f()` of its base; and what the
@@ -174,7 +176,7 @@ def _read(rel: str, source: bytes) -> Read:
             if isinstance(scope, dict):
                 if name in scope:
                     return scope[name]
-            elif name in fields[scope]:  # shortcut: a field the class inherits does not hide an enclosing local
+            elif name in fields[scope]:  # a field the class inherits does not hide an enclosing local (below)
                 return fields[scope][name]
         return ("name", rel, classes[-1], name)
 
@@ -209,14 +211,18 @@ def _read(rel: str, source: bytes) -> Read:
         scope[_text(name)] = (value(initial) if initial is not None else None) if var else typed(type_node)
 
     def own_parameters(node) -> tuple[set, set]:
-        """A declaration's type parameters, and those bound by themselves (`B extends Builder<B>`)."""
+        """A declaration's type parameters, and a class's self types: bound by the class itself, of themselves
+        (`B extends Builder<B>` in `Builder`; not `T extends Comparable<? super T>`, a method's not at all)."""
         names, selves = set(), set()
         found = node.child_by_field_name("type_parameters") if node is not None else None
+        owner = _text(node.child_by_field_name("name")) if node is not None and node.type in TYPES else None
         for p in found.named_children if found is not None else []:
             name = next((c for c in p.named_children if c.type in ("type_identifier", "identifier")), None)
             if name is not None:
                 names.add(_text(name))
-                if re.search(rf"<[^;]*\b{re.escape(_text(name))}\b", _text(p)):
+                bound = re.sub(r"\s+|@[\w.]+", "", _text(p)).partition("extends")[2]
+                if owner and re.fullmatch(rf"(?:[\w$]+\.)*{re.escape(owner)}<(?:.*,)?{re.escape(_text(name))}(?:,.*)?>",
+                                          bound.split("&", 1)[0]):
                     selves.add(_text(name))
         return names, selves
 
@@ -298,7 +304,7 @@ def _read(rel: str, source: bytes) -> Read:
         if t == "method_invocation" and classes and (on := node.child_by_field_name("object")) is not None:
             name = node.child_by_field_name("name")
             key = (name.start_point[0] + 1, _text(name),
-                   re.sub(r"\s+", "", source[node.start_byte:name.end_byte].decode("utf-8", "replace"))[:60])
+                   re.sub(r"\s+", "", source[node.start_byte:name.end_byte].decode("utf-8", "replace"))[:generic.TEXT])
             receiver = value(on)
             sends[key] = receiver if sends.get(key, receiver) == receiver else None  # two of one key: unknown
         pending += [(node.end_byte, e) for e in exits]
@@ -428,15 +434,15 @@ def resolve(project, files: list) -> callable:
     # T-0181: what a cycle cut (`resolving`) returns depends on the type left half resolved, so neither a type nor a
     # class's supertypes computed under the cut are kept (guava's `ForwardingNavigableSet`, its `NavigableSet` lost
     # when a return type of that name was read first); a type's own cycle settles it
-    cuts, types, above = [], {}, {}
+    cuts, known, known_above = [], {}, {}
 
     def type_of(rel: str, context: str, text: str) -> list[Class] | str | None:
         """The classes a type's text names in a file's class `context`, OUTSIDE, or None (unknown): by Java's scopes,
         each enclosing class's member classes (its own, then those it inherits from the host), the file's classes, its
         single-type imports, its package, its on-demand imports."""
         key = (rel, context, text)
-        if key in types:
-            return types[key]
+        if key in known:
+            return known[key]
         if key in resolving:
             cuts.append(key)
             return None
@@ -448,7 +454,7 @@ def resolve(project, files: list) -> callable:
             resolving.discard(key)
         cuts[start:] = [c for c in cuts[start:] if c != key]
         if len(cuts) == start:
-            types[key] = found
+            known[key] = found
         return found
 
     def located(rel: str, context: str, text: str) -> list[Class] | str | None:
@@ -494,8 +500,8 @@ def resolve(project, files: list) -> callable:
 
     def supertypes(key: tuple[str, str]) -> tuple[list, list]:
         """A class's supertypes, resolved: (its `extends`, its `implements`), each a Class, OUTSIDE or None."""
-        if key in above:
-            return above[key]
+        if key in known_above:
+            return known_above[key]
         rel, whole = key
         context = whole.rsplit(".", 1)[0] if "." in whole else ""
         levels, start = ([], []), len(cuts)
@@ -503,7 +509,7 @@ def resolve(project, files: list) -> callable:
             t = type_of(rel, context, text) if context else type_of(rel, whole, text)
             levels[0 if extends else 1].append(nearest(rel, t) if isinstance(t, list) else t)
         if len(cuts) == start:
-            above[key] = levels
+            known_above[key] = levels
         return levels
 
     walking = set()
@@ -602,7 +608,7 @@ def resolve(project, files: list) -> callable:
             if len(above) != 1 or above[0] is None:
                 return None
             return verdict(above[0] if above[0] == OUTSIDE else walk((above[0].rel, above[0].whole), u.name))
-        t = value((rel, u.line, u.name, u.text))
+        t = received((rel, u.line, u.name, u.text))
         if t is not None and t[0] == "instance":  # T-0181: a value of a known type
             return ([], "external") if t[1] == OUTSIDE else verdict(walk((t[1].rel, t[1].whole), u.name))
         if q is None or not QUALIFIER.fullmatch(q):  # a class's name or path, else left to the name
@@ -612,13 +618,13 @@ def resolve(project, files: list) -> callable:
             return None
         return sent(rel, context, q, u.name)
 
-    def value(key: tuple) -> tuple | None:
+    def received(key: tuple) -> tuple | None:
         """A send's receiver's type: ("instance", a Class or OUTSIDE), ("static", a Class), or None (unknown)."""
         return evaluate(receivers.get(key))
 
     @functools.cache
     def evaluate(e: tuple | None) -> tuple | None:
-        """An `Expr`'s type (`Read`), as `value`'s."""
+        """An `Expr`'s type (`Read`), as `received`'s."""
         if e is None or e == SELF:
             return None
         if e[0] == "outside":
@@ -659,7 +665,9 @@ def resolve(project, files: list) -> callable:
             return ("static", nested) if on[0] == "static" and r is NONE and nested else None
         _, rel, context, on, q, name = e  # a call: its target's return type
         if on is None:
-            settled, receiver = bare(rel, context, name), classes.get((rel, context))
+            # shortcut: a bare call's self type is unread (its method may be an outer class's, a static import's);
+            # to give it the class the method was found from if a host's builders are called so.
+            settled, receiver = bare(rel, context, name), None
         else:
             receiver = evaluate(on)
             if receiver is None or receiver[1] == OUTSIDE:  # a method outside the host: its type unread

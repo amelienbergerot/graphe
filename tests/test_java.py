@@ -365,6 +365,14 @@ def test_a_send_on_a_call_s_result_is_linked_by_its_declared_return_type(tmp_pat
                 public <T> T cast() { return null; }
             }
             """,
+        "p/Order.java": """\
+            package p;
+
+            public class Order {
+                public static <T extends Comparable<? super T>> T max(T a, T b) { return a; }
+                public <E extends Enum<E>> E pick() { return null; }
+            }
+            """,
         "p/Tree.java": """\
             package p;
 
@@ -399,6 +407,8 @@ def test_a_send_on_a_call_s_result_is_linked_by_its_declared_return_type(tmp_pat
             class Case extends TestCase {
                 void t() {
                     Graph.directed().build();
+                    Order.max(null, null).build();
+                    new Order().pick().build();
                 }
             }
             """,
@@ -412,7 +422,10 @@ def test_a_send_on_a_call_s_result_is_linked_by_its_declared_return_type(tmp_pat
     assert calls[(user, "p_tree_java_tree_grow")] == "INFERRED"
     assert named[12, "grow"] == named[13, "grow"] == "ours?"
     assert named[14, "build"] == "ours"  # a chain longer than a site's text (60 characters)
-    assert _named(java, "p/Case.java")[7, "build"] == "ours"  # a class's name, in a class that extends junit's
+    case = _named(java, "p/Case.java")
+    assert case[7, "build"] == "ours"  # a class's name, in a class that extends junit's
+    # a type parameter bound by itself but not by its class (`Comparable<? super T>`, `Enum<E>`) is no self type
+    assert case[8, "build"] == case[9, "build"] == "common"  # left to the name
     # the receivers read over processes, past the generic reader's threshold (ADR 0005): the same contribution
     monkeypatch.setattr(generic, "SPLIT_BYTES", 0)
     assert READERS["java"](project) == java

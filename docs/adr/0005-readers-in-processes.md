@@ -25,6 +25,8 @@ A reader that raises in a worker stops the build once the readers still running 
 
 Amended by T-0118 (2026-12-03): the Go reader, dedicated since, splits the same way: from `SPLIT_BYTES`, its files parsed over a pool of its own, 8 workers, each returning a file's definitions, uses, package, imports and aliases by value; the parent resolves them once all are known, as the generic reader links (gitea's 3199 files).
 
+Amended by T-0181 (2026-12-17): the Java reader reads its receivers' types (ADR 0003) from each Java file's tree once the generic reader has read the JVM family, so from `SPLIT_BYTES` of Java it opens a pool of its own, 8 workers, each returning a file's fields, return types and receivers by value; the parent resolves them once all are known. On guava's 3254 files, 15 s in one process, 2.9 s over the pool, a loaded machine. Parsing each file once for both, in the generic reader's workers, was set aside: the generic reader would carry a dedicated reader's data.
+
 ## Options set aside
 
 - Threads: the GIL, measured above.

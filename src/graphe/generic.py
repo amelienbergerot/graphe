@@ -116,6 +116,9 @@ class Definition(NamedTuple):
     arity: int | None = None
 
 
+TEXT = 60  # a call's or a send's text is cut there (the Java reader finds a send's receiver by it, T-0181)
+
+
 class Use(NamedTuple):
     kind: str  # call, send, reference; dispatches: from an action without a body (owner) to the next one (name)
     name: str  # the bare name used
@@ -898,7 +901,7 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
             heir = (receiver.text.decode("utf-8", "replace") if receiver is not None else
                     owner.name if owner and owner.kind == "class" else None) if base else None
             used = re.sub(r"\s+", "", used)  # a reference's whole path, which T-0140 reads (`a.b.C`), else 60 characters
-            uses.append(Use(role, name, line, owner, used if role == "reference" else used[:60],
+            uses.append(Use(role, name, line, owner, used if role == "reference" else used[:TEXT],
                             last[1] if last else None, heir, None if role == "reference" else _arguments(node)))
             continue
         if role == "action" and stack:
