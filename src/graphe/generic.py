@@ -116,6 +116,9 @@ class Definition(NamedTuple):
     arity: int | None = None
 
 
+TEXT = 60  # a call's or a send's text is cut there (the Java reader finds a send's receiver by it, T-0181)
+
+
 class Use(NamedTuple):
     kind: str  # call, send, reference; dispatches: from an action without a body (owner) to the next one (name)
     name: str  # the bare name used
@@ -629,10 +632,12 @@ KOTLIN = Language("kotlin", {".kt": (tree_sitter.Language(tree_sitter_kotlin.lan
 # `start`, `of` and `remove` silence 16 of libsignal's Kotlin sends to its own; out, Java's `List.of` would be linked to
 # Kotlin's `BadgeVisibility.of` (35 sends) and 501 of protobuf's sends made ambiguous; to give each grammar its own list
 # if a host's Kotlin loses more. Kotlin's standard types are no reference (T-0108, by its imports since T-0140; a
-# Java file's references are still by name, its `import` unread, its package read for Kotlin's). shortcut: a Java
-# send to a library is linked to a Kotlin definition so named (protobuf's generated `Any.unpack(X.class)` to its Kotlin
-# `ProtoAny.unpack`, 3 links, 8 sites; Kotlin's `"s".toByteArray()` would be to a host's single Java `toByteArray`); to
-# read the receiver's type (BACKLOG.md), if a host's `callers` suffer.
+# Java file's references are still by name, its `import` unread, its package read for Kotlin's). A Java send on a value
+# of a type outside the host is `external` by the Java reader when it reads the type (T-0181: moshi's `reader.getPath()`
+# no longer to a Kotlin namesake; protobuf's `container.getValue().unpack()`, on a generated message, still is, T-0139).
+# shortcut: a Kotlin send to a library is still linked to a Java definition so
+# named (`"s".toByteArray()` would be to a host's single Java `toByteArray`); to read Kotlin's receivers (T-0141) if a
+# host's `callers` suffer.
 JVM = Language("java", {**JAVA.grammars, **KOTLIN.grammars}, JAVA.common | KOTLIN.common, erased=KOTLIN.erased)
 
 
@@ -897,7 +902,7 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
             heir = (receiver.text.decode("utf-8", "replace") if receiver is not None else
                     owner.name if owner and owner.kind == "class" else None) if base else None
             used = re.sub(r"\s+", "", used)  # a reference's whole path, which T-0140 reads (`a.b.C`), else 60 characters
-            uses.append(Use(role, name, line, owner, used if role == "reference" else used[:60],
+            uses.append(Use(role, name, line, owner, used if role == "reference" else used[:TEXT],
                             last[1] if last else None, heir, None if role == "reference" else _arguments(node)))
             continue
         if role == "action" and stack:
