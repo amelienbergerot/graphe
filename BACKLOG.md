@@ -10,6 +10,13 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 ## Open
 
+- **A name written as the code writes it, `module.function`, finds no node.** (graphe, 2026-12-17)
+  For T-0181, `graphe explain generic.contribute` answered "no node", and
+  `graphe search generic.contribute` 0 nodes, where `contribute` lists six
+  and `src/graphe/generic.py::contribute` is the one; read by hand in
+  generic.py instead. Taking `a.b` as a node `b` whose file or class is `a`
+  (`generic.py`'s `contribute`) would have answered at once.
+
 - **Whether the graph makes an agent's work better is not measured.** [T-0156, T-0175]
   (graphe, a review the user passed on, 2026-12-08) README compares one `explain` with
   one grep; `scripts/agent_usage.py` (T-0123) counts how agents consult
