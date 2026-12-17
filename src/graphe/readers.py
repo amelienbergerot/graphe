@@ -9,7 +9,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from graphe import generic, go, godot, js, python
+from graphe import generic, go, godot, java, js, python
 from graphe import root as graphe_root
 from graphe.root import ROOT
 
@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 READERS = {"python": python.contribute, "godot": godot.contribute, "js": js.contribute,
            "go": go.contribute,
            "rust": functools.partial(generic.contribute, generic.RUST),
-           "java": functools.partial(generic.contribute, generic.JVM),
+           "java": java.contribute,
            "c": functools.partial(generic.contribute, generic.C),
            "csharp": functools.partial(generic.contribute, generic.CSHARP),
            "ruby": functools.partial(generic.contribute, generic.RUBY),

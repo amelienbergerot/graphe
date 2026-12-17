@@ -1042,9 +1042,12 @@ def _seen(uses: list[Use], named_in: dict[str, set[str]], paths: set[str]) -> li
     return kept
 
 
-def contribute(language: Language, project) -> dict:
+def contribute(language: Language, project, resolve=None) -> dict:
     """The contribution of one language (docs/contribution.md): only its own definitions are linked. A host without
-    its files contributes nothing, not even an empty coverage."""
+    its files contributes nothing, not even an empty coverage. `resolve`, a dedicated reader's (the Java reader's,
+    T-0180), is given the project and the files read, `(rel, file id, held, uses)`, and returns what settles a call or
+    a send for sure: `(rel, use)` -> `(targets, verdict)`, `external` with no target or `ours` with one, or None
+    to leave it to the name, as below."""
     paths = sorted({p for suffix in language.grammars for p in project.files(suffix)})
     if not paths:
         return {}
@@ -1209,6 +1212,7 @@ def contribute(language: Language, project) -> dict:
                     if len(targets) == 1 and targets[0] not in overrides[i]:
                         overrides[i].add(targets[0])
                         link(i, targets[0], "overrides", rel, d.line, sure=False)
+    settle = resolve(project, files) if resolve else None
     for rel, fid, held, uses in files:
         actions = {d.name: i for d, i in held.items() if d.kind == "action"}
         for u in uses:
@@ -1224,10 +1228,16 @@ def contribute(language: Language, project) -> dict:
             # as before (a static method `C` inherits).
             # shortcut: no imports, so a library's type named like a declared one is taken for it (std's `Duration`,
             # libsignal's own `struct Duration`: about 42 of 50 `Duration::from_millis`), a variable so named too; to
-            # read Rust's `use` and Java's `import` if a host's `callers` suffer.
+            # read Rust's `use` if a host's `callers` suffer (Java's `import` is the Java reader's, T-0180).
             qualifier = fold(u.qualifier or "")
             named = methods.get((qualifier, fold(u.name)), []) if qualifier in declared else []
-            if u.kind != "reference":
+            settled = settle(rel, u) if settle and u.kind != "reference" else None
+            if settled is not None:
+                ours, verdict = settled
+                sites.append({"verdict": verdict, "file": rel, "line": u.line, "name": u.name, "text": u.text})
+                if verdict != "ours":
+                    continue
+            elif u.kind != "reference":
                 if language.apart:
                     ours = [t for t in ours if (t in functions) == (u.kind == "call")]
                 if u.kind == "send":
@@ -1262,5 +1272,6 @@ def contribute(language: Language, project) -> dict:
                 fits = [o for o, a in groups[target] if a == u.arity]
                 target = fits[0] if len(fits) == 1 else target
             if target and target != owner:
-                link(owner, target, "calls" if u.kind != "reference" else "references", rel, u.line, sure=False)
+                link(owner, target, "calls" if u.kind != "reference" else "references", rel, u.line,
+                     sure=settled is not None)
     return {"nodes": nodes, "links": links, "sites": sites, "generated": marked, "skipped": skipped}
