@@ -353,6 +353,14 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Settled by T-0181 (#245) when it lands (T-0179, 2026-12-16): a Java
   receiver of a type outside the host is `external`, one of a host type
   without the method gets no link. T-0139 `needs-info` until then.
+  T-0181 (2026-12-17): moshi's 260 `reader.getPath()` and its other
+  Kotlin properties (269 sites), libsignal's (`bundle.getRegistrationId()`),
+  okio's `channel.position()` are `external`; Java-to-Kotlin pairs moshi
+  280 -> 937, none false in those read. Protobuf's own case is not
+  settled: `container.getValue().unpack(X.class)` starts from `TestAny`,
+  a message generated at build time, absent from the repository, so
+  `getValue()`'s type is unread and the send still goes by name to
+  `ProtoAny.unpack` (3 pairs, 8 sites, unchanged).
 - **A Kotlin extension function of one name on several types is
   ambiguous.** [T-0141] (libsignal, sample host, 2026-11-19, T-0038) Its 40
   `this.toFfiArgType()` (generated test code: `fun MyTestEnum.Unit.toFfiArgType()`
@@ -495,6 +503,13 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   alone raise guava's recall from 17% to 49% (26/53), precision 100%;
   whether T-0179's trigger fires (30 points, T-0180 and T-0181
   together) is T-0181's closing comment to say.
+  T-0181 (2026-12-17): the receiver's type raises it to 94% (50/53),
+  precision 100%: 17% -> 94%, 77 points, the trigger fires (tokio joins
+  the benchmark, Rust follows; Kotlin behind its own labelled host). The
+  3 missed are in files that do not parse (`Preconditions.java`,
+  `EqualsTester.java`). Django's graph is identical, so the hook's hint on
+  T-0175's 17 edited nodes is unchanged (tests named for 4): the 13 are
+  Python's to sort by cause, as above.
 
 ## Settled
 

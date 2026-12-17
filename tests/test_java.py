@@ -257,6 +257,261 @@ def test_a_class_whose_file_does_not_parse_is_no_outside_one(tmp_path: Path):
     assert _verdicts(READERS["java"](project))["p/User.java:4"] == "ours?"
 
 
+def _named(contribution: dict, rel: str) -> dict[tuple[int, str], str]:
+    """A file's sites' verdicts by their line and name: a line may hold several (a chain)."""
+    return {(s["line"], s["name"]): s["verdict"] for s in contribution["sites"] if s["file"] == rel}
+
+
+def test_a_send_on_a_variable_is_linked_by_its_declared_type(tmp_path: Path):
+    """T-0181: `x.f()` by the declared type of `x`, a local, a parameter, a field (its own class's, or inherited from a
+    host class), `this.x`; `f` on that type or up its chain, sure. A namesake elsewhere never wins, a type outside the
+    host (`String`, `java.util.List`) is `external`, a type parameter is left to the name."""
+    project = Project(tmp_path, {
+        "p/Shape.java": """\
+            package p;
+
+            public abstract class Shape {
+                public abstract double area();
+                public void draw() {}
+            }
+            """,
+        "p/Circle.java": """\
+            package p;
+
+            public class Circle extends Shape {
+                public double area() { return 1; }
+            }
+            """,
+        "p/Square.java": """\
+            package p;
+
+            public class Square extends Shape {
+                public double area() { return 2; }
+                public void length() {}
+                public void fill() {}
+            }
+            """,
+        "p/Holder.java": """\
+            package p;
+
+            public class Holder {
+                protected Circle held;
+            }
+            """,
+        "p/User.java": """\
+            package p;
+
+            import java.util.List;
+
+            class User<T> extends Holder {
+                private Square square;
+                void u(Circle c, String s, List<Square> all, T t) {
+                    Shape shape = c;
+                    shape.area();
+                    c.draw();
+                    square.area();
+                    this.square.area();
+                    held.area();
+                    s.length();
+                    all.size();
+                    t.fill();
+                    {
+                        Circle x = c;
+                        x.area();
+                    }
+                    {
+                        Square x = square;
+                        x.area();
+                    }
+                }
+            }
+            """,
+    })
+    java = READERS["java"](project)
+    calls, named = _calls(java), _named(java, "p/User.java")
+    user = "p_user_java_user_u"
+    assert calls[(user, "p_shape_java_abstract_shape_area")] == "EXTRACTED"
+    assert calls[(user, "p_shape_java_shape_draw")] == "EXTRACTED"
+    assert calls[(user, "p_square_java_square_area")] == "EXTRACTED"
+    assert calls[(user, "p_circle_java_circle_area")] == "EXTRACTED"
+    assert (user, "p_square_java_square_length") not in calls
+    assert [named[site] for site in ((9, "area"), (11, "area"), (12, "area"), (13, "area"), (14, "length"),
+                                     (15, "size"), (19, "area"), (23, "area"))] == \
+        ["ours", "ours", "ours", "ours", "external", "external", "ours", "ours"]
+    assert calls[(user, "p_square_java_square_fill")] == "INFERRED"  # a type parameter's: by name, as before
+
+
+def test_a_send_on_a_call_s_result_is_linked_by_its_declared_return_type(tmp_path: Path, monkeypatch):
+    """T-0181: a chain by each call's declared return type, a builder's self type `B` (`B extends Builder<B>`) the
+    receiver's; a static call's, a field's (`Graph.directed()`, `Holder.INSTANCE`), `var`'s. A method outside the
+    host (`List.get`) or returning a type parameter leaves its result to the name."""
+    project = Project(tmp_path, {
+        "p/Builder.java": """\
+            package p;
+
+            public abstract class Builder<B extends Builder<B>> {
+                public B named(String n) { return null; }
+                public abstract Object build();
+            }
+            """,
+        "p/Graph.java": """\
+            package p;
+
+            public class Graph extends Builder<Graph> {
+                public static final Graph INSTANCE = null;
+                public static Graph directed() { return null; }
+                public Graph loops() { return this; }
+                public Object build() { return null; }
+                public <T> T cast() { return null; }
+            }
+            """,
+        "p/Tree.java": """\
+            package p;
+
+            public class Tree {
+                public Object build() { return null; }
+                public void grow() {}
+            }
+            """,
+        "p/User.java": """\
+            package p;
+
+            import java.util.List;
+
+            class User {
+                void u(List<Tree> trees) {
+                    Graph.directed().loops().build();
+                    new Graph().named("a").build();
+                    Graph.INSTANCE.loops();
+                    var g = Graph.directed();
+                    g.build();
+                    trees.get(0).grow();
+                    Graph.directed().cast().grow();
+                    new Graph().loops().loops().loops().loops().loops().loops().build();
+                }
+            }
+            """,
+        "p/Case.java": """\
+            package p;
+
+            import junit.framework.TestCase;
+
+            class Case extends TestCase {
+                void t() {
+                    Graph.directed().build();
+                }
+            }
+            """,
+    })
+    java = READERS["java"](project)
+    calls, named = _calls(java), _named(java, "p/User.java")
+    user = "p_user_java_user_u"
+    assert calls[(user, "p_graph_java_graph_build")] == "EXTRACTED"
+    assert (user, "p_tree_java_tree_build") not in calls
+    assert [named[site] for site in ((7, "build"), (8, "build"), (9, "loops"), (11, "build"))] == ["ours"] * 4
+    assert calls[(user, "p_tree_java_tree_grow")] == "INFERRED"
+    assert named[12, "grow"] == named[13, "grow"] == "ours?"
+    assert named[14, "build"] == "ours"  # a chain longer than a site's text (60 characters)
+    assert _named(java, "p/Case.java")[7, "build"] == "ours"  # a class's name, in a class that extends junit's
+    # the receivers read over processes, past the generic reader's threshold (ADR 0005): the same contribution
+    monkeypatch.setattr(generic, "SPLIT_BYTES", 0)
+    assert READERS["java"](project) == java
+
+
+def test_a_java_send_reaches_a_kotlin_class_by_its_receiver_s_type(tmp_path: Path):
+    """T-0181: a receiver of a Kotlin class of the host goes to its method, or one up its chain; a Kotlin property
+    (moshi's `reader.getPath()`, `JsonReader.path`) has no node, so no link, never the namesake by name; a library's
+    type (protobuf's `Any`, T-0139) is `external`, never Kotlin's `ProtoAny.unpack`."""
+    project = Project(tmp_path, {
+        "m/JsonReader.kt": """\
+            package m
+
+            abstract class JsonReader : Closeable {
+                val path: String = ""
+                fun peek(): Int = 0
+            }
+            """,
+        "m/BufferedReader.kt": """\
+            package m
+
+            class BufferedReader : JsonReader() {
+                fun skip() {}
+            }
+            """,
+        "m/JsonScope.kt": """\
+            package m
+
+            object JsonScope {
+                fun getPath(): String = ""
+            }
+            """,
+        "m/ProtoAny.kt": """\
+            package m
+
+            class ProtoAny {
+                fun unpack() {}
+            }
+            """,
+        "m/Adapter.java": """\
+            package m;
+
+            import com.google.protobuf.Any;
+
+            class Adapter {
+                void read(JsonReader reader, BufferedReader buffered, Any any) {
+                    reader.peek();
+                    reader.getPath();
+                    buffered.peek();
+                    any.unpack();
+                }
+            }
+            """,
+    })
+    java = READERS["java"](project)
+    calls, named = _calls(java), _named(java, "m/Adapter.java")
+    adapter = "m_adapter_java_adapter_read"
+    assert calls[(adapter, "m_jsonreader_kt_jsonreader_peek")] == "EXTRACTED"
+    assert (adapter, "m_jsonscope_kt_jsonscope_getpath") not in calls
+    assert (adapter, "m_protoany_kt_protoany_unpack") not in calls
+    assert [named[site] for site in ((7, "peek"), (8, "getPath"), (9, "peek"), (10, "unpack"))] == \
+        ["ours", "external", "ours", "external"]
+
+
+def test_a_class_s_supertypes_do_not_depend_on_the_order_its_types_are_read(tmp_path: Path):
+    """Review of T-0181 (guava's `ForwardingNavigableSet`): a return type read in a class, named like one of its own
+    supertypes (`NavigableSet`), while that class's supertypes are resolved, leaves them whole: the bare call to a
+    statically imported `pollNext()` up a chain that reaches `java.util`'s `NavigableSet` is still linked."""
+    project = Project(tmp_path, {
+        "p/Iterators.java": """\
+            package p;
+
+            public class Iterators {
+                public static Object pollNext(Object o) { return o; }
+            }
+            """,
+        "p/Forwarding.java": """\
+            package p;
+
+            public abstract class Forwarding {}
+            """,
+        "p/ForwardingSet.java": """\
+            package p;
+
+            import static p.Iterators.pollNext;
+
+            import java.util.NavigableSet;
+
+            public abstract class ForwardingSet extends Forwarding implements NavigableSet {
+                public NavigableSet descending() { return null; }
+                void use() { descending().size(); }
+                Object first() { return pollNext(null); }
+            }
+            """,
+    })
+    calls = _calls(READERS["java"](project))
+    assert calls[("p_forwardingset_java_forwardingset_first", "p_iterators_java_iterators_pollnext")] == "EXTRACTED"
+
+
 def test_java_s_own_scoping_shadows_what_an_outer_class_or_the_package_declares(tmp_path: Path):
     """Review of T-0180: an inner class's `toString()` is its own `Object`'s, not its outer class's override; a
     supertype's nested class shadows the package's namesake; a single-type import of a host class the reader does not
