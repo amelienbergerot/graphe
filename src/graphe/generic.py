@@ -633,8 +633,9 @@ KOTLIN = Language("kotlin", {".kt": (tree_sitter.Language(tree_sitter_kotlin.lan
 # Kotlin's `BadgeVisibility.of` (35 sends) and 501 of protobuf's sends made ambiguous; to give each grammar its own list
 # if a host's Kotlin loses more. Kotlin's standard types are no reference (T-0108, by its imports since T-0140; a
 # Java file's references are still by name, its `import` unread, its package read for Kotlin's). A Java send on a value
-# of a type outside the host is `external` by the Java reader (T-0181, T-0139: protobuf's `any.unpack(X.class)` no
-# longer to Kotlin's `ProtoAny.unpack`). shortcut: a Kotlin send to a library is still linked to a Java definition so
+# of a type outside the host is `external` by the Java reader when it reads the type (T-0181: moshi's `reader.getPath()`
+# no longer to a Kotlin namesake; protobuf's `container.getValue().unpack()`, on a generated message, still is, T-0139).
+# shortcut: a Kotlin send to a library is still linked to a Java definition so
 # named (`"s".toByteArray()` would be to a host's single Java `toByteArray`); to read Kotlin's receivers (T-0141) if a
 # host's `callers` suffer.
 JVM = Language("java", {**JAVA.grammars, **KOTLIN.grammars}, JAVA.common | KOTLIN.common, erased=KOTLIN.erased)
