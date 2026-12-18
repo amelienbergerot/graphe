@@ -19,7 +19,7 @@ reader makes them (`generic.RUST`), and, before the name decides, a Rust call se
   value (`T::new()`, `T { .. }`, a function's or a method's declared return type, `?`, `.unwrap()`, `.expect()`,
   `.await` of an `async fn`, a tuple's element `let (a, b) = ..`, `Arc::new(x)`, an `Option`'s `.take()`), a struct's
   field (`self.io`), through `&`, `Box`, `Arc`, `Rc` and `Pin`; a type outside the host (std's, a primitive's, an
-  `Option`'s or a `Result`'s own method) is `external`, unless a host trait's `impl` for a type outside the host has
+  `Option`'s or a `Result`'s own method) is `external`, unless a trait's `impl` in the host for a type outside it has
   the method (`impl Ext for Result<..>`), and so is a send of a name no method of the host bears (mockall's `.once()`
   beside a `fn once`), as a send never reaches a free function.
 
@@ -112,7 +112,7 @@ class Read(NamedTuple):
     uses: list  # (scope, names, the name it binds or "*")
     impls: list  # (scope, self Expr, trait names or None)
     methods: list  # (impl index, or ("trait", scope, name), name, line)
-    returns: dict  # line -> (return Expr, async)
+    returns: dict  # (line, name) -> (return Expr, async)
     fields: dict  # (scope, struct name) -> {field: Expr}
     sites: dict  # (line, name, text) -> ("local",), ("fn", rel, line), ("path", ctx, names), ("send", Expr, name)
     blankets: list  # (scope, trait names, [each bound's names, None if unread]): `impl<R: AsyncRead> Ext for R`
@@ -347,7 +347,8 @@ def _read(rel: str, source: bytes) -> Read:
             exits.extend([generics.pop, impl_now.pop, containers.pop])
         elif t in ("function_item", "function_signature_item"):
             name_node = node.child_by_field_name("name")
-            name, at = _text(name_node), line(name_node)
+            name = _text(name_node)
+            at = (line(name_node), name)  # a callable's key: two may start on one line (`fn a() {} fn b() {}`)
             place = containers[-1]
             if place[0] == "module":
                 items.append((tuple(scope), "fn", name, at, None))
@@ -546,15 +547,15 @@ def resolve(project, files: list) -> callable:
             reads = dict(zip(rels, pool.map(_read_file, [project.root] * len(rels), rels, chunksize=32), strict=True))
     else:
         reads = {rel: _read_file(project.root, rel) for rel in rels}
-    # a callable's id by the line of its name: an overload's, its group's (T-0157)
-    ids: dict[tuple[str, int], str] = {}
+    # a callable's id by the line and the name of its name: an overload's, its group's (T-0157)
+    ids: dict[tuple[str, tuple[int, str]], str] = {}
     for rel, _, held, _ in files:
         group = {(d.kind, d.name): i for d, i in held.items() if d.kind != "overload"}
         for d, i in held.items():
             if d.kind in ("function", "method", "abstract"):
-                ids.setdefault((rel, d.line), i)
+                ids.setdefault((rel, (d.line, d.name.rsplit(".", 1)[-1])), i)
             elif d.kind == "overload":
-                ids[rel, d.line] = group[d.of, d.name]
+                ids[rel, (d.line, d.name.rsplit(".", 1)[-1])] = group[d.of, d.name]
     on_disk = {p.relative_to(project.root).as_posix() for p in project.files(".rs")}
     crates = _crates(project, on_disk)
     roots = {r for c in crates for r in c.roots}
@@ -673,6 +674,8 @@ def resolve(project, files: list) -> callable:
         if crate is not None and name in crate.paths:  # a dependency on a crate of the host, renamed or not
             found = library_at.get(crate.paths[name])
             return (("module", (found, ())),) if found else None
+        if crate is not None and name in crate.outside - STD:  # `foo = "1"`, the registry's, though the host has a `foo`
+            return OUTSIDE
         if name in libraries:
             return (("module", (libraries[name], ())),)
         if name in PRELUDE or name in (crate.outside if crate is not None else STD):
@@ -865,7 +868,7 @@ def resolve(project, files: list) -> callable:
 
     implemented: dict[tuple, set] = defaultdict(set)  # a type's traits, as `identity` gives them
     blanket = []  # (a host trait, its bounds' identities)
-    foreign = set()  # the methods of a host trait's `impl` for a type outside the host, or of unknown type
+    foreign = set()  # the methods of an `impl` of a trait, in the host, for a type outside it or unknown
     for rel, r in reads.items():
         for scope, trait, needs in r.blankets:
             tr = identity((rel, scope), trait)

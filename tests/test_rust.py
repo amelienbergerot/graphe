@@ -276,20 +276,27 @@ def test_a_rust_dependency_on_the_host_and_its_trait_for_a_std_type(tmp_path: Pa
             pub trait Check { fn check_exceptions(self); }
             impl<T> Check for Result<T, ()> { fn check_exceptions(self) {} }
             fn t(r: Result<u8, ()>) { r.check_exceptions(); r.is_ok(); }
+            fn local() { trait A { fn f(self); fn g(self); } impl A for () { fn f(self) { self.g() } fn g(self) {} } }
             """,
         "shared/Cargo.toml": CARGO.format(name="shared-lib", dependencies=""),
         "shared/src/lib.rs": "pub fn help() {}\n",
         "testing/Cargo.toml": CARGO.format(
             name="testing", dependencies='current = { path = "../protocol", package = "libsignal-protocol" }\n'
-                                         'shared = { workspace = true }\n'),
+                                         'shared = { workspace = true }\nshared_lib = "1"\n'),
         "testing/src/lib.rs": """\
             pub use current::PreKeyBundle;
-            fn t() { PreKeyBundle::new(); shared::help(); }
+            fn t() { PreKeyBundle::new(); shared::help(); shared_lib::help(); one(); two(); }
+            pub fn one() {} pub fn two() {}
             """,
     })
     rust = READERS["rust"](project)
     calls = _calls(rust)
     assert calls[("testing_src_lib_rs_t", "protocol_src_lib_rs_prekeybundle_new")] == "EXTRACTED"
     assert calls[("testing_src_lib_rs_t", "shared_src_lib_rs_help")] == "EXTRACTED"
+    # two functions on one line each their own; `shared_lib = "1"` is the registry's, not the host's `shared-lib`
+    assert calls[("testing_src_lib_rs_t", "testing_src_lib_rs_two")] == "EXTRACTED"
+    assert calls[("testing_src_lib_rs_t", "testing_src_lib_rs_one")] == "EXTRACTED"
+    assert {s["verdict"] for s in rust["sites"] if s["text"] == "shared_lib::help"} == {"external"}
     verdicts = {s["text"]: s["verdict"] for s in rust["sites"] if s["file"] == "protocol/src/lib.rs"}
     assert verdicts["r.check_exceptions"] != "external" and verdicts["r.is_ok"] == "external"
+    assert verdicts["self.g"] != "external"  # tokio's `impl A for ()`, its trait local to a function
