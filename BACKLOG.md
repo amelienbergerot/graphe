@@ -256,6 +256,11 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   T-0120 answered "not now" (T-0179, 2026-12-16): if the Java reader
   raises guava's recall by 30 points or more, tokio joins the benchmark
   and T-0131 starts the Rust reader. `needs-info` until then.
+  T-0183 (2026-12-18): tokio joins the benchmark; the generic reader's
+  precision 87% (20/23), recall 35% (20/57). Of the 37 missed, 17 need the
+  receiver's type, 9 a definition inside a `cfg_*!` macro (no node), 7 a
+  path or a `use`, 4 a trait's dispatch; the 3 false, labelled `outside`
+  (`x.checked_add()` on a `usize`, `Box::pin`), the type or the path too.
 - **A document's name loses its link when another language defines it too.** [T-0134]
   (protobuf, sample host, 2026-11-19, T-0034) The C/C++ definitions made 21
   `names` links of its documents (`cmake/README.md`, `docs/design/editions/*.md`) ambiguous (`has_presence`,

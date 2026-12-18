@@ -36,6 +36,13 @@ def test_java_calls_are_method_invocations_not_constructions():
     assert sorted(_drawn("A.java", text)) == [(4, "g"), (5, "h"), (5, "k")]
 
 
+def test_rust_calls_are_call_expressions_a_chain_by_its_name_s_line_a_macro_no_site():
+    text = "fn f() {\n    g(1);\n    a::b::h::<u8>(x\n        .\n        m());\n    println!(\"{}\", k());\n    x.n::<T>();\n}\n"
+    sites = accuracy.calls_in("src/a.rs", text)
+    assert sorted((s["line"], s["callee"]) for s in sites) == [(2, "g"), (3, "h"), (5, "m"), (7, "n")]
+    assert next(s for s in sites if s["callee"] == "m")["start"] == 3
+
+
 def test_a_labeller_s_answer_is_the_last_json_block_of_its_reply():
     reply = 'Reading...\n```json\n[{"site": "a.py:3:5", "target": "b.py:10", "reason": "imported", "needed": "name"}, ' \
             '{"site": "a.py:4:1", "target": "outside", "reason": "os.path", "needed": "name"}]\n```\n'
