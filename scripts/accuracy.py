@@ -4,15 +4,18 @@
     uv run python scripts/accuracy.py label [HOST ...] [--batch 8] [--jobs 4]
     uv run python scripts/accuracy.py score [HOST ...] [--graphs DIR]
 
-`draw` finds the call expressions of a host's files (Python's `ast`, tree-sitter's Go and Java grammars, none of
+`draw` finds the call expressions of a host's files (Python's `ast`, tree-sitter's Go, Java and Rust grammars, none of
 graphe's readers, so a call a reader misses can be drawn) and draws N at random into `tests/accuracy/<host>.jsonl`.
 `label` asks an agent, graphe out of its reach, the definition each site really reaches (`tests/accuracy/prompt.md`):
 `claude -p` in a fresh, empty `CLAUDE_CONFIG_DIR` (only the credentials copied in), in the host's clone, its tools
 Read, Grep and Glob, the host's `graphe/` folder denied. `score` maps each label to the graph's node by its range and
 gives precision and recall per confidence, `INFERRED` split by narrowing and unique name, `dynamic` sites apart.
 A site is a call expression of the grammar: Python's `ast.Call` (a class called too, which graphe links by `uses`),
-Go's `call_expression`, Java's `method_invocation` (`new C()` and `super()` are constructions, graphe's `references`).
+Go's `call_expression`, Java's `method_invocation` (`new C()` and `super()` are constructions, graphe's `references`),
+Rust's `call_expression` (`f(x)`, `a::b::f(x)`, `f::<T>(x)`, `x.f()`; a tuple struct or variant built, `Foo(x)`, too).
 shortcut: Go's `F[T](x)` parses as a conversion and is not drawn; to draw it if a grammar tells it apart.
+shortcut: Rust's macro invocation `m!(..)` is not drawn, nor a call in its arguments or in an item it wraps
+(`cfg_rt! { .. }`): the grammar keeps them as tokens; to draw them if a reader expands macros.
 The hosts are the clones of `scripts/sample_hosts.py` (`hosts` beside this repository), at their pinned commit.
 Not in CI: the hosts are outside the repository.
 """
@@ -36,10 +39,12 @@ from pathlib import Path
 import tree_sitter
 import tree_sitter_go
 import tree_sitter_java
+import tree_sitter_rust
 
 PARSERS = {"go": tree_sitter.Parser(tree_sitter.Language(tree_sitter_go.language())),
-           "java": tree_sitter.Parser(tree_sitter.Language(tree_sitter_java.language()))}
-LANGUAGES = {"django": ".py", "gitea": ".go", "guava": ".java"}
+           "java": tree_sitter.Parser(tree_sitter.Language(tree_sitter_java.language())),
+           "rs": tree_sitter.Parser(tree_sitter.Language(tree_sitter_rust.language()))}
+LANGUAGES = {"django": ".py", "gitea": ".go", "guava": ".java", "tokio": ".rs"}
 REPO = Path(__file__).resolve().parent.parent
 HERE = REPO / "tests" / "accuracy"
 PROMPT = HERE / "prompt.md"
@@ -56,9 +61,13 @@ def calls_in(rel: str, text: str) -> list[dict]:
         while stack:
             node = stack.pop()
             stack.extend(node.children)
-            if node.type == "call_expression":  # Go
+            if node.type == "call_expression":  # Go, Rust
                 function = node.child_by_field_name("function")
-                name = function.child_by_field_name("field") if function.type == "selector_expression" else \
+                if function.type == "generic_function":  # Rust's `f::<T>(x)`, `x.f::<T>()`
+                    function = function.child_by_field_name("function")
+                name = function.child_by_field_name("field") if function.type in (
+                    "selector_expression", "field_expression") else \
+                    function.child_by_field_name("name") if function.type == "scoped_identifier" else \
                     function if function.type == "identifier" else None
             elif node.type == "method_invocation":  # Java; `new C()` and `super()` are constructions, not calls
                 name = node.child_by_field_name("name")
