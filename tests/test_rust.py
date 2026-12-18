@@ -28,6 +28,7 @@ def test_a_rust_path_goes_through_its_modules_and_uses(tmp_path: Path):
             pub mod kem;
             pub mod ecc;
             mod time;
+            mod user;
             pub use ecc::Key;
             """,
         "src/kem/mod.rs": """\
@@ -195,3 +196,100 @@ def test_a_rust_macros_items_are_read_at_their_place(tmp_path: Path):
     calls = _calls(rust)
     assert calls[("src_lib_rs_t", "src_task_rs_spawn")] == "EXTRACTED"
     assert calls[("src_lib_rs_t", "src_lib_rs_handle_id")] == "EXTRACTED"
+
+
+def test_a_rust_trait_s_blanket_impl_and_a_test_crate_s_modules(tmp_path: Path):
+    """tokio: `file.read()` reaches `AsyncReadExt::read` through `impl<R: AsyncRead + ?Sized> AsyncReadExt for R`,
+    as `File` implements `AsyncRead` (a `where` bound and a std trait's too); `Arc::new(x)` and `Option::take()` keep
+    their value's type; a turbofish call `channel::<u8>()` is one; a test file's sibling is no module of it unless it
+    declares it (`mod support;`), and a glob `use tokio_test::*` brings that crate's `pub mod task`."""
+    project = Project(tmp_path, {
+        "Cargo.toml": CARGO.format(name="rt", dependencies='futures-core = "0.3"\n'),
+        "src/lib.rs": """\
+            pub mod io;
+            pub mod stream;
+            pub fn channel<T>() -> io::File { io::File }
+            """,
+        "src/io.rs": """\
+            pub trait AsyncRead {}
+            pub trait AsyncReadExt { fn read(&mut self) {} }
+            impl<R: AsyncRead + ?Sized> AsyncReadExt for R {}
+            pub struct File;
+            impl AsyncRead for File {}
+            pub struct Pipe;
+            """,
+        "src/stream.rs": """\
+            pub use futures_core::Stream;
+            pub trait StreamExt { fn skip(self) {} }
+            impl<St> StreamExt for St where St: Stream {}
+            pub struct Iter;
+            impl Stream for Iter {}
+            pub struct Other;
+            fn t(i: Iter) { i.skip(); }
+            fn u(o: Other) { o.skip(); }
+            """,
+        "tests/fs.rs": """\
+            use std::sync::Arc;
+            use rt::io::{File, Pipe};
+            use tokio_test::*;
+            mod support;
+
+            fn t(mut f: File, p: Pipe, mut slot: Option<File>) {
+                f.read();
+                p.read();
+                Arc::new(rt::channel::<u8>()).read();
+                slot.take().unwrap().read();
+                task::spawn();
+                support::help();
+                other::nothing();
+            }
+            """,
+        "tests/support.rs": "pub fn help() {}\n",
+        "tests/other.rs": "pub fn nothing() {}\n",
+        "tokio-test/Cargo.toml": CARGO.format(name="tokio-test", dependencies=""),
+        "tokio-test/src/lib.rs": "pub mod task;\n",
+        "tokio-test/src/task.rs": "pub fn spawn() {}\n",
+    })
+    rust = READERS["rust"](project)
+    calls = _calls(rust)
+    read = "src_io_rs_asyncreadext_read"
+    # `other::nothing()`: `other` is no module of `fs.rs`, so its name decides, as before
+    assert {t for (s, t), c in calls.items() if s == "tests_fs_rs_t" and c == "EXTRACTED"} == {
+        read, "src_lib_rs_channel", "tokio_test_src_task_rs_spawn", "tests_support_rs_help"}
+    assert calls[("src_stream_rs_t", "src_stream_rs_streamext_skip")] == "EXTRACTED"
+    assert calls.get(("src_stream_rs_u", "src_stream_rs_streamext_skip")) != "EXTRACTED"
+    verdicts = {(s["file"], s["line"]): s["verdict"] for s in rust["sites"]}
+    assert verdicts["tests/fs.rs", 8] != "ours" and verdicts["tests/fs.rs", 13] != "ours"
+
+
+def test_a_rust_dependency_on_the_host_and_its_trait_for_a_std_type(tmp_path: Path):
+    """libsignal: `libsignal_protocol_current`, a renamed path dependency (`{ path = "..", package = .. }`), is the
+    host's crate, as one a workspace's `[workspace.dependencies]` names; a send on a `Result` of a method a host trait
+    implements for `Result` (`.check_exceptions()`) is left to the name, never `external`."""
+    project = Project(tmp_path, {
+        "Cargo.toml": '[workspace]\nmembers = ["protocol", "testing"]\n\n'
+                      '[workspace.dependencies]\nshared = { path = "shared", package = "shared-lib" }\n',
+        "protocol/Cargo.toml": CARGO.format(name="libsignal-protocol", dependencies=""),
+        "protocol/src/lib.rs": """\
+            pub struct PreKeyBundle;
+            impl PreKeyBundle { pub fn new() -> Self { PreKeyBundle } }
+            pub trait Check { fn check_exceptions(self); }
+            impl<T> Check for Result<T, ()> { fn check_exceptions(self) {} }
+            fn t(r: Result<u8, ()>) { r.check_exceptions(); r.is_ok(); }
+            """,
+        "shared/Cargo.toml": CARGO.format(name="shared-lib", dependencies=""),
+        "shared/src/lib.rs": "pub fn help() {}\n",
+        "testing/Cargo.toml": CARGO.format(
+            name="testing", dependencies='current = { path = "../protocol", package = "libsignal-protocol" }\n'
+                                         'shared = { workspace = true }\n'),
+        "testing/src/lib.rs": """\
+            pub use current::PreKeyBundle;
+            fn t() { PreKeyBundle::new(); shared::help(); }
+            """,
+    })
+    rust = READERS["rust"](project)
+    calls = _calls(rust)
+    assert calls[("testing_src_lib_rs_t", "protocol_src_lib_rs_prekeybundle_new")] == "EXTRACTED"
+    assert calls[("testing_src_lib_rs_t", "shared_src_lib_rs_help")] == "EXTRACTED"
+    verdicts = {s["text"]: s["verdict"] for s in rust["sites"] if s["file"] == "protocol/src/lib.rs"}
+    assert verdicts["r.check_exceptions"] != "external" and verdicts["r.is_ok"] == "external"

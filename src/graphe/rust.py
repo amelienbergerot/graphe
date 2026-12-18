@@ -4,22 +4,27 @@ reader makes them (`generic.RUST`), and, before the name decides, a Rust call se
 
 - a module is a file or an inline `mod`, its place in its crate read from the folders (`a/b.rs` and `a/b/mod.rs` are
   `a::b`, under the crate's root: `src/lib.rs`, `src/main.rs`, `src/bin/*.rs`, `tests/*.rs`, `benches/*.rs`,
-  `examples/*.rs`, the paths `Cargo.toml` gives), the workspace's crates by their `Cargo.toml` names;
+  `examples/*.rs`, the paths `Cargo.toml` gives, once a `mod b;` declares it), the workspace's crates by their
+  `Cargo.toml` names, a dependency on a path of the host by the name it is given (`current = { path = "..",
+  package = .. }`, `{ workspace = true }`);
 - a name in a module is its items (`fn`, `struct`, `enum`, `union`, `trait`, `type`, an inline `mod`, those a
   macro's `{ .. }` holds at an item's place: `cfg_rt! { .. }`), its `use`s and `pub use`s (a group, an alias, `self`),
   then its glob `use`s, then, first in a path, a crate of the workspace, a crate outside it (std, core, alloc, a
   dependency `Cargo.toml` names) or the prelude (`Box`, `Some`, `drop`, `u32`), which are `external`;
-- a path `a::b::f()` from its first name (`crate`, `self`, `super`, `Self`), a type's associated function `T::f()`
-  by its `impl`s, `f` of an `impl` of `T` (an inherent one first), else the default of a trait `T` implements;
+- a path `a::b::f()` from its first name (`crate`, `self`, `super`, `Self`), a turbofish `f::<T>()` as `f()`, a type's
+  associated function `T::f()` by its `impl`s, `f` of an `impl` of `T` (an inherent one first), else the default of a
+  trait `T` implements, else of a trait a blanket `impl<T: Bound> Tr for T` gives it (`AsyncReadExt` for an
+  `AsyncRead`);
 - a send `x.f()` by the type of `x`: `self` (its `impl`'s type), a parameter's or a local's declared type, a local's
   value (`T::new()`, `T { .. }`, a function's or a method's declared return type, `?`, `.unwrap()`, `.expect()`,
-  `.await` of an `async fn`, a tuple's element `let (a, b) = ..`), a struct's field (`self.io`), through `&`, `Box`,
-  `Arc`, `Rc` and `Pin`; a type outside the host (std's, a primitive's, an `Option`'s or a `Result`'s own method) is
-  `external`, and so is a send of a name no method of the host bears (mockall's `.once()` beside a `fn once`), as a
-  send never reaches a free function.
+  `.await` of an `async fn`, a tuple's element `let (a, b) = ..`, `Arc::new(x)`, an `Option`'s `.take()`), a struct's
+  field (`self.io`), through `&`, `Box`, `Arc`, `Rc` and `Pin`; a type outside the host (std's, a primitive's, an
+  `Option`'s or a `Result`'s own method) is `external`, unless a host trait's `impl` for a type outside the host has
+  the method (`impl Ext for Result<..>`), and so is a send of a name no method of the host bears (mockall's `.once()`
+  beside a `fn once`), as a send never reaches a free function.
 
-Anything else (a type parameter's value, a trait object's, a closure's parameter, a method a type gets from a derive,
-a blanket `impl` or `Deref`) is left to the generic reader's name, as before.
+Anything else (a type parameter's value, a trait object's, a closure's parameter, a method a type gets from a derive
+or `Deref`) is left to the generic reader's name, as before.
 shortcut: a type's whole path is resolved, its generic arguments read only for `Option`, `Result`, `Box`, `Arc`, `Rc`
 and `Pin`, which are known by their last name, a host's alias of them too (`io::Result<T>`); to resolve them if a
 host's own `Result` or `Arc` is no wrapper.
@@ -50,7 +55,7 @@ GRAMMAR = generic.RUST.grammars[".rs"][0]
 PARSER = tree_sitter.Parser(GRAMMAR)
 # the nodes `_read` looks at, the others never reached from Python
 EVENTS = tree_sitter.Query(GRAMMAR, """
-[(mod_item body: (_)) (impl_item) (trait_item) (function_item) (function_signature_item) (closure_expression) (block)
+[(mod_item) (impl_item) (trait_item) (function_item) (function_signature_item) (closure_expression) (block)
  (let_declaration) (use_declaration) (struct_item) (enum_item) (union_item) (type_item) (call_expression)
  (macro_invocation) (for_expression) (match_arm) (let_condition)] @node
 """)
@@ -62,8 +67,10 @@ PRELUDE = frozenset({
     "AsRef", "AsMut", "Drop", "Fn", "FnMut", "FnOnce", "Extend", "DoubleEndedIterator", "ExactSizeIterator", "Eq",
     "PartialEq", "Ord", "PartialOrd", "FromIterator", "Unpin", "bool", "char", "str", "f32", "f64", "i8", "i16", "i32",
     "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize"})
-OPTIONAL = frozenset({"Option", "Result"})  # `?`, `.unwrap()`, `.expect()` give their first argument
+OPTIONAL = frozenset({"Option", "Result"})
+MARKERS = frozenset({"Send", "Sync", "Sized", "Unpin"})  # a bound taken as met: an auto trait's  # `?`, `.unwrap()`, `.expect()` give their first argument
 UNWRAP = frozenset({"unwrap", "expect", "unwrap_unchecked"})
+OPTIONAL_SAME = frozenset({"take", "as_ref", "as_mut", "clone"})  # an `Option`'s that give an `Option` of its type
 # a pointer's own methods, which its pointee's of the same name do not hide (`arc.clone()` is `Arc`'s)
 POINTER = {"Box": {"clone", "as_ref", "as_mut", "borrow", "borrow_mut", "into", "leak", "into_raw", "pin", "downcast"},
            "Arc": {"clone", "as_ref", "borrow", "into", "downgrade", "as_ptr", "into_raw", "get_mut", "make_mut",
@@ -108,13 +115,14 @@ class Read(NamedTuple):
     returns: dict  # line -> (return Expr, async)
     fields: dict  # (scope, struct name) -> {field: Expr}
     sites: dict  # (line, name, text) -> ("local",), ("fn", rel, line), ("path", ctx, names), ("send", Expr, name)
+    blankets: list  # (scope, trait names, [each bound's names, None if unread]): `impl<R: AsyncRead> Ext for R`
 
 
 BARRIER = "\0"  # a function's frame: no enclosing local is seen through it
 
 
 def _read(rel: str, source: bytes) -> Read:
-    items, uses, impls, methods, returns, fields, sites = [], [], [], [], {}, {}, {}
+    items, uses, impls, methods, returns, fields, sites, blankets = [], [], [], [], {}, {}, {}, []
     scope: list[str] = []
     containers: list[tuple] = [("module",)]  # the innermost item's place: module, impl, trait or fn
     impl_now: list[int | None] = []
@@ -203,6 +211,10 @@ def _read(rel: str, source: bytes) -> Read:
             if function.type == "field_expression":
                 return "method", value(function.child_by_field_name("value")), _text(function.child_by_field_name(
                     "field"))
+            names = _segments(_text(function)) if function.type == "scoped_identifier" else None
+            arguments = node.child_by_field_name("arguments").named_children
+            if names and len(names) >= 2 and names[-2] in POINTER and names[-1] == "new" and len(arguments) == 1:
+                return "wrap", names[-2], value(arguments[0])  # `Arc::new(x)`
             site = bare(_text(function)) if function.type == "identifier" else path(function) \
                 if function.type == "scoped_identifier" else None
             return None if site is None or site[0] == "local" else site if site[0] == "fn" else ("call", *site[1:])
@@ -270,6 +282,21 @@ def _read(rel: str, source: bytes) -> Read:
             if names and names[-1] not in ("crate", "super", "self", ""):
                 out.append((names, names[-1]))
 
+    def bounds(node, parameter: str) -> list:
+        """A type parameter's trait bounds, `?Sized` and lifetimes aside: in its list and its `where` clause."""
+        found = []
+        listed = node.child_by_field_name("type_parameters")
+        for p in listed.named_children if listed is not None else []:
+            if p.type == "type_parameter" and _text(p.child_by_field_name("name")) == parameter:
+                found.append(p.child_by_field_name("bounds"))
+        clause = next((c for c in node.named_children if c.type == "where_clause"), None)
+        for p in clause.named_children if clause is not None else []:
+            left = p.child_by_field_name("left")
+            if left is not None and _text(left) == parameter:
+                found.append(p.child_by_field_name("bounds"))
+        return [_segments(_text(b)) for f in found if f is not None for b in f.named_children
+                if b.type not in ("removed_trait_bound", "lifetime")]
+
     def item_place() -> bool:
         return containers[-1][0] in ("module", "impl", "trait")
 
@@ -287,9 +314,14 @@ def _read(rel: str, source: bytes) -> Read:
 
     def event(node, src: bytes, rows: int, depth: int, exits: list) -> None:
         t = node.type
-        line = (lambda n: n.start_point[0] + 1 + rows)
+        def line(n) -> int:
+            return n.start_point[0] + 1 + rows
+
         if t == "mod_item":
             name = _text(node.child_by_field_name("name"))
+            if node.child_by_field_name("body") is None:  # `mod x;`: its file's
+                items.append((tuple(scope), "file", name, line(node), None))
+                return
             items.append((tuple(scope), "mod", name, line(node), None))
             scope.append(name)
             containers.append(("module",))
@@ -297,6 +329,9 @@ def _read(rel: str, source: bytes) -> Read:
         elif t == "impl_item":
             generics.append(own_generics(node))
             trait = node.child_by_field_name("trait")
+            on = node.child_by_field_name("type")
+            if trait is not None and on is not None and on.type == "type_identifier" and _text(on) in generics[-1]:
+                blankets.append((tuple(scope), _segments(_text(trait)), bounds(node, _text(on))))
             impls.append((tuple(scope), ("type", ctx(), typed(node.child_by_field_name("type"))),
                           _segments(_text(trait)) if trait is not None else None))
             impl_now.append(len(impls) - 1)
@@ -383,7 +418,7 @@ def _read(rel: str, source: bytes) -> Read:
                 items.append((tuple(scope), "type", name, line(name_node), None))
                 body = node.child_by_field_name("body")
                 own = fields.setdefault((tuple(scope), name), {})
-                for i, f in enumerate(body.named_children if body is not None and t != "enum_item" else []):
+                for f in body.named_children if body is not None and t != "enum_item" else []:
                     if f.type == "field_declaration":
                         own[_text(f.child_by_field_name("name"))] = ("type", ctx(),
                                                                        typed(f.child_by_field_name("type")))
@@ -393,6 +428,8 @@ def _read(rel: str, source: bytes) -> Read:
             generics.pop()
         elif t == "call_expression":
             function = node.child_by_field_name("function")
+            if function.type == "generic_function":  # `f::<T>()`
+                function = function.child_by_field_name("function")
             if function.type == "identifier":
                 name, site = function, bare(_text(function))
             elif function.type == "scoped_identifier":
@@ -425,7 +462,7 @@ def _read(rel: str, source: bytes) -> Read:
             walk(starts, sub, rows + tokens.start_point[0], depth + 1)
 
     walk([PARSER.parse(source).root_node], source, 0, 0)
-    return Read(items, uses, impls, methods, returns, fields, sites)
+    return Read(items, uses, impls, methods, returns, fields, sites, blankets)
 
 
 def _read_file(root, rel: str) -> Read:
@@ -438,11 +475,12 @@ class Crate(NamedTuple):
     library: str | None  # its library's root file
     roots: frozenset[str]  # its crates' root files: the library, the binaries, tests, benches, examples
     outside: frozenset[str]  # the crates outside the host it may name: std's and its dependencies'
+    paths: dict[str, str]  # a dependency on a crate of the host (`path = ".."`), renamed or not -> its folder
 
 
 def _crates(project, rels: set[str]) -> list[Crate]:
     """The packages of the host's `Cargo.toml`s; a workspace's own without `[package]` is none."""
-    found = []
+    read = []
     for path in project.files("Cargo.toml"):
         if path.name != "Cargo.toml":
             continue
@@ -450,18 +488,28 @@ def _crates(project, rels: set[str]) -> list[Crate]:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
         except (tomllib.TOMLDecodeError, UnicodeDecodeError):
             continue
+        folder = path.parent.relative_to(project.root).as_posix()
+        read.append(("" if folder == "." else folder, data))
+
+    def at(folder: str, p: str) -> str:
+        """A path a `Cargo.toml` of `folder` gives, from the host's root ("" for the root itself)."""
+        found = posixpath.normpath(posixpath.join(folder, p))
+        return "" if found == "." else found
+
+    # a workspace's `[workspace.dependencies]` of a path, which a member's `{ workspace = true }` names
+    shared = {name: at(folder, d["path"]) for folder, data in read
+              for name, d in ((data.get("workspace") or {}).get("dependencies") or {}).items()
+              if isinstance(d, dict) and isinstance(d.get("path"), str)}
+    found = []
+    for folder, data in read:
         package = data.get("package")
         if not isinstance(package, dict) or not isinstance(package.get("name"), str):
             continue
-        folder = path.parent.relative_to(project.root).as_posix()
-        folder = "" if folder == "." else folder
-
-        def at(p: str) -> str:
-            return posixpath.normpath(posixpath.join(folder, p))
+        here = functools.partial(at, folder)
 
         lib = data.get("lib") if isinstance(data.get("lib"), dict) else {}
-        library = at(lib.get("path", "src/lib.rs"))
-        roots = {library, at("src/main.rs"), at("build.rs")}
+        library = here(lib.get("path", "src/lib.rs"))
+        roots = {library, here("src/main.rs"), here("build.rs")}
         for rel in rels:
             inner = rel[len(folder) + 1:] if folder else rel
             if rel.startswith(f"{folder}/" if folder else "") and re.fullmatch(
@@ -470,15 +518,22 @@ def _crates(project, rels: set[str]) -> list[Crate]:
         for kind in ("bin", "test", "bench", "example"):
             for target in data.get(kind, []) if isinstance(data.get(kind), list) else []:
                 if isinstance(target, dict) and isinstance(target.get("path"), str):
-                    roots.add(at(target["path"]))
+                    roots.add(here(target["path"]))
         tables = [data] + [t for t in (data.get("target") or {}).values() if isinstance(t, dict)]
-        outside = set(STD)
+        outside, paths = set(STD), {}
         for table in tables:
             for kind in ("dependencies", "dev-dependencies", "build-dependencies"):
-                outside |= {n.replace("-", "_") for n in (table.get(kind) or {})}
+                for n, d in (table.get(kind) or {}).items():
+                    d = d if isinstance(d, dict) else {}
+                    where = here(d["path"]) if isinstance(d.get("path"), str) else \
+                        shared.get(n) if d.get("workspace") else None
+                    if where is not None:
+                        paths[n.replace("-", "_")] = where
+                    else:
+                        outside.add(n.replace("-", "_"))
         name = (lib.get("name") or package["name"]).replace("-", "_")
         found.append(Crate(folder, name if library in rels else None, library if library in rels else None,
-                           frozenset(r for r in roots if r in rels), frozenset(outside)))
+                           frozenset(r for r in roots if r in rels), frozenset(outside), paths))
     return found
 
 
@@ -504,6 +559,7 @@ def resolve(project, files: list) -> callable:
     crates = _crates(project, on_disk)
     roots = {r for c in crates for r in c.roots}
     libraries = {c.name: c.library for c in crates if c.name}
+    library_at = {c.folder: c.library for c in crates if c.library}
 
     def crate_of(rel: str) -> Crate | None:
         held = [c for c in crates if not c.folder or rel.startswith(c.folder + "/")]
@@ -519,16 +575,20 @@ def resolve(project, files: list) -> callable:
 
     @functools.cache
     def file_parent(rel: str) -> str | None:
+        """The file whose `mod x;` this file is, by the folders."""
         if rel in roots:
             return None
         folder = posixpath.dirname(rel)
+        name = posixpath.basename(folder) if rel.endswith("/mod.rs") else posixpath.basename(rel)[:-3]
         candidates = [c for c in by_base.get(posixpath.dirname(folder) if rel.endswith("/mod.rs") else folder, [])
-                      if c != rel]
+                      if c != rel and name in declared[c]]
         if len(candidates) > 1:  # `src/lib.rs` beside `src/main.rs`: the library's
             candidates = [c for c in candidates if c in libraries.values()]
         return candidates[0] if len(candidates) == 1 else None
 
     def child(rel: str, name: str) -> str | None:
+        if name not in declared[rel]:
+            return None
         b = base(rel)
         for c in (f"{b}/{name}.rs" if b else f"{name}.rs", f"{b}/{name}/mod.rs" if b else f"{name}/mod.rs"):
             if c in on_disk:
@@ -551,8 +611,13 @@ def resolve(project, files: list) -> callable:
     items: dict[tuple, dict[str, list]] = defaultdict(lambda: defaultdict(list))
     globs: dict[tuple, list] = defaultdict(list)
     named: dict[tuple, dict[str, list]] = defaultdict(lambda: defaultdict(list))  # a module's `use`s by their name
+    declared: dict[str, set] = defaultdict(set)  # a file's `mod x;`
     for rel, r in reads.items():
         for scope, kind, name, line, alias in r.items:
+            if kind == "file":
+                if not scope:
+                    declared[rel].add(name)
+                continue
             items[rel, scope][name].append(
                 ("fn", rel, line) if kind == "fn" else ("module", (rel, scope + (name,))) if kind == "mod" else
                 ("alias", alias) if kind == "alias" else (kind, (rel, scope, name)))
@@ -560,26 +625,23 @@ def resolve(project, files: list) -> callable:
             (globs[rel, scope].append(names) if binding == "*" else named[rel, scope][binding].append(names))
 
     resolving = set()
-    cut = [0]  # how many lookups a cycle cut: a result computed under a cut is not kept
 
     def cached(f):
+        """`f` cached, a cycle (or 200 calls deep) unknown: None. A result computed under such a cut is kept too: at
+        worst unknown, never wrong; recomputing it went exponential on libsignal's aliases and bevy's glob re-exports."""
         known = {}
 
         def run(*key):
             if key in known:
                 return known[key]
-            if key in resolving:
-                cut[0] += 1
+            if key in resolving or len(resolving) > 200:
                 return None
             resolving.add(key)
-            before = cut[0]
             try:
-                found = f(*key)
+                known[key] = f(*key)
             finally:
                 resolving.discard(key)
-            if cut[0] == before:
-                known[key] = found
-            return found
+            return known[key]
         return run
 
     def merge(results: list) -> tuple | str | None:
@@ -600,14 +662,19 @@ def resolve(project, files: list) -> callable:
             return found
         through = []
         for names in globs[module]:  # a glob of an enum's variants, or of a crate outside, may bring it: unknown
+            if names[0] == name:  # `use tokio_test::*` brings no `tokio_test`
+                continue
             r = walk(module, names, None)
             through.append(lookup(r[0][1], name, False) if isinstance(r, tuple) and len(r) == 1 and
                            r[0][0] == "module" else () if r == () else None)
         if (found := merge(through)) != () or not first:
             return found
+        crate = crate_of(rel)
+        if crate is not None and name in crate.paths:  # a dependency on a crate of the host, renamed or not
+            found = library_at.get(crate.paths[name])
+            return (("module", (found, ())),) if found else None
         if name in libraries:
             return (("module", (libraries[name], ())),)
-        crate = crate_of(rel)
         if name in PRELUDE or name in (crate.outside if crate is not None else STD):
             return OUTSIDE
         return None
@@ -715,10 +782,12 @@ def resolve(project, files: list) -> callable:
                 return returned(fns)
             built = [(k, w) for k, w, *_ in found if k == "type"]  # a tuple struct `T(x)`
             return built[0] if len(built) == 1 and len(found) == 1 else None
+        if kind == "wrap":
+            return "pointer", e[1], evaluate(e[2])
         if kind == "method":
             t, name = evaluate(e[1]), e[2]
-            if name in UNWRAP and isinstance(t, tuple) and t[0] == "opt":
-                return t[1]
+            if isinstance(t, tuple) and t[0] == "opt" and name in UNWRAP | OPTIONAL_SAME:
+                return t[1] if name in UNWRAP else t
             if name == "clone" and isinstance(t, tuple) and t[0] in ("type", "pointer"):
                 return t
             m = method(t, name)
@@ -753,8 +822,8 @@ def resolve(project, files: list) -> callable:
         """`name` on a type: ("found", (rel, line), ..), OUTSIDE or None."""
         if t is None:
             return None
-        if t == OUTSIDE or t[0] in ("opt", "tuple"):
-            return OUTSIDE
+        if t == OUTSIDE or t[0] in ("opt", "tuple"):  # but a host's trait for a type outside it may have it
+            return None if name in foreign else OUTSIDE
         if t[0] == "pointer":
             return None if name in POINTER[t[1]] else method(t[2], name)
         if t[0] == "future":
@@ -767,6 +836,9 @@ def resolve(project, files: list) -> callable:
         chosen = inherent or [line for line, _ in own]
         if not chosen:
             chosen = [line for tr in traits_of[t[1]] for line in defaults[tr].get(name, [])]
+        if not chosen:  # a blanket `impl<R: Bound> Tr for R` of a trait whose bounds the type implements
+            chosen = [line for tr, needs in blanket for line in defaults[tr].get(name, [])
+                      if all(b in MARKERS or b in implemented[t[1]] for b in needs)]
         if len({ids.get(line, line) for line in chosen}) == 1:
             return ("found", *chosen)
         return None
@@ -781,16 +853,40 @@ def resolve(project, files: list) -> callable:
         for owner, name, line in r.methods:
             if not isinstance(owner, tuple):
                 own_methods[rel][owner].append((name, line))
+    def identity(module: tuple, names: tuple | None):
+        """A trait's: its key, ("outside", its last name), or None (unknown)."""
+        if not names:
+            return None
+        tr = walk(module, names, None)
+        if tr == OUTSIDE:
+            return OUTSIDE, names[-1]
+        kinds = [w for k, w, *_ in tr if k == "trait"] if isinstance(tr, tuple) else []
+        return kinds[0] if len(kinds) == 1 else None
+
+    implemented: dict[tuple, set] = defaultdict(set)  # a type's traits, as `identity` gives them
+    blanket = []  # (a host trait, its bounds' identities)
+    foreign = set()  # the methods of a host trait's `impl` for a type outside the host, or of unknown type
     for rel, r in reads.items():
+        for scope, trait, needs in r.blankets:
+            tr = identity((rel, scope), trait)
+            needs = [b[-1] if b and b[-1] in MARKERS else identity((rel, scope), b) for b in needs]
+            if isinstance(tr, tuple) and tr[0] != OUTSIDE and None not in needs:
+                blanket.append((tr, needs))
         for index, (scope, _, trait) in enumerate(r.impls):
             t = self_type(rel, index)
             if not isinstance(t, tuple) or t[0] != "type":
+                if trait:  # `impl Ext for Result<T, E>`, `impl<T> Ext for T`: a std type's send may be one of these
+                    foreign.update(name for name, _ in own_methods[rel].get(index, []))
+                    tr = identity((rel, scope), trait)
+                    if isinstance(tr, tuple) and tr[0] != OUTSIDE:
+                        foreign.update(defaults[tr])
                 continue
             if trait:
-                tr = walk((rel, scope), trait, None)
-                kinds = [w for k, w in tr if k == "trait"] if isinstance(tr, tuple) else []
-                if len(kinds) == 1:
-                    traits_of[t[1]].add(kinds[0])
+                tr = identity((rel, scope), trait)
+                if tr is not None:
+                    implemented[t[1]].add(tr)
+                if isinstance(tr, tuple) and tr[0] != OUTSIDE:
+                    traits_of[t[1]].add(tr)
             for name, line in own_methods[rel].get(index, []):
                 by_type[t[1]][name].append(((rel, line), trait is None))
 

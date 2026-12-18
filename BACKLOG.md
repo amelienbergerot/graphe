@@ -236,31 +236,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   linked to gitea's other `Success`, the others `external`). A newer grammar
   would avoid it. T-0127 closed `wontfix` (2026-12-08): reopen it when a
   `tree-sitter-go` newer than 0.25.0 is on PyPI.
-- **A Rust path's modules do not tell two types of one name apart.** [T-0131]
-  (libsignal, sample host, 2026-11-27, T-0080) A send qualified by a class
-  of the host is linked to that class's method (T-0080), but only the
-  path's last name is read: `kem::KeyPair::generate` (118 calls) stays
-  ambiguous between the 6 `struct KeyPair` of 6 modules, and std's
-  `Duration::from_millis` goes to libsignal's own `struct Duration` (about
-  42 of its 50 sites: those outside `rust/message-backup`, where its
-  `from_millis` is `pub(super)`; grep found 34 of them in files importing
-  `std::time::Duration`). `Self::f()` names no class, linked by `f`
-  alone. Reading a file's `use` and an `impl`'s type would settle all
-  three: the start of a dedicated Rust reader (ADR 0003).
-  T-0146's hosts (2026-12-08), each site read by its path or its file's
-  `use`: libsignal's `Duration::from_millis` 44 of 51 std's (17 through
-  `tokio::time::Duration`), tokio's `Cell::new` 23 of 24 and `Instant::now`
-  40 of 206, bevy's `Mutex::new` 39 of 47; 190 of 608 sites on 10 such
-  methods. tokio declares 114 of its 827 class names in several files, bevy
-  459 of 6665. Blocked by T-0120, whose rule tokio and bevy meet.
-  T-0120 answered "not now" (T-0179, 2026-12-16): if the Java reader
-  raises guava's recall by 30 points or more, tokio joins the benchmark
-  and T-0131 starts the Rust reader. `needs-info` until then.
-  T-0183 (2026-12-18): tokio joins the benchmark; the generic reader's
-  precision 87% (20/23), recall 35% (20/57). Of the 37 missed, 17 need the
-  receiver's type, 9 a definition inside a `cfg_*!` macro (no node), 7 a
-  path or a `use`, 4 a trait's dispatch; the 3 false, labelled `outside`
-  (`x.checked_add()` on a `usize`, `Box::pin`), the type or the path too.
 - **A document's name loses its link when another language defines it too.** [T-0134]
   (protobuf, sample host, 2026-11-19, T-0034) The C/C++ definitions made 21
   `names` links of its documents (`cmake/README.md`, `docs/design/editions/*.md`) ambiguous (`has_presence`,
@@ -517,6 +492,40 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Python's to sort by cause, as above.
 
 ## Settled
+
+Settled by tickets (2026-12-18):
+
+- **A Rust path's modules do not tell two types of one name apart.** [T-0131]
+  (libsignal, sample host, 2026-11-27, T-0080) A send qualified by a class
+  of the host is linked to that class's method (T-0080), but only the
+  path's last name is read: `kem::KeyPair::generate` (118 calls) stays
+  ambiguous between the 6 `struct KeyPair` of 6 modules, and std's
+  `Duration::from_millis` goes to libsignal's own `struct Duration` (about
+  42 of its 50 sites: those outside `rust/message-backup`, where its
+  `from_millis` is `pub(super)`; grep found 34 of them in files importing
+  `std::time::Duration`). `Self::f()` names no class, linked by `f`
+  alone. Reading a file's `use` and an `impl`'s type would settle all
+  three: the start of a dedicated Rust reader (ADR 0003).
+  T-0146's hosts (2026-12-08), each site read by its path or its file's
+  `use`: libsignal's `Duration::from_millis` 44 of 51 std's (17 through
+  `tokio::time::Duration`), tokio's `Cell::new` 23 of 24 and `Instant::now`
+  40 of 206, bevy's `Mutex::new` 39 of 47; 190 of 608 sites on 10 such
+  methods. tokio declares 114 of its 827 class names in several files, bevy
+  459 of 6665. Blocked by T-0120, whose rule tokio and bevy meet.
+  T-0120 answered "not now" (T-0179, 2026-12-16): if the Java reader
+  raises guava's recall by 30 points or more, tokio joins the benchmark
+  and T-0131 starts the Rust reader. `needs-info` until then.
+  T-0183 (2026-12-18): tokio joins the benchmark; the generic reader's
+  precision 87% (20/23), recall 35% (20/57). Of the 37 missed, 17 need the
+  receiver's type, 9 a definition inside a `cfg_*!` macro (no node), 7 a
+  path or a `use`, 4 a trait's dispatch; the 3 false, labelled `outside`
+  (`x.checked_add()` on a `usize`, `Box::pin`), the type or the path too.
+  T-0131 (2026-12-18): Rust's reader, `graphe/rust.py`, reads a file's
+  module, `use`s and `pub use`s, the workspace's crates by their
+  `Cargo.toml`, an `impl`'s type and a receiver's type; the items of a
+  `cfg_*!` block are nodes. tokio's recall 35% -> 93% (53/57),
+  precision 87% -> 100% (53/53). libsignal's three settled by hand
+  (docs/sample-hosts.md).
 
 Ruled out by T-0168's audit (2026-12-16):
 

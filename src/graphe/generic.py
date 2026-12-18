@@ -199,6 +199,7 @@ SPLIT_BYTES = 4_000_000
 SPLIT_WORKERS = 8
 
 # The functions of a trait without a body (`fn sides(&self);`) are not captured: they would make each name ambiguous.
+# A call with a turbofish (`f::<T>(x)`, `x.f::<T>()`) is a call of its name too (T-0131).
 # An `impl` is `@extension`; one of a type parameter (`impl<T> Tr for T`), of a path into the standard library
 # (`impl Tr for std::time::Duration`) or of a type of the prelude (`impl<T> Tr for Vec<T>`) is `@outside` too, as it
 # extends no type of the host (T-0102). Only the shapes the `impl` pattern captures: `impl Tr for std::cell::RefCell<X>`
@@ -229,9 +230,11 @@ RUST_QUERY = """
 (impl_item type: [(type_identifier) @name (generic_type type: (type_identifier) @name)
   (reference_type type: [(type_identifier) @name (generic_type type: (type_identifier) @name)])]
   _PRELUDE) @class @extension @outside
-(call_expression function: (identifier) @name) @call
-(call_expression function: (field_expression field: (field_identifier) @name)) @send
-(call_expression function: (scoped_identifier path: (_)? @qualifier name: (identifier) @name)) @send
+(call_expression function: [(identifier) @name (generic_function function: (identifier) @name)]) @call
+(call_expression function: [(field_expression field: (field_identifier) @name)
+  (generic_function function: (field_expression field: (field_identifier) @name))]) @send
+(call_expression function: [(scoped_identifier path: (_)? @qualifier name: (identifier) @name)
+  (generic_function function: (scoped_identifier path: (_)? @qualifier name: (identifier) @name))]) @send
 (struct_expression name: [
   (type_identifier) @name
   (scoped_type_identifier name: (type_identifier) @name)]) @reference
@@ -1113,7 +1116,8 @@ def contribute(language: Language, project, resolve=None) -> dict:
     # one file declares it: no node of its own, its uses that class's, its methods contained by that class (by name)
     # and by their file. One `@outside` (`impl<T> Tr for T`, `impl Tr for std::time::Duration`) stays its file's class.
     # shortcut: declared in several files (libsignal's 26 `Error`s) or in none, it stays its file's class too, no
-    # import telling which `Error` it extends; to read Rust's `use` if a host's `T { .. }` suffer.
+    # import telling which `Error` it extends (Rust's reader, T-0131, settles calls, not this node); to read Rust's
+    # `use` here if a host's `T { .. }` suffer.
     declaring = Counter(fold(d.name) for r in results if r for d in r[0] if d.kind == "class" and not d.extension)
     for rel, result in zip(rels, results, strict=True):
         if result is None:
@@ -1244,9 +1248,9 @@ def contribute(language: Language, project, resolve=None) -> dict:
             # T-0080: `T::f()`, `C.f()` sent on a class of the host: only its methods `f` are candidates, a common
             # name too, still by name (the class is found by its name, no import read); none, the name alone decides
             # as before (a static method `C` inherits).
-            # shortcut: no imports, so a library's type named like a declared one is taken for it (std's `Duration`,
-            # libsignal's own `struct Duration`: about 42 of 50 `Duration::from_millis`), a variable so named too; to
-            # read Rust's `use` if a host's `callers` suffer (Java's `import` is the Java reader's, T-0180).
+            # shortcut: no imports, so a library's type named like a declared one is taken for it, a variable so
+            # named too; where a language's reader reads its imports, it settles that call before (Java's, T-0180;
+            # Rust's `use`, T-0131).
             qualifier = fold(u.qualifier or "")
             named = methods.get((qualifier, fold(u.name)), []) if qualifier in declared else []
             settled = settle(rel, u) if settle and u.kind != "reference" else None
