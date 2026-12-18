@@ -268,7 +268,10 @@ def test_a_rust_dependency_on_the_host_and_its_trait_for_a_std_type(tmp_path: Pa
     implements for `Result` (`.check_exceptions()`) is left to the name, never `external`."""
     project = Project(tmp_path, {
         "Cargo.toml": '[workspace]\nmembers = ["protocol", "testing"]\n\n'
-                      '[workspace.dependencies]\nshared = { path = "shared", package = "shared-lib" }\n',
+                      '[workspace.dependencies]\nshared = { path = "shared", package = "shared-lib" }\n\n'
+                      '[patch.crates-io]\npatched = { path = "patched" }\n',
+        "patched/Cargo.toml": CARGO.format(name="patched", dependencies=""),
+        "patched/src/lib.rs": "pub fn help() {}\n",
         "protocol/Cargo.toml": CARGO.format(name="libsignal-protocol", dependencies=""),
         "protocol/src/lib.rs": """\
             pub struct PreKeyBundle;
@@ -282,11 +285,12 @@ def test_a_rust_dependency_on_the_host_and_its_trait_for_a_std_type(tmp_path: Pa
         "shared/src/lib.rs": "pub fn help() {}\n",
         "testing/Cargo.toml": CARGO.format(
             name="testing", dependencies='current = { path = "../protocol", package = "libsignal-protocol" }\n'
-                                         'shared = { workspace = true }\nshared_lib = "1"\n'),
+                                         'shared = { workspace = true }\nshared_lib = "1"\npatched = "1"\n'),
         "testing/src/lib.rs": """\
             pub use current::PreKeyBundle;
-            fn t() { PreKeyBundle::new(); shared::help(); shared_lib::help(); one(); two(); }
+            fn t() { PreKeyBundle::new(); shared::help(); shared_lib::help(); patched::help(); one(); two(); }
             pub fn one() {} pub fn two() {}
+            fn outer() { fn inner() {} inner(); }
             """,
     })
     rust = READERS["rust"](project)
@@ -295,7 +299,9 @@ def test_a_rust_dependency_on_the_host_and_its_trait_for_a_std_type(tmp_path: Pa
     assert calls[("testing_src_lib_rs_t", "shared_src_lib_rs_help")] == "EXTRACTED"
     # two functions on one line each their own; `shared_lib = "1"` is the registry's, not the host's `shared-lib`
     assert calls[("testing_src_lib_rs_t", "testing_src_lib_rs_two")] == "EXTRACTED"
+    assert calls[("testing_src_lib_rs_t", "patched_src_lib_rs_help")] == "EXTRACTED"  # `[patch]`ed to the host
     assert calls[("testing_src_lib_rs_t", "testing_src_lib_rs_one")] == "EXTRACTED"
+    assert {s["verdict"] for s in rust["sites"] if s["text"] == "inner"} == {"ours"}  # a nested fn
     assert {s["verdict"] for s in rust["sites"] if s["text"] == "shared_lib::help"} == {"external"}
     verdicts = {s["text"]: s["verdict"] for s in rust["sites"] if s["file"] == "protocol/src/lib.rs"}
     assert verdicts["r.check_exceptions"] != "external" and verdicts["r.is_ok"] == "external"

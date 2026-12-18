@@ -68,8 +68,8 @@ PRELUDE = frozenset({
     "PartialEq", "Ord", "PartialOrd", "FromIterator", "Unpin", "bool", "char", "str", "f32", "f64", "i8", "i16", "i32",
     "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize"})
 OPTIONAL = frozenset({"Option", "Result"})
-MARKERS = frozenset({"Send", "Sync", "Sized", "Unpin"})  # a bound taken as met: an auto trait's  # `?`, `.unwrap()`, `.expect()` give their first argument
-UNWRAP = frozenset({"unwrap", "expect", "unwrap_unchecked"})
+MARKERS = frozenset({"Send", "Sync", "Sized", "Unpin"})  # a bound taken as met: an auto trait's
+UNWRAP = frozenset({"unwrap", "expect", "unwrap_unchecked"})  # with `?`, give an `Option`'s or `Result`'s first argument
 OPTIONAL_SAME = frozenset({"take", "as_ref", "as_mut", "clone"})  # an `Option`'s that give an `Option` of its type
 # a pointer's own methods, which its pointee's of the same name do not hide (`arc.clone()` is `Arc`'s)
 POINTER = {"Box": {"clone", "as_ref", "as_mut", "borrow", "borrow_mut", "into", "leak", "into_raw", "pin", "downcast"},
@@ -127,7 +127,7 @@ def _read(rel: str, source: bytes) -> Read:
     containers: list[tuple] = [("module",)]  # the innermost item's place: module, impl, trait or fn
     impl_now: list[int | None] = []
     generics: list[set[str]] = []
-    frames: list[dict] = []  # locals: name -> ("local", Expr), ("use", names), ("item", line), ("hidden",)
+    frames: list[dict] = []  # locals: name -> ("local", Expr), ("use", names), ("item", (line, name)), ("hidden",)
 
     def ctx() -> tuple:
         return rel, tuple(scope), impl_now[-1] if impl_now else None
@@ -386,7 +386,8 @@ def _read(rel: str, source: bytes) -> Read:
             frame = {}
             for c in node.named_children:  # a block's items are seen in all of it
                 if c.type == "function_item":
-                    frame[_text(c.child_by_field_name("name"))] = ("item", line(c.child_by_field_name("name")))
+                    n = c.child_by_field_name("name")
+                    frame[_text(n)] = ("item", (line(n), _text(n)))  # its key, as an item's
             frames.append(frame)
             exits.append(frames.pop)
         elif t == "let_declaration" and frames:
@@ -446,6 +447,7 @@ def _read(rel: str, source: bytes) -> Read:
             text = re.sub(r"\s+", "", src[node.start_byte:name.end_byte].decode("utf-8", "replace"))[:generic.TEXT]
             key = (line(name), _text(name), text)
             sites[key] = site if sites.get(key, site) == site else None  # two of one key: unknown
+        # shortcut: a macro inside a macro read 3 deep, as the generic reader (T-0112); deeper if a host's suffer
         elif t == "macro_invocation" and depth < 3:
             macro = node.child_by_field_name("macro")
             tokens = next((c for c in node.named_children if c.type == "token_tree"), None)
@@ -487,8 +489,8 @@ def _crates(project, rels: set[str]) -> list[Crate]:
             continue
         try:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
-        except (tomllib.TOMLDecodeError, UnicodeDecodeError):
-            continue
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError):  # shortcut: its crate unknown, its paths left to
+            continue  # the name, unnamed on stderr; to name it if a host's `Cargo.toml` fails
         folder = path.parent.relative_to(project.root).as_posix()
         read.append(("" if folder == "." else folder, data))
 
@@ -501,6 +503,10 @@ def _crates(project, rels: set[str]) -> list[Crate]:
     shared = {name: at(folder, d["path"]) for folder, data in read
               for name, d in ((data.get("workspace") or {}).get("dependencies") or {}).items()
               if isinstance(d, dict) and isinstance(d.get("path"), str)}
+    # a `[patch.crates-io]` of a path: a registry dependency of that name is the host's (tokio's own crates)
+    patched = {name: at(folder, d["path"]) for folder, data in read
+               for table in (data.get("patch") or {}).values() if isinstance(table, dict)
+               for name, d in table.items() if isinstance(d, dict) and isinstance(d.get("path"), str)}
     found = []
     for folder, data in read:
         package = data.get("package")
@@ -527,7 +533,7 @@ def _crates(project, rels: set[str]) -> list[Crate]:
                 for n, d in (table.get(kind) or {}).items():
                     d = d if isinstance(d, dict) else {}
                     where = here(d["path"]) if isinstance(d.get("path"), str) else \
-                        shared.get(n) if d.get("workspace") else None
+                        shared.get(n) if d.get("workspace") else patched.get(n)
                     if where is not None:
                         paths[n.replace("-", "_")] = where
                     else:
@@ -583,7 +589,9 @@ def resolve(project, files: list) -> callable:
         name = posixpath.basename(folder) if rel.endswith("/mod.rs") else posixpath.basename(rel)[:-3]
         candidates = [c for c in by_base.get(posixpath.dirname(folder) if rel.endswith("/mod.rs") else folder, [])
                       if c != rel and name in declared[c]]
-        if len(candidates) > 1:  # `src/lib.rs` beside `src/main.rs`: the library's
+        # shortcut: a file two crate roots declare (`src/lib.rs` beside `src/main.rs`) is the library's, though
+        # `main.rs` may declare it too; to keep both if a host's binary modules suffer
+        if len(candidates) > 1:
             candidates = [c for c in candidates if c in libraries.values()]
         return candidates[0] if len(candidates) == 1 else None
 
@@ -635,6 +643,7 @@ def resolve(project, files: list) -> callable:
         def run(*key):
             if key in known:
                 return known[key]
+            # shortcut: 200 lookups deep is unknown, a guard against a recursion no host met; raise it if one does
             if key in resolving or len(resolving) > 200:
                 return None
             resolving.add(key)
