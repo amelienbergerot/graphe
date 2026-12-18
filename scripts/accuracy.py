@@ -15,7 +15,9 @@ Go's `call_expression`, Java's `method_invocation` (`new C()` and `super()` are 
 Rust's `call_expression` (`f(x)`, `a::b::f(x)`, `f::<T>(x)`, `x.f()`; a tuple struct or variant built, `Foo(x)`, too).
 shortcut: Go's `F[T](x)` parses as a conversion and is not drawn; to draw it if a grammar tells it apart.
 shortcut: Rust's macro invocation `m!(..)` is not drawn, nor a call in its arguments or in an item it wraps
-(`cfg_rt! { .. }`): the grammar keeps them as tokens; to draw them if a reader expands macros.
+(`cfg_rt! { .. }`): the grammar keeps them as tokens; to draw them if a reader expands macros. Its `break (a, b)`
+and `m! {..} (a, b)` parse as calls, drawn with no callee (3 of tokio's 37513, none drawn): kept, as skipping them
+would change the population and so tokio's draw; to skip them at the next host's draw.
 The hosts are the clones of `scripts/sample_hosts.py` (`hosts` beside this repository), at their pinned commit.
 Not in CI: the hosts are outside the repository.
 """
