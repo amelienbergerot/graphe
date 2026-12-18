@@ -16,4 +16,5 @@ src_shapes_rs_point contains src_shapes_rs_point_len sure
 src_shapes_rs_point contains src_shapes_rs_point_new sure
 src_shapes_rs_point contains src_shapes_rs_point_origin sure
 src_shapes_rs_point_new references src_shapes_rs_point by name
-src_shapes_rs_point_origin calls src_shapes_rs_point_new by name
+src_shapes_rs_point_origin calls src_shapes_rs_point_new sure
+src_shapes_rs_shift calls src_shapes_rs_point_len sure

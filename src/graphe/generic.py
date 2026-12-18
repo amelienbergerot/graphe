@@ -96,6 +96,9 @@ class Language(NamedTuple):
     # query's `@tokens`) as an expression (Rust's, T-0112), an `unread` match as a statement (C's, T-0143)
     wrapped: tuple[bytes, bytes] = (b"", b"")
     templates: frozenset[str] = frozenset()  # the macros whose arguments are code to generate: not parsed again
+    # T-0131: the nodes whose child macro holds items in its braces, defined at its place (Rust's module, `impl` and
+    # trait bodies): `cfg_rt! { pub fn spawn() {..} }`
+    places: frozenset[str] = frozenset()
     # the macros whose `@suite` capture is a test (gtest's, T-0105), `@_test`; `test_macros` of graphe.toml (T-0144)
     tests: re.Pattern[str] | None = None
 
@@ -248,7 +251,8 @@ RUST = Language("rust", {".rs": (tree_sitter.Language(tree_sitter_rust.language(
     "then", "concat", "null", "timeout", "current", "as_secs", "as_millis", "status", "any", "sort", "as_mut",
     "as_pin_mut", "builder", "take", "encode", "send", "is_some", "spawn", "block_on", "lock", "join", "to_vec",
     "try_from", "try_into", "parse", "split", "chain", "filter", "fold", "find", "zip", "copied", "cloned", "flatten",
-    "unwrap_or", "unwrap_or_default", "unwrap_or_else", "map_err", "context", "with_context", "run", "call", "poll"}),
+    "unwrap_or", "unwrap_or_default", "unwrap_or_else", "map_err", "context", "with_context", "run", "call", "poll",
+    "checked_add", "checked_sub"}),
     # Grammar 0.24.2 rejects a lifetime first in a trait object (`dyn 's + FnOnce(..)`): 1 of libsignal's 612 files,
     # read all the same (T-0040). shortcut: a Rust file that does not parse is not named on stderr; to name it if a
     # host's garbage shows.
@@ -256,7 +260,8 @@ RUST = Language("rust", {".rs": (tree_sitter.Language(tree_sitter_rust.language(
     # T-0112: a macro's arguments are parsed again as the value of a `let` (a `[..]` an array, a `{..}` a block);
     # `quote!` and its kin hold code to generate, no call of their function. shortcut: a hand-kept list; to extend
     # when a host's code-generating macro gives calls that are no one's.
-    wrapped=(b"fn __graphe__() { let _ = ", b"; }"), templates=frozenset({"quote", "parse_quote", "quote_spanned"}))
+    wrapped=(b"fn __graphe__() { let _ = ", b"; }"), templates=frozenset({"quote", "parse_quote", "quote_spanned"}),
+    places=frozenset({"source_file", "declaration_list"}))
 
 # A method without a body, abstract or an interface's, is `@abstract` (T-0081), a native one none (its body is in C or
 # Rust, libsignal's JNI); a constructor is the method `C.C`. An anonymous class's body (T-0103) is a `@class` named by
@@ -817,22 +822,28 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
     # `@outside` if either says so (Rust's `impl<T> Tr for T` is an `impl` too)
     found: dict[tuple[int, int, str, int], tuple] = {}
 
-    def capture(tree: tree_sitter.Node, shift: tuple[int, int] = (0, 0), depth: int = 0) -> None:
+    def capture(tree: tree_sitter.Node, shift: tuple[int, int] = (0, 0), depth: int = 0, items: bool = False) -> None:
         """The captures of a tree: the file's, or (T-0112) a macro's arguments parsed again, `shift` (bytes, rows)
-        from their place in the file, `depth` macros deep."""
+        from their place in the file, `depth` macros deep, `items` when they stand at an item's place (T-0131)."""
         delta = shift[0]
         for _, captures in tree_sitter.QueryCursor(_query(grammar, text)).matches(tree):
             if "tokens" in captures:
                 if depth < 3 and captures["name"][0].text.decode("utf-8", "replace") not in language.templates:
-                    reparse(captures["tokens"][0], shift, depth)
+                    up = captures["tokens"][0].parent.parent
+                    up = up.parent if up is not None and up.type == "expression_statement" else up
+                    # T-0131: a module's, an `impl`'s or a trait's body, or the braces of a macro so placed
+                    placed = up is not None and (up.type in language.places or items and up.type == "block" and
+                                                 up.start_byte == len(language.wrapped[0]))
+                    reparse(captures["tokens"][0], shift, depth, placed)
                 continue
             if "suite" in captures and not (language.tests and language.tests.fullmatch(
                     captures["_test"][0].text.decode("utf-8", "replace"))):
                 continue  # not a test macro: its other captures read it (the function `TEST_2D`)
             role = next(r for r in DEFINITIONS + USES + SCOPES if r in captures)
-            if depth and role not in USES:  # a macro's arguments: their uses only, not the wrapper around them
-                continue
             node, name = captures[role][0], captures["name"][0]
+            # a macro's arguments: their uses only, but the items of one at an item's place; never the wrapper
+            if depth and role not in USES and (not items or node.start_byte < len(language.wrapped[0])):
+                continue
             if name.is_missing:  # a name the grammar inserted to recover: C++'s `enum : int {..}` (T-0034)
                 continue
             key = (node.start_byte + delta, node.end_byte + delta, role, name.start_byte + delta)
@@ -841,18 +852,20 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
                           captures.get("qualifier", [None])[0], "extension" in captures, "base" in captures,
                           "local" in captures, shift, captures.get("suite", [None])[0], foreign)
 
-    def reparse(tokens: tree_sitter.Node, shift: tuple[int, int], depth: int) -> None:
+    def reparse(tokens: tree_sitter.Node, shift: tuple[int, int], depth: int, items: bool) -> None:
         """T-0112: a macro's arguments, a `@tokens` capture the grammar leaves unparsed (Rust's `assert_eq!(f(x), y)`),
         parsed again as an expression in the language's `wrapped` text; their uses are the enclosing definition's, at
         their place in the file. Arguments that do not parse so (`assert_matches!(x, P if ..)`) are left, as before.
         shortcut: 3 macros deep (`assert_eq!(vec![f()], ..)`); to go deeper if a host's calls are lost there.
         shortcut: a pattern argument without a guard reads as a call (`matches!(e, Error::Io(_))`, a send `Io`, mostly
-        `external`), and a definition among them is none (`m! { fn g() { h() } }`: `h` is the enclosing definition's,
-        the file's at the top); to skip a pattern's position if a host's sites suffer."""
+        `external`), and a definition among them is none (`m! { fn g() { h() } }`: `h` is the enclosing definition's),
+        but in a macro at an item's place, a `places` node's child (T-0131: tokio's `cfg_rt! { pub fn spawn() {..} }`,
+        whose braces are items of that place); to skip a pattern's position if a host's sites suffer."""
         before, after = language.wrapped
         sub = parser.parse(before + tokens.text + after).root_node
         if not sub.has_error:  # the wrapper sits on the first row: a row of `sub` is one of the file from the tokens'
-            capture(sub, (shift[0] + tokens.start_byte - len(before), shift[1] + tokens.start_point[0]), depth + 1)
+            capture(sub, (shift[0] + tokens.start_byte - len(before), shift[1] + tokens.start_point[0]), depth + 1,
+                    items)
 
     capture(root)
     if language.locals:  # T-0137: a free reference is a call, unless it is another capture's name (`def b`, `x.b`)
