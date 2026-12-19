@@ -354,6 +354,16 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `ready-for-human`.
   T-0179 (2026-12-16): Kotlin follows Rust's trigger, behind its own
   labelled host (ktor or okio). T-0141 `needs-info` until then.
+  T-0185 (2026-12-20): ktor labelled, 96 sites. The generic reader's base:
+  precision 86% (30/35), recall 58% (30/52). Of the 22 in-host sites not
+  reached (20 with no link, 2 linked wrong): 12 the receiver's type (an
+  extension's, a lambda's receiver, one method found on a base interface),
+  3 an import or a package, 2 a file the grammar does not parse, 3 a
+  capitalised call read as its class (a factory function, a companion's
+  `invoke`), 2 a bodiless `expect` declaration, no node; none an override's
+  dispatch. 3 more false, labelled `outside`: 2 the receiver's type, 1 an
+  import. A Kotlin reader makes the `expect` nodes, or a site in `common`
+  stays out of its reach.
 - **A C# send qualified by a library's class is ambiguous among the
   host's methods of its name.** (efcore, sample host, 2026-12-08, T-0146)
   xUnit's `Assert.Equal` (36359 lines) gives 35855 `ambiguous` sites among
