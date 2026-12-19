@@ -570,24 +570,16 @@ def _crates(project, rels: set[str]) -> list[Crate]:
     return found
 
 
-def resolve(project, files: list) -> callable:
-    """`generic.contribute`'s `resolve`: the tables of the Rust files read, and the function that settles a call or a
-    send for sure, or leaves it (None)."""
-    rels = [rel for rel, *_ in files]
+def _reader(project, rels: list[str]) -> tuple[set, callable]:
+    """The tables of the Rust files that parse, read once before the generic reader's nodes: the classes `(rel, name)`
+    a file only extends that are none of the host's (`generic.contribute`'s `reader`, T-0184), and `bind`, which,
+    given the files read, returns the function that settles a call or a send for sure, or leaves it (None)."""
     if sum((project.root / rel).stat().st_size for rel in rels) >= generic.SPLIT_BYTES:
         with ProcessPoolExecutor(min(generic.SPLIT_WORKERS, os.cpu_count() or 1)) as pool:
             reads = dict(zip(rels, pool.map(_read_file, [project.root] * len(rels), rels, chunksize=32), strict=True))
     else:
         reads = {rel: _read_file(project.root, rel) for rel in rels}
-    # a callable's id by the line and the name of its name: an overload's, its group's (T-0157)
-    ids: dict[tuple[str, tuple[int, str]], str] = {}
-    for rel, _, held, _ in files:
-        group = {(d.kind, d.name): i for d, i in held.items() if d.kind != "overload"}
-        for d, i in held.items():
-            if d.kind in ("function", "method", "abstract"):
-                ids.setdefault((rel, (d.line, d.name.rsplit(".", 1)[-1])), i)
-            elif d.kind == "overload":
-                ids[rel, (d.line, d.name.rsplit(".", 1)[-1])] = group[d.of, d.name]
+    ids: dict[tuple[str, tuple[int, str]], str] = {}  # filled by `bind`, once the nodes are made
     on_disk = {p.relative_to(project.root).as_posix() for p in project.files(".rs")}
     crates = _crates(project, on_disk)
     roots = {r for c in crates for r in c.roots}
@@ -953,7 +945,26 @@ def resolve(project, files: list) -> callable:
         targets = {ids.get(line) for line in lines}
         return ([targets.pop()], "ours") if len(targets) == 1 and None not in targets else None
 
-    return settle
+    def bind(_, files: list) -> callable:
+        """`generic.contribute`'s `resolve`: `settle`, each callable's id known by its line and its name."""
+        for rel, _, held, _ in files:
+            group = {(d.kind, d.name): i for d, i in held.items() if d.kind != "overload"}
+            for d, i in held.items():
+                if d.kind in ("function", "method", "abstract"):
+                    ids.setdefault((rel, (d.line, d.name.rsplit(".", 1)[-1])), i)
+                elif d.kind == "overload":  # an overload's, its group's (T-0157)
+                    ids[rel, (d.line, d.name.rsplit(".", 1)[-1])] = group[d.of, d.name]
+        return settle
+
+    # T-0184: a file's class of a name, when each of its `impl`s of that name is of a type outside the host
+    # (`impl Tr for uuid::Uuid`, `use uuid::Uuid;`). shortcut: one the reader cannot place still joins the host's, as
+    # before (libsignal's 10 in `convert.rs`s behind a cycle of globs, BACKLOG.md); to read such a cycle if joins suffer
+    extended: dict[tuple[str, str], list[bool]] = defaultdict(list)
+    for rel, r in reads.items():
+        for index, (_, (_, _, ty), _) in enumerate(r.impls):
+            if isinstance(ty, tuple) and ty[0] == "path":
+                extended[rel, ty[1][-1]].append(self_type(rel, index) == OUTSIDE)
+    return {key for key, away in extended.items() if all(away)}, bind
 
 
-contribute = functools.partial(generic.contribute, generic.RUST, resolve=resolve)
+contribute = functools.partial(generic.contribute, generic.RUST, reader=_reader)

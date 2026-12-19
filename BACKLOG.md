@@ -490,6 +490,17 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `EqualsTester.java`). Django's graph is identical, so the hook's hint on
   T-0175's 17 edited nodes is unchanged (tests named for 4): the 13 are
   Python's to sort by cause, as above.
+- **A Rust name behind a cycle of globs is unknown.** (libsignal, sample
+  host, 2026-12-19, T-0184) T-0184 was to detach libsignal's 12 `impl`s
+  for `uuid::Uuid` from its FFI `struct Uuid`; it detached 2. The 10 of
+  `rust/bridge/shared/types/src/{ffi,jni,node}/convert.rs` stay joined:
+  each file has `use super::*;`, its module `pub use convert::*;` (and
+  `use libsignal_protocol::*;`), so looking `uuid` up runs into the cycle,
+  which the reader's `cached` cuts as unknown, and an unknown type keeps
+  its join. Found by diffing the graphs, then reading the files' globs.
+  Reading a glob that cycles back as bringing nothing (a name in the cycle
+  is found where it is declared) would settle them, and the calls behind
+  such globs too: to measure on tokio's benchmark and on bevy's globs.
 
 ## Settled
 
