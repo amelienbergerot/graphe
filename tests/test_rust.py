@@ -306,3 +306,48 @@ def test_a_rust_dependency_on_the_host_and_its_trait_for_a_std_type(tmp_path: Pa
     verdicts = {s["text"]: s["verdict"] for s in rust["sites"] if s["file"] == "protocol/src/lib.rs"}
     assert verdicts["r.check_exceptions"] != "external" and verdicts["r.is_ok"] == "external"
     assert verdicts["self.g"] != "external"  # tokio's `impl A for ()`, its trait local to a function
+
+
+def test_a_rust_function_s_body_scopes_its_items_and_bindings(tmp_path: Path):
+    """What a function's body declares or rebinds is never the module's namesake: a struct pattern's shorthand
+    (`State { conn }`), a struct or `impl` declared in it, a block's glob `use` for the values typed after it, an
+    alias of `Arc<T>` (`Shared::new` is `Arc`'s), a nested `fn` that calls its block's item, a macro's `fn` called
+    after the macro."""
+    project = Project(tmp_path, {
+        "Cargo.toml": CARGO.format(name="app", dependencies=""),
+        "src/lib.rs": """\
+            mod v2;
+            use std::sync::Arc;
+            use crate::v2::{helper, g};
+            pub struct Conn;
+            impl Conn { pub fn new() -> Conn { Conn } pub fn send(&self) {} }
+            pub struct Other;
+            impl Other { pub fn send(&self) {} }
+            pub struct State { pub conn: Other }
+            pub struct Client;
+            impl Client { pub fn new() -> Client { Client } pub fn go(&self) {} }
+            pub type Shared = Arc<Conn>;
+            fn pattern(conn: Conn, s: State) { if let State { conn } = s { conn.send(); } }
+            fn local() { struct Conn; impl Conn { fn new() -> Conn { Conn } fn send(&self) {} } let c = Conn::new(); c.send(); }
+            fn glob() { use crate::v2::*; let c = Client::new(); c.go(); }
+            fn shared() { Shared::new(Conn); }
+            fn nested() { fn helper() {} fn inner() { helper(); } inner(); }
+            fn macro_fn() { cfg_x! { fn g() {} } g(); }
+            """,
+        "src/v2.rs": "pub struct Client;\nimpl Client { pub fn new() -> Client { Client } pub fn go(&self) {} }\n"
+                     "pub fn helper() {}\npub fn g() {}\n",
+    })
+    rust = READERS["rust"](project)
+    sure = {pair for pair, confidence in _calls(rust).items() if confidence == "EXTRACTED"}
+    wrong = {
+        ("src_lib_rs_pattern", "src_lib_rs_conn_send"),
+        ("src_lib_rs_local", "src_lib_rs_conn_new"),
+        ("src_lib_rs_local", "src_lib_rs_conn_send"),
+        ("src_lib_rs_glob", "src_lib_rs_client_go"),
+        ("src_lib_rs_shared", "src_lib_rs_conn_new"),
+        ("src_lib_rs_inner", "src_v2_rs_helper"),
+        ("src_lib_rs_macro_fn", "src_v2_rs_g"),
+    }
+    assert not sure & wrong, sure & wrong
+    methods = {n["id"] for n in rust["nodes"]}
+    assert "src_lib_rs_conn_new" in methods  # the module's `Conn::new` is still a node, only not reached

@@ -127,7 +127,8 @@ def _read(rel: str, source: bytes) -> Read:
     containers: list[tuple] = [("module",)]  # the innermost item's place: module, impl, trait or fn
     impl_now: list[int | None] = []
     generics: list[set[str]] = []
-    frames: list[dict] = []  # locals: name -> ("local", Expr), ("use", names), ("item", (line, name)), ("hidden",)
+    # locals: name -> ("local", Expr), ("use", names), ("item", (line, name)), ("type",) a body's own, ("hidden",)
+    frames: list[dict] = []
 
     def ctx() -> tuple:
         return rel, tuple(scope), impl_now[-1] if impl_now else None
@@ -159,15 +160,28 @@ def _read(rel: str, source: bytes) -> Read:
         names = _segments(_text(node))
         if names is None or len(names) == 1 and any(names[0] in g for g in generics):
             return None
-        return ("self",) if names == ("Self",) else ("path", expand(names), arguments)
+        if names == ("Self",):
+            return ("self",)
+        bound = lookup(names[0]) if frames else None
+        if bound and bound[0] == "type" or globbed() and not (bound and bound[0] == "use"):
+            return None
+        return "path", expand(names), arguments
 
     def lookup(name: str):
+        """A name's binding: past a function's own frame, a nested `fn` sees its blocks' items and uses, no local."""
+        crossed = False
         for frame in reversed(frames):
-            if name in frame:
+            if name in frame and not (crossed and frame[name][0] in ("local", "hidden")):
                 return frame[name]
-            if BARRIER in frame:
-                break
+            crossed = crossed or BARRIER in frame
         return None
+
+    def globbed() -> bool:
+        """A block's glob `use` in sight: any path's first name may be its.
+        shortcut: the glob's module is not read, so the paths and types after it are unknown (libsignal's 55 sends
+        on a closure's `chat: Auth<_>` after `use test_cases::*;`); to read it as a module's glob is if a host's
+        tests suffer."""
+        return any(BARRIER + "*" in f for f in frames)
 
     def expand(names: tuple[str, ...]) -> tuple[str, ...]:
         """A path whose first name a block's `use` binds, from that `use`'s path."""
@@ -223,14 +237,19 @@ def _read(rel: str, source: bytes) -> Read:
     def bare(name: str) -> tuple:
         bound = lookup(name) if frames else None
         if bound is None:
-            return "path", ctx(), (name,)
+            return ("local",) if globbed() else ("path", ctx(), (name,))
         if bound[0] == "item":
             return "fn", rel, bound[1]
         return ("path", ctx(), bound[1]) if bound[0] == "use" else ("local",)
 
     def path(node) -> tuple | None:
         names = _segments(_text(node))
-        return ("path", ctx(), expand(names)) if names else None
+        if not names:
+            return None
+        bound = lookup(names[0]) if frames else None
+        if bound and bound[0] == "type" or globbed() and not (bound and bound[0] == "use"):
+            return ("local",)  # a body's own type, or a glob's name
+        return "path", ctx(), expand(names)
 
     def bind(pattern, e) -> None:
         """A pattern's names in the innermost frame: `x` (its Expr), `(a, b)` (each element), others hidden."""
@@ -252,7 +271,8 @@ def _read(rel: str, source: bytes) -> Read:
         stack = [pattern]
         while stack:
             n = stack.pop()
-            if n.type == "identifier" and not (n.parent is not None and n.parent.child_by_field_name("type") == n):
+            if n.type == "shorthand_field_identifier" or n.type == "identifier" and not (
+                    n.parent is not None and n.parent.child_by_field_name("type") == n):
                 frames[-1][_text(n)] = ("hidden",)
             stack.extend(c for c in n.named_children if c.type not in ("scoped_identifier", "type_identifier"))
 
@@ -296,6 +316,15 @@ def _read(rel: str, source: bytes) -> Read:
                 found.append(p.child_by_field_name("bounds"))
         return [_segments(_text(b)) for f in found if f is not None for b in f.named_children
                 if b.type not in ("removed_trait_bound", "lifetime")]
+
+    def declare(frame: dict, children, rows: int) -> None:
+        """A block's items, seen in all of it: a `fn` by its key, as an item's, a type as the body's own."""
+        for c in children:
+            n = c.child_by_field_name("name")
+            if c.type == "function_item":
+                frame[_text(n)] = ("item", (n.start_point[0] + 1 + rows, _text(n)))
+            elif c.type in ("struct_item", "enum_item", "union_item", "type_item") and n is not None:
+                frame[_text(n)] = ("type",)
 
     def item_place() -> bool:
         return containers[-1][0] in ("module", "impl", "trait")
@@ -384,10 +413,7 @@ def _read(rel: str, source: bytes) -> Read:
             exits.append(frames.pop)
         elif t == "block":
             frame = {}
-            for c in node.named_children:  # a block's items are seen in all of it
-                if c.type == "function_item":
-                    n = c.child_by_field_name("name")
-                    frame[_text(n)] = ("item", (line(n), _text(n)))  # its key, as an item's
+            declare(frame, node.named_children, rows)
             frames.append(frame)
             exits.append(frames.pop)
         elif t == "let_declaration" and frames:
@@ -442,8 +468,6 @@ def _read(rel: str, source: bytes) -> Read:
                 site = "send", value(function.child_by_field_name("value")), _text(name)
             else:
                 return
-            if frames and any(BARRIER + "*" in f for f in frames) and site and site[0] == "path":
-                site = ("local",)  # a block's glob `use`: any name may be its
             text = re.sub(r"\s+", "", src[node.start_byte:name.end_byte].decode("utf-8", "replace"))[:generic.TEXT]
             key = (line(name), _text(name), text)
             sites[key] = site if sites.get(key, site) == site else None  # two of one key: unknown
@@ -462,6 +486,8 @@ def _read(rel: str, source: bytes) -> Read:
             let = tree.named_children[0].child_by_field_name("body").named_children[0]
             argument = let.child_by_field_name("value")
             starts = argument.named_children if item_place() and argument.type == "block" else [argument]
+            if frames and argument.type == "block" and not item_place():  # `cfg_x! { fn g() {} } g();`
+                declare(frames[-1], argument.named_children, rows + tokens.start_point[0])
             walk(starts, sub, rows + tokens.start_point[0], depth + 1)
 
     walk([PARSER.parse(source).root_node], source, 0, 0)
@@ -726,7 +752,7 @@ def resolve(project, files: list) -> callable:
 
     def associated(t, name: str):
         """`T::f`: `f` of the type or trait `t`, a tuple of ("fn", rel, line) items, OUTSIDE or None."""
-        if t == OUTSIDE or isinstance(t, tuple) and t[0] in ("opt", "tuple"):
+        if t == OUTSIDE or isinstance(t, tuple) and t[0] in ("opt", "tuple", "pointer"):
             return OUTSIDE
         m = method(t, name)
         return tuple(("fn", *line) for line in m[1:]) if isinstance(m, tuple) else m
