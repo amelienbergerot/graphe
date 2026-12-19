@@ -579,7 +579,9 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
             reads = dict(zip(rels, pool.map(_read_file, [project.root] * len(rels), rels, chunksize=32), strict=True))
     else:
         reads = {rel: _read_file(project.root, rel) for rel in rels}
-    ids: dict[tuple[str, tuple[int, str]], str] = {}  # filled by `bind`, once the nodes are made
+    # filled by `bind`, once the nodes are made: before it, nothing cached may go through `method` (an `impl`'s type
+    # and a type alias, all `_reader` evaluates, hold no send)
+    ids: dict[tuple[str, tuple[int, str]], str] = {}
     on_disk = {p.relative_to(project.root).as_posix() for p in project.files(".rs")}
     crates = _crates(project, on_disk)
     roots = {r for c in crates for r in c.roots}
