@@ -204,8 +204,7 @@ SPLIT_WORKERS = 8
 # (`impl Tr for std::time::Duration`) or of a type of the prelude (`impl<T> Tr for Vec<T>`) is `@outside` too, as it
 # extends no type of the host (T-0102). Only the shapes the `impl` pattern captures: `impl Tr for std::cell::RefCell<X>`
 # is no class, as before.
-# shortcut: another crate's type is not told from the host's (`impl Tr for uuid::Uuid`, libsignal's 12 joined to its
-# FFI `struct Uuid`), its crates and the host's alike; to read Cargo's workspace if a host's joins suffer.
+# Another crate's type (`impl Tr for uuid::Uuid`, `use uuid::Uuid;`) is told from the host's by the Rust reader (T-0184).
 _RS_PATH = "(scoped_type_identifier path: (_) @path name: (type_identifier) @name)"
 _RS_PRELUDE = '(#match? @name "^(Box|Option|Result|String|Vec)$")'
 RUST_QUERY = """
@@ -1063,12 +1062,14 @@ def _seen(uses: list[Use], named_in: dict[str, set[str]], paths: set[str]) -> li
     return kept
 
 
-def contribute(language: Language, project, resolve=None) -> dict:
+def contribute(language: Language, project, resolve=None, reader=None) -> dict:
     """The contribution of one language (docs/contribution.md): only its own definitions are linked. A host without
     its files contributes nothing, not even an empty coverage. `resolve`, a dedicated reader's (the Java reader's,
     T-0180), is given the project and the files read, `(rel, file id, held, uses)`, and returns what settles a call or
     a send for sure: `(rel, use)` -> `(targets, verdict)`, `external` with no target or `ours` with one, or None
-    to leave it to the name, as below."""
+    to leave it to the name, as below. `reader`, in place of `resolve` (the Rust reader's, T-0184), is given the
+    project and the files that parse, before any node, and returns the classes `(rel, name)` a file only extends that
+    are none of the host's (`@outside`, joined to no class) and its `resolve`, its tables read once."""
     paths = sorted({p for suffix in language.grammars for p in project.files(suffix)})
     if not paths:
         return {}
@@ -1112,12 +1113,24 @@ def contribute(language: Language, project, resolve=None) -> dict:
             results = list(pool.map(functools.partial(_read_named, language.name, project.root, language.tests), rels))
     else:
         results = [_read_file(language, project.root, rel) for rel in rels]
+    # T-0184: the classes `reader` names, `(rel, name)`, are `@outside` too, a file's `use` saying what it extends
+    away, resolve = reader(project, [rel for rel, r in zip(rels, results, strict=True) if r]) if reader else (
+        set(), resolve)
+    if away:
+        for k, (rel, r) in enumerate(zip(rels, results, strict=True)):
+            new = {d: d._replace(outside=True) for d in (r[0] if r else ())
+                   if d.kind == "class" and d.extension and (rel, d.name) in away}
+            if new:  # a use's owner is a definition, the class's own (a `const` of its `impl`) the new one
+                results[k] = ([new.get(d, d) for d in r[0]],
+                              [u._replace(owner=new.get(u.owner, u.owner)) for u in r[1]], r[2])
     # T-0102: a class a file only extends (Rust's `impl T`, `impl Tr for T`) joins the class of that whole name, when
     # one file declares it: no node of its own, its uses that class's, its methods contained by that class (by name)
-    # and by their file. One `@outside` (`impl<T> Tr for T`, `impl Tr for std::time::Duration`) stays its file's class.
-    # shortcut: declared in several files (libsignal's 26 `Error`s) or in none, it stays its file's class too, no
-    # import telling which `Error` it extends (Rust's reader, T-0131, settles calls, not this node); to read Rust's
-    # `use` here if a host's `T { .. }` suffer.
+    # and by their file. One `@outside` (`impl<T> Tr for T`, `impl Tr for std::time::Duration`, another crate's type by
+    # the Rust reader, T-0184) stays its file's class. Outside by its file and its name: a file extending both the
+    # host's `Uuid` and `uuid::Uuid` joins both to the host's, as before.
+    # shortcut: declared in several files (libsignal's 26 `Error`s) or in none, it stays its file's class too, the
+    # Rust reader's `use` telling only another crate's type from the host's, not which host `Error` it extends; to
+    # tell it if a host's `T { .. }` suffer.
     declaring = Counter(fold(d.name) for r in results if r for d in r[0] if d.kind == "class" and not d.extension)
     for rel, result in zip(rels, results, strict=True):
         if result is None:

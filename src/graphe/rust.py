@@ -110,7 +110,7 @@ class Read(NamedTuple):
     ("unwrap", e), ("await", e) or None."""
     items: list  # (scope, kind, name, line, alias Expr): kind fn, type, trait, alias, mod
     uses: list  # (scope, names, the name it binds or "*")
-    impls: list  # (scope, self Expr, trait names or None)
+    impls: list  # (scope, self Expr, trait names or None, its type's last name as written)
     methods: list  # (impl index, or ("trait", scope, name), name, line)
     returns: dict  # (line, name) -> (return Expr, async)
     fields: dict  # (scope, struct name) -> {field: Expr}
@@ -361,8 +361,11 @@ def _read(rel: str, source: bytes) -> Read:
             on = node.child_by_field_name("type")
             if trait is not None and on is not None and on.type == "type_identifier" and _text(on) in generics[-1]:
                 blankets.append((tuple(scope), _segments(_text(trait)), bounds(node, _text(on))))
-            impls.append((tuple(scope), ("type", ctx(), typed(node.child_by_field_name("type"))),
-                          _segments(_text(trait)) if trait is not None else None))
+            written = on  # its last name as the generic reader names its class: a block's `use X as Y` unexpanded
+            while written is not None and written.type in ("reference_type", "generic_type"):
+                written = written.child_by_field_name("type")
+            impls.append((tuple(scope), ("type", ctx(), typed(on)), _segments(_text(trait)) if trait is not None else None,
+                          _text(written).rsplit("::", 1)[-1] if written is not None else None))
             impl_now.append(len(impls) - 1)
             containers.append(("impl", len(impls) - 1))
             exits.extend([generics.pop, impl_now.pop, containers.pop])
@@ -570,24 +573,18 @@ def _crates(project, rels: set[str]) -> list[Crate]:
     return found
 
 
-def resolve(project, files: list) -> callable:
-    """`generic.contribute`'s `resolve`: the tables of the Rust files read, and the function that settles a call or a
-    send for sure, or leaves it (None)."""
-    rels = [rel for rel, *_ in files]
+def _reader(project, rels: list[str]) -> tuple[set, callable]:
+    """The tables of the Rust files that parse, read once before the generic reader's nodes: the classes `(rel, name)`
+    a file only extends that are none of the host's (`generic.contribute`'s `reader`, T-0184), and `bind`, which,
+    given the files read, returns the function that settles a call or a send for sure, or leaves it (None)."""
     if sum((project.root / rel).stat().st_size for rel in rels) >= generic.SPLIT_BYTES:
         with ProcessPoolExecutor(min(generic.SPLIT_WORKERS, os.cpu_count() or 1)) as pool:
             reads = dict(zip(rels, pool.map(_read_file, [project.root] * len(rels), rels, chunksize=32), strict=True))
     else:
         reads = {rel: _read_file(project.root, rel) for rel in rels}
-    # a callable's id by the line and the name of its name: an overload's, its group's (T-0157)
+    # filled by `bind`, once the nodes are made: before it, nothing cached may go through `method` (an `impl`'s type
+    # and a type alias, all `_reader` evaluates, hold no send)
     ids: dict[tuple[str, tuple[int, str]], str] = {}
-    for rel, _, held, _ in files:
-        group = {(d.kind, d.name): i for d, i in held.items() if d.kind != "overload"}
-        for d, i in held.items():
-            if d.kind in ("function", "method", "abstract"):
-                ids.setdefault((rel, (d.line, d.name.rsplit(".", 1)[-1])), i)
-            elif d.kind == "overload":
-                ids[rel, (d.line, d.name.rsplit(".", 1)[-1])] = group[d.of, d.name]
     on_disk = {p.relative_to(project.root).as_posix() for p in project.files(".rs")}
     crates = _crates(project, on_disk)
     roots = {r for c in crates for r in c.roots}
@@ -910,7 +907,7 @@ def resolve(project, files: list) -> callable:
             needs = [b[-1] if b and b[-1] in MARKERS else identity((rel, scope), b) for b in needs]
             if isinstance(tr, tuple) and tr[0] != OUTSIDE and None not in needs:
                 blanket.append((tr, needs))
-        for index, (scope, _, trait) in enumerate(r.impls):
+        for index, (scope, _, trait, _) in enumerate(r.impls):
             t = self_type(rel, index)
             if not isinstance(t, tuple) or t[0] != "type":
                 if trait:  # `impl Ext for Result<T, E>`, `impl<T> Ext for T`: a std type's send may be one of these
@@ -953,7 +950,26 @@ def resolve(project, files: list) -> callable:
         targets = {ids.get(line) for line in lines}
         return ([targets.pop()], "ours") if len(targets) == 1 and None not in targets else None
 
-    return settle
+    def bind(_, files: list) -> callable:
+        """`generic.contribute`'s `resolve`: `settle`, each callable's id known by its line and its name."""
+        for rel, _, held, _ in files:
+            group = {(d.kind, d.name): i for d, i in held.items() if d.kind != "overload"}
+            for d, i in held.items():
+                if d.kind in ("function", "method", "abstract"):
+                    ids.setdefault((rel, (d.line, d.name.rsplit(".", 1)[-1])), i)
+                elif d.kind == "overload":  # an overload's, its group's (T-0157)
+                    ids[rel, (d.line, d.name.rsplit(".", 1)[-1])] = group[d.of, d.name]
+        return settle
+
+    # T-0184: a file's class of a name, when each of its `impl`s of that name is of a type outside the host
+    # (`impl Tr for uuid::Uuid`, `use uuid::Uuid;`). shortcut: one the reader cannot place still joins the host's, as
+    # before (libsignal's 10 in `convert.rs`s behind a cycle of globs, BACKLOG.md); to read such a cycle if joins suffer
+    extended: dict[tuple[str, str], list[bool]] = defaultdict(list)
+    for rel, r in reads.items():
+        for index, (*_, written) in enumerate(r.impls):  # by the name written, as the generic reader's class
+            if written is not None:
+                extended[rel, written].append(self_type(rel, index) == OUTSIDE)
+    return {key for key, away in extended.items() if all(away)}, bind
 
 
-contribute = functools.partial(generic.contribute, generic.RUST, resolve=resolve)
+contribute = functools.partial(generic.contribute, generic.RUST, reader=_reader)
