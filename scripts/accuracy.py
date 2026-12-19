@@ -4,7 +4,7 @@
     uv run python scripts/accuracy.py label [HOST ...] [--batch 8] [--jobs 4]
     uv run python scripts/accuracy.py score [HOST ...] [--graphs DIR]
 
-`draw` finds the call expressions of a host's files (Python's `ast`, tree-sitter's Go, Java and Rust grammars, none of
+`draw` finds the call expressions of a host's files (Python's `ast`, tree-sitter's Go, Java, Rust and Kotlin grammars, none of
 graphe's readers, so a call a reader misses can be drawn) and draws N at random into `tests/accuracy/<host>.jsonl`.
 `label` asks an agent, graphe out of its reach, the definition each site really reaches (`tests/accuracy/prompt.md`):
 `claude -p` in a fresh, empty `CLAUDE_CONFIG_DIR` (only the credentials copied in), in the host's clone, its tools
@@ -18,6 +18,11 @@ shortcut: Rust's macro invocation `m!(..)` is not drawn, nor a call in its argum
 (`cfg_rt! { .. }`): the grammar keeps them as tokens; to draw them if a reader expands macros. Its `break (a, b)`
 and `m! {..} (a, b)` parse as calls, drawn with no callee (3 of tokio's 37513, none drawn): kept, as skipping them
 would change the population and so tokio's draw; to skip them at the next host's draw.
+Kotlin's `call_expression`: `f(x)`, `f { .. }`, `f(x) { .. }` (one site), `x.f()`, `x?.f()`, `x.f<T>()`, `Foo(x)`
+(a constructor called).
+shortcut: a Kotlin file the grammar does not parse draws no site (ktor: 84 of 2483 files, 3650 call expressions); a
+bare generic call with arguments, `f<T>(x)`, `x.f<T>(x)`, `f<T> { .. }`, parses as two comparisons, `(f < T) > (x)`,
+and is not drawn (ktor: 957, beside 98545 sites drawn from); to draw them if the grammar reads them.
 The hosts are the clones of `scripts/sample_hosts.py` (`hosts` beside this repository), at their pinned commit.
 Not in CI: the hosts are outside the repository.
 """
@@ -41,12 +46,14 @@ from pathlib import Path
 import tree_sitter
 import tree_sitter_go
 import tree_sitter_java
+import tree_sitter_kotlin
 import tree_sitter_rust
 
 PARSERS = {"go": tree_sitter.Parser(tree_sitter.Language(tree_sitter_go.language())),
            "java": tree_sitter.Parser(tree_sitter.Language(tree_sitter_java.language())),
+           "kt": tree_sitter.Parser(tree_sitter.Language(tree_sitter_kotlin.language())),
            "rs": tree_sitter.Parser(tree_sitter.Language(tree_sitter_rust.language()))}
-LANGUAGES = {"django": ".py", "gitea": ".go", "guava": ".java", "tokio": ".rs"}
+LANGUAGES = {"django": ".py", "gitea": ".go", "guava": ".java", "tokio": ".rs", "ktor": ".kt"}
 REPO = Path(__file__).resolve().parent.parent
 HERE = REPO / "tests" / "accuracy"
 PROMPT = HERE / "prompt.md"
@@ -59,11 +66,19 @@ def calls_in(rel: str, text: str) -> list[dict]:
     lines = text.split("\n")
     if not rel.endswith(".py"):
         tree = PARSERS[rel.rpartition(".")[2]].parse(text.encode("utf-8"))
+        if rel.endswith(".kt") and tree.root_node.has_error:
+            return []
         stack = [tree.root_node]
         while stack:
             node = stack.pop()
             stack.extend(node.children)
-            if node.type == "call_expression":  # Go, Rust
+            if node.type == "call_expression" and rel.endswith(".kt"):  # Kotlin's grammar names no fields
+                function, *rest = node.named_children
+                if function.type == "call_expression" and [r.type for r in rest] == ["annotated_lambda"]:
+                    continue  # `f(x) { .. }`: the trailing lambda of the call within, one site
+                last = function.children[-1] if function.type == "navigation_expression" else function
+                name = last if last.type == "identifier" else None
+            elif node.type == "call_expression":  # Go, Rust
                 function = node.child_by_field_name("function")
                 if function.type == "generic_function":  # Rust's `f::<T>(x)`, `x.f::<T>()`
                     function = function.child_by_field_name("function")
@@ -155,7 +170,10 @@ def score(graph: dict, sites: list[dict]) -> dict:
                       if n["kind"] in CALLABLE)
     at = defaultdict(list)  # "file:line" -> the call links drawn there
     for link in graph["links"]:
-        if CALLS & set(link["relations"]):
+        # Kotlin's `Foo(x)` is a `references` link to its class (T-0185: django, gitea, guava and tokio score
+        # identically with it); a function's `references` is a value passed, not called
+        if CALLS & set(link["relations"]) or "references" in link["relations"] and \
+                nodes[link["target"]]["kind"] == "class":
             for location in link["locations"]:
                 at[location].append(link)
 

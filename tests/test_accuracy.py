@@ -43,6 +43,15 @@ def test_rust_calls_are_call_expressions_a_chain_by_its_name_s_line_a_macro_no_s
     assert next(s for s in sites if s["callee"] == "m")["start"] == 3
 
 
+def test_kotlin_calls_are_call_expressions_a_chain_by_its_name_s_line_a_trailing_lambda_a_call():
+    text = "fun f() {\n    run { h() }\n    t(1) { 2 }\n    x?.m(2)\n    a.b\n        .n<T>()\n    Foo(x)\n    v()()\n}\n"
+    sites = accuracy.calls_in("src/A.kt", text)
+    assert sorted((s["line"], s["callee"]) for s in sites) == [
+        (2, "h"), (2, "run"), (3, "t"), (4, "m"), (6, "n"), (7, "Foo"), (8, ""), (8, "v")]
+    assert next(s for s in sites if s["callee"] == "n")["start"] == 5
+    assert accuracy.calls_in("src/A.kt", "fun f( {\n    g()\n}\n") == []
+
+
 def test_a_labeller_s_answer_is_the_last_json_block_of_its_reply():
     reply = 'Reading...\n```json\n[{"site": "a.py:3:5", "target": "b.py:10", "reason": "imported", "needed": "name"}, ' \
             '{"site": "a.py:4:1", "target": "outside", "reason": "os.path", "needed": "name"}]\n```\n'
@@ -82,6 +91,12 @@ GRAPH = {
         {"source": "f", "target": "C.m", "relations": ["references"], "confidence": "EXTRACTED",
          "locations": ["a.py:6"]},  # not a call's link
     ]}
+
+
+def test_a_class_called_scores_by_its_references_link():
+    graph = GRAPH | {"links": [{"source": "f", "target": "C", "relations": ["references"], "confidence": "INFERRED",
+                                "locations": ["a.py:4"]}]}
+    assert accuracy.score(graph, [_labelled(4, "C", "b.py:1")])["recall"]["all"] == (1, 1)
 
 
 def _labelled(line, callee, target, needed="name"):
