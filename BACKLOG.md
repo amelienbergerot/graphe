@@ -501,6 +501,16 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Reading a glob that cycles back as bringing nothing (a name in the cycle
   is found where it is declared) would settle them, and the calls behind
   such globs too: to measure on tokio's benchmark and on bevy's globs.
+- **A module constant's readers are none of its callers.** (graphe,
+  2026-12-19, T-0184) Turning `rust.contribute` from a `functools.partial`
+  into a function, I needed what relied on a reader being a partial. The
+  hook said `SUFFIXES` (`src/graphe/readers.py`) and `Language.apart` had
+  "no caller in the graph"; `cli.py:298` reads `SUFFIXES[name]`, and
+  `generic._reader_language` tests `isinstance(reader, functools.partial)`.
+  Found by a failing test (`KeyError: 'rust'`), then a grep for
+  `isinstance(.*partial)`. A read of a module-level name imported from the
+  host (`from graphe.readers import SUFFIXES`), linked as a `references`
+  to its definition, would have shown both readers before the edit.
 
 ## Settled
 
