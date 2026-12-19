@@ -356,11 +356,14 @@ def test_a_rust_function_s_body_scopes_its_items_and_bindings(tmp_path: Path):
 def test_a_rust_impl_for_another_crates_type_joins_no_host_type(tmp_path: Path):
     """T-0184, libsignal's 12: `impl Tr for uuid::Uuid`, or `use uuid::Uuid;` then `impl Tr for Uuid`, extends the
     `uuid` crate's type, not the host's `struct Uuid`: its file's class, as std's. The host's own `Uuid` by its `use`,
-    and one the reader cannot place (no `use`), still join it."""
+    and one the reader cannot place (no `use`), still join it. A class is keyed by the name written, as the generic
+    reader's: `impl Tr for Raw` after a block's `use crate::ffi::Uuid as Raw;` is no `Uuid`, and keeps `Raw` joined."""
     project = Project(tmp_path, {
         "Cargo.toml": CARGO.format(name="bridge", dependencies='uuid = "1"\n'),
-        "src/lib.rs": "mod ffi;\nmod a;\nmod b;\nmod c;\nmod d;\n",
-        "src/ffi.rs": "pub struct Uuid { bytes: [u8; 16] }\n",
+        "src/lib.rs": "mod ffi;\nmod a;\nmod b;\nmod c;\nmod d;\nmod e;\n",
+        "src/ffi.rs": "pub struct Uuid { bytes: [u8; 16] }\npub struct Raw;\n",
+        "src/e.rs": "fn f() { use crate::ffi::Uuid as Raw; impl Tr for Raw { fn inner() {} } }\n"
+                    "impl Tr for uuid::Raw {}\n",
         "src/a.rs": "impl Tr for uuid::Uuid { fn convert_from() {} }\n",
         "src/b.rs": "use uuid::Uuid;\nimpl From<u8> for Uuid { fn from() {} }\n",
         "src/c.rs": "use crate::ffi::Uuid;\nimpl Uuid { fn own() {} }\n",
@@ -368,7 +371,8 @@ def test_a_rust_impl_for_another_crates_type_joins_no_host_type(tmp_path: Path):
     })
     rust = READERS["rust"](project)
     classes = {n["id"] for n in rust["nodes"] if n["kind"] == "class"}
-    assert classes == {"src_ffi_rs_uuid", "src_a_rs_uuid", "src_b_rs_uuid"}
+    assert classes == {"src_ffi_rs_uuid", "src_ffi_rs_raw", "src_a_rs_uuid", "src_b_rs_uuid"}
     contains = {(e["source"], e["target"]) for e in rust["links"] if e["relation"] == "contains"}
     assert {s for s, t in contains if t.endswith("_from")} == {"src_a_rs_uuid", "src_b_rs_uuid"}
     assert ("src_ffi_rs_uuid", "src_c_rs_uuid_own") in contains and ("src_ffi_rs_uuid", "src_d_rs_uuid_unplaced") in contains
+    assert ("src_ffi_rs_raw", "src_e_rs_raw_inner") in contains

@@ -1114,9 +1114,10 @@ def contribute(language: Language, project, resolve=None, reader=None) -> dict:
     else:
         results = [_read_file(language, project.root, rel) for rel in rels]
     # T-0184: the classes `reader` names, `(rel, name)`, are `@outside` too, a file's `use` saying what it extends
-    away, resolve = reader(project, [rel for rel, r in zip(rels, results) if r]) if reader else (set(), resolve)
+    away, resolve = reader(project, [rel for rel, r in zip(rels, results, strict=True) if r]) if reader else (
+        set(), resolve)
     if away:
-        for k, (rel, r) in enumerate(zip(rels, results)):
+        for k, (rel, r) in enumerate(zip(rels, results, strict=True)):
             new = {d: d._replace(outside=True) for d in (r[0] if r else ())
                    if d.kind == "class" and d.extension and (rel, d.name) in away}
             if new:  # a use's owner is a definition, the class's own (a `const` of its `impl`) the new one
