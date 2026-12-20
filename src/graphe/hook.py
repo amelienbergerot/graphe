@@ -137,16 +137,24 @@ def _started(graph: Path, nodes: list[dict], areas: list | None = None) -> str:
                 area + (f" ({', '.join(within)})" if within else "") for area, within in areas) + "." if areas else ""))
 
 
+def _unknown(node: list) -> str:
+    """T-0186: an absence is an unknown when calls of the node's name went unattributed (an index an older graphe
+    built has no count)."""
+    count = node[8] if len(node) > 8 else 0
+    return f" ({count} call{'s' * (count != 1)} of its name it could not attribute)" if count else ""
+
+
 def _callers(node: list) -> str:
     """`3 callers: a/ 2, tests 1`, from the index's node (`cli.hook_index`)."""
     count, where = node[4], node[5]
-    return f"{count} caller{'s' * (count != 1)}: {where}" if count else "no caller in the graph"
+    return f"{count} caller{'s' * (count != 1)}: {where}" if count else "no caller in the graph" + _unknown(node)
 
 
 def _tests(node: list) -> str:
     """`169 tests reach it: tests/migrations/ 150, ...`, from the index's node: what to run."""
     count, where = node[6], node[7]
-    return f"{count} test{'s' * (count != 1)} reach it: {where}" if count else "no test reaches it in the graph"
+    return f"{count} test{'s' * (count != 1)} reach it: {where}" if count else \
+        "no test reaches it in the graph" + _unknown(node)
 
 
 def _cut(lines: list[str], what: str) -> list[str]:
