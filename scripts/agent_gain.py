@@ -1,23 +1,29 @@
-"""Whether an agent works better with the graph: Django tasks, an agent with and without graphe (T-0156, T-0162).
+"""Whether an agent works better with the graph: Django or gitea tasks, an agent with and without graphe (T-0156, T-0162).
 
-    uv run python scripts/agent_gain.py mine  --work E:/dev/hosts/agent-gain [--count 10] [--seed 156]
+    uv run python scripts/agent_gain.py mine  --work E:/dev/hosts/agent-gain [--host django] [--count 10] [--seed 156]
     uv run python scripts/agent_gain.py run   --work E:/dev/hosts/agent-gain [--arms without,with] [--runs 3] [--jobs 1]
                                               [--ceiling 0.5] [--week-ceiling 0.5] [--graphe EXE] [--plugin DIR]
     uv run python scripts/agent_gain.py score --work E:/dev/hosts/agent-gain
 
 A task is a commit "Fixed #N" on Django's main after the model's cutoff, replayed from its parent: the Trac ticket's
 text as prompt, its tests hidden until scoring, kept only if one test goes from fail to pass (SWE-bench's recipe).
+On gitea (T-0187), a pull request squash-merged on main, closing one issue whose text is the prompt (never the pull
+request's, which tells the fix), with a unit test `go test` runs: `tests/`'s integration tests need a built gitea.
+Out, a task whose tests do not build before the fix: they call an API the agent would have to guess.
 `mine` draws the candidates in a seeded order and validates them until --count pass, into --tasks
 (tests/agent_gain/tasks.jsonl, the pilot's; T-0175's full set: tests/agent_gain/full.jsonl).
 `run` runs Claude Code headless per task, arm and run, in a one-commit checkout of the parent, and scores the patch
 by the task's tests (runs.jsonl, transcripts/ under --work). The arms: "without" graphe, "with" it (T-0156), "hook"
-(T-0178: graphe from that branch, its hook answering); a graphe arm takes --graphe and --plugin, so a campaign of
-"hook" runs after the others with its own. `score` prints the report: cost per arm (all input tokens at the input
+(T-0178: graphe from that branch, its hook answering), "instructed" (T-0187: the hook's, told by the tree's
+CLAUDE.md to use graphe); a graphe arm takes --graphe and --plugin, so a campaign of "hook" runs after the others
+with its own. `score` prints the report: cost per arm (all input tokens at the input
 rate, so the cache and run order do not bias it), resolve rate, how often an arm called graphe, and for each pair of
 arms the paired Wilcoxon test and Miller's sizing of the full set.
 
 --work holds a clone of Django (`git clone --filter=blob:none https://github.com/django/django.git django`), a venv
-with asgiref, sqlparse and tzdata (`venv/`), and everything the runs write. Not in CI: it spends the subscription.
+with asgiref, sqlparse and tzdata (`venv/`), and everything the runs write; gitea's its clone (`gitea`) and Go's
+portable zip unpacked (`go/`, the version of gitea's `go.mod`). One --work per host: `score` pools every run of its
+runs.jsonl (T-0187: E:/dev/hosts/agent-gain-gitea). Not in CI: it spends the subscription.
 """
 
 from __future__ import annotations
@@ -57,24 +63,44 @@ RATES = {  # dollars per million tokens, in and out (the claude-api skill's tabl
     "claude-opus-5-5": (4.0, 20.0),
 }
 FIXED = re.compile(r"^Fixed #(\d+) -- ")
+PULL = re.compile(r" \(#(\d+)\)$")  # gitea's squash merge: `fix(api): apply the secret (#40909)`
+# The test files, out of the gold patch and applied at scoring: Django's tests/; gitea's `_test.go` beside the code,
+# its testdata/ and tests/
+TEST_SPECS = {"django": ["tests"], "gitea": [":(glob)**/*_test.go", ":(glob)**/testdata/**", "tests"]}
+CODE_SPECS = {"django": [".", ":(exclude)tests"],
+              "gitea": [".", ":(exclude,glob)**/*_test.go", ":(exclude,glob)**/testdata/**", ":(exclude)tests"]}
+GO = Path("go/bin")  # shortcut: `go.exe`, Windows' name, as VENV_PYTHON's layout
+INSTRUCTION = ("\nBefore searching or reading code, use `graphe explain NAME` and `graphe callers NAME`; before an "
+               "edit, `graphe affected`.\n")  # T-0187: the "instructed" arm's CLAUDE.md, as a user would write it
 MAX_CODE_FILES = 5  # T-0162: out, the PRs touching more code files
 HEAD = re.compile(r"^\w+ \(([\w.]+)\)")  # `test_x (app.tests.Case.test_x)`, Python 3.11's form
 STATUS = re.compile(r" \.\.\. (ok|FAIL|ERROR|skipped|expected failure|unexpected success)\b")
-ARMS = ("without", "with", "hook")  # the order a pair is told in: the later minus the earlier
+ARMS = ("without", "with", "hook", "instructed")  # the order a pair is told in: the later minus the earlier
 REBUILT = "(the graph is older than the code or the tool: rebuilding)"  # graphe's line when a query rebuilds
 OUTCOME = {"ok": "pass", "expected failure": "pass", "skipped": "skip", "FAIL": "fail", "ERROR": "fail",
            "unexpected success": "fail"}
 
 
-def is_candidate(subject: str, paths: list[str]) -> bool:
-    """A commit fixing a Trac ticket, with tests, touching 1 to MAX_CODE_FILES files of django/."""
+def is_candidate(subject: str, paths: list[str], host: str = "django") -> bool:
+    """A commit fixing a Trac ticket, with tests, touching 1 to MAX_CODE_FILES files of django/. On gitea, a pull
+    request's squash merge with a unit test (a `_test.go` outside tests/), touching 1 to MAX_CODE_FILES `.go` files
+    beside its tests."""
+    if host == "gitea":
+        code = sum(p.endswith(".go") and not p.endswith("_test.go") and "testdata/" not in p
+                   and not p.startswith("tests/") for p in paths)
+        unit = any(p.endswith("_test.go") and not p.startswith("tests/") for p in paths)
+        return bool(PULL.search(subject)) and unit and 0 < code <= MAX_CODE_FILES
     code = sum(p.startswith("django/") for p in paths)
     return bool(FIXED.match(subject)) and any(p.startswith("tests/") for p in paths) and 0 < code <= MAX_CODE_FILES
 
 
-def test_labels(paths: list[str]) -> list[str]:
+def test_labels(paths: list[str], host: str = "django") -> list[str]:
     """runtests.py's labels for the touched test files: a test module by its dotted path, any other module of an app
-    by the app (its fixtures and models serve all its tests); not the files outside a .py."""
+    by the app (its fixtures and models serve all its tests); not the files outside a .py. On gitea, the packages of
+    the touched unit tests, as `go test` takes them."""
+    if host == "gitea":
+        return sorted({f"./{d}" if (d := p.rpartition("/")[0]) else "." for p in paths
+                       if p.endswith("_test.go") and not p.startswith("tests/")})
     modules, apps = set(), set()
     for p in paths:
         parts = p.removesuffix(".py").split("/")
@@ -97,6 +123,27 @@ def parse_tests(output: str) -> dict[str, str]:
             if statuses.get(current) != "fail":
                 statuses[current] = status
     return statuses
+
+
+def parse_go(output: str) -> dict[str, str]:
+    """`go test -json`'s events to pass, fail or skip per `package Test`, a subtest `Test/case` its own; a package
+    that does not build gives none."""
+    statuses = {}
+    for line in output.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("Test") and event.get("Action") in ("pass", "fail", "skip"):
+            statuses[f"{event['Package']} {event['Test']}"] = event["Action"]
+    return statuses
+
+
+def built_before(before: dict[str, str], fail_to_pass: list[str]) -> bool:
+    """T-0187: every Go package of the FAIL_TO_PASS ran a test before the fix. One whose hidden tests call what the fix
+    adds does not build: the agent would have to guess that API's names and signatures, which the issue does not give."""
+    built = {t.split(" ")[0] for t in before}
+    return all(t.split(" ")[0] in built for t in fail_to_pass)
 
 
 def classify(before: dict[str, str], after: dict[str, str]) -> tuple[list[str], list[str]]:
@@ -237,11 +284,22 @@ def checkout(clone: Path, commit: str, tree: Path) -> None:
     git(tree, "reset", "-q", "--hard", "main")
 
 
-def run_tests(tree: Path, labels: list[str], python: Path) -> dict[str, str]:
+def go_env(work: Path) -> dict[str, str]:
+    """T-0187: Go from --work, its modules and builds cached there for every run, no other toolchain fetched."""
+    return {"GOTOOLCHAIN": "local", "GOPATH": str(work / "gopath"), "GOCACHE": str(work / "gocache")}
+
+
+def run_tests(tree: Path, labels: list[str], work: Path, host: str) -> dict[str, str]:
+    if host == "gitea":
+        env = dict(os.environ, **go_env(work), PATH=os.pathsep.join([str(work / GO), os.environ["PATH"]]))
+        p = subprocess.run([str(work / GO / "go.exe"), "test", "-json", "-count=1", *labels], cwd=tree, env=env,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3600,
+                           stdin=subprocess.DEVNULL)
+        return parse_go(p.stdout)
     env = dict(os.environ, PYTHONPATH=str(tree), PYTHONIOENCODING="utf-8")
-    p = subprocess.run([str(python), "tests/runtests.py", "--verbosity", "2", "--parallel", "1", *labels], cwd=tree,
-                       env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3600,
-                       stdin=subprocess.DEVNULL)
+    p = subprocess.run([str(work / VENV_PYTHON), "tests/runtests.py", "--verbosity", "2", "--parallel", "1", *labels],
+                       cwd=tree, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=3600, stdin=subprocess.DEVNULL)
     return parse_tests(p.stdout + p.stderr)
 
 
@@ -249,7 +307,7 @@ def patched_paths(patch: bytes) -> list[str]:
     return re.findall(r"^diff --git a/(\S+) b/", patch.decode("utf-8", "replace"), re.MULTILINE)
 
 
-def evaluate(tree: Path, task: dict, patch: bytes, python: Path) -> dict[str, str]:
+def evaluate(tree: Path, task: dict, patch: bytes, work: Path) -> dict[str, str]:
     """The task's tests over the patch, SWE-bench's way: the patch less the test files, then the PR's tests."""
     git(tree, "reset", "-q", "--hard")
     git(tree, "clean", "-fdq")
@@ -257,20 +315,20 @@ def evaluate(tree: Path, task: dict, patch: bytes, python: Path) -> dict[str, st
     if patch.strip():
         git(tree, "apply", "--binary", *(f"--exclude={p}" for p in patched_paths(test_patch)), "-", data=patch)
     git(tree, "apply", "--binary", "-", data=test_patch)
-    return run_tests(tree, task["test_labels"], python)
+    return run_tests(tree, task["test_labels"], work, task["host"])
 
 
 # Mining
 
 
-def candidates(clone: Path) -> list[dict]:
+def candidates(clone: Path, host: str = "django") -> list[dict]:
     log = git(clone, "log", f"--since={SINCE}", "--first-parent", "--format=%x00%H%x09%cs%x09%s", "--name-only",
               "origin/main").decode("utf-8", "replace")
     found = []
     for entry in log.split("\0")[1:]:
         head, *paths = entry.strip().splitlines()
         sha, day, subject = head.split("\t", 2)
-        if is_candidate(subject, [p for p in paths if p]):
+        if is_candidate(subject, [p for p in paths if p], host):
             found.append({"commit": sha, "merged": day, "subject": subject, "paths": [p for p in paths if p]})
     return sorted(found, key=lambda c: c["commit"])
 
@@ -285,55 +343,86 @@ def trac(ticket: str) -> str:
     return f"{row['summary']}\n\n{row['description']}".replace("\r\n", "\n").strip()
 
 
-def pull_request(sha: str) -> int | None:
+def gh(*args: str) -> str | None:
+    """gh's output, None when it fails."""
     # shortcut: gh off the PATH found at its Windows install only, to take a path if another machine runs this
-    gh = shutil.which("gh") or r"C:\Program Files\GitHub CLI\gh.exe"
-    p = subprocess.run([gh, "api", f"repos/django/django/commits/{sha}/pulls", "--jq", ".[0].number"],
-                       capture_output=True, text=True)
-    return int(p.stdout) if p.returncode == 0 and p.stdout.strip().isdigit() else None
+    exe = shutil.which("gh") or r"C:\Program Files\GitHub CLI\gh.exe"
+    p = subprocess.run([exe, *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return p.stdout if p.returncode == 0 else None
 
 
-def validate(work: Path, candidate: dict) -> dict | str:
-    """The task, or why the candidate is out: no test going from fail to pass, no ticket text."""
-    clone, sha = work / "django", candidate["commit"]
+def pull_request(sha: str) -> int | None:
+    out = (gh("api", f"repos/django/django/commits/{sha}/pulls", "--jq", ".[0].number") or "").strip()
+    return int(out) if out.isdigit() else None
+
+
+def closed_issues(pull: int) -> list[int]:
+    """The issues a gitea pull request closes, as GitHub reads its `Fix #N`."""
+    query = ('query($n:Int!){repository(owner:"go-gitea",name:"gitea"){pullRequest(number:$n)'
+             '{closingIssuesReferences(first:5){nodes{number}}}}}')
+    out = gh("api", "graphql", "-F", f"n={pull}", "-f", f"query={query}",
+             "--jq", ".data.repository.pullRequest.closingIssuesReferences.nodes[].number")
+    return [int(n) for n in (out or "").split()]
+
+
+def issue(number: int) -> str:
+    """A gitea issue's title and text, never its comments: they discuss the fix, as Trac's."""
+    out = gh("api", f"repos/go-gitea/gitea/issues/{number}", "--jq", r'.title + "\n\n" + (.body // "")')
+    if out is None:
+        raise ValueError(f"gh returned no gitea issue {number}")
+    return out.replace("\r\n", "\n").strip()
+
+
+def validate(work: Path, candidate: dict, host: str = "django") -> dict | str:
+    """The task, or why the candidate is out: a gitea pull request closing no single issue, no ticket text, no test
+    going from fail to pass. The text first: one request, where the tests take minutes."""
+    clone, sha = work / host, candidate["commit"]
+    if host == "gitea":
+        pull = int(PULL.search(candidate["subject"]).group(1))
+        issues = closed_issues(pull)
+        if len(issues) != 1:
+            return f"closes {len(issues)} issues, not one"
+        ticket, text = str(issues[0]), issue(issues[0])
+    else:
+        ticket = FIXED.match(candidate["subject"]).group(1)
+        pull, text = pull_request(sha), trac(ticket)
+    if len(text.splitlines()) < 3:
+        return "no ticket description"
     parent = git(clone, "rev-parse", f"{sha}^").decode().strip()
-    test_patch = git(clone, "diff", "--binary", parent, sha, "--", "tests")
-    gold = git(clone, "diff", "--binary", parent, sha, "--", ".", ":(exclude)tests")
-    labels = test_labels(candidate["paths"])
+    test_patch = git(clone, "diff", "--binary", parent, sha, "--", *TEST_SPECS[host])
+    gold = git(clone, "diff", "--binary", parent, sha, "--", *CODE_SPECS[host])
+    labels = test_labels(candidate["paths"], host)
     tree = work / "mine" / sha[:12]
     checkout(clone, parent, tree)
-    python = work / VENV_PYTHON
-    task = {"test_patch": test_patch.decode(), "test_labels": labels}
-    before = evaluate(tree, task, b"", python)
-    after = evaluate(tree, task, gold, python)  # the gold patch scored as an agent's would be
+    task = {"host": host, "test_patch": test_patch.decode(), "test_labels": labels}
+    before = evaluate(tree, task, b"", work)
+    after = evaluate(tree, task, gold, work)  # the gold patch scored as an agent's would be
     remove(tree)
     fail_to_pass, pass_to_pass = classify(before, after)
     if not fail_to_pass:
         return f"no test from fail to pass ({len(after)} tests after)"
-    ticket = FIXED.match(candidate["subject"]).group(1)
-    text = trac(ticket)
-    if len(text.splitlines()) < 3:
-        return "no ticket description"
-    return {"id": f"django-{ticket}", "host": "django", "pr": pull_request(sha), "ticket": ticket, "commit": sha,
+    if host == "gitea" and not built_before(before, fail_to_pass):
+        return "a package does not build before the fix: its tests call what the fix adds"
+    return {"id": f"{host}-{ticket}", "host": host, "pr": pull, "ticket": ticket, "commit": sha,
             "parent": parent, "merged": candidate["merged"], "problem_statement": text, "test_labels": labels,
             "FAIL_TO_PASS": fail_to_pass, "PASS_TO_PASS": pass_to_pass, "test_patch": test_patch.decode()}
 
 
-def mine(work: Path, count: int, seed: int, tasks_file: Path | None = None) -> None:
+def mine(work: Path, count: int, seed: int, tasks_file: Path | None = None, host: str = "django") -> None:
     """Draws the candidates in a seeded order and validates them until `count` pass: a seeded random draw among
     the validated candidates, without validating them all. Each verdict goes to mine.jsonl under --work; a commit
     another seed drew there is not drawn again (T-0175: the full set leaves out the pilot's tasks)."""
     tasks_file, log_path = tasks_file or TASKS, work / "mine.jsonl"
     drawn = {e["commit"] for e in map(json.loads, log_path.read_text(encoding="utf-8").splitlines())
              if e["seed"] != seed} if log_path.exists() else set()
-    pool = [c for c in candidates(work / "django") if c["commit"] not in drawn]
+    pool = [c for c in candidates(work / host, host) if c["commit"] not in drawn]
     random.Random(seed).shuffle(pool)
     tasks = []
     with open(log_path, "a", encoding="utf-8") as log:
         for c in pool:
             if len(tasks) == count:
                 break
-            verdict = validate(work, c)
+            verdict = validate(work, c, host)
             print(c["commit"][:12], c["subject"][:70], "->", verdict if isinstance(verdict, str) else "task",
                   flush=True)
             log.write(json.dumps({"seed": seed, "commit": c["commit"], "kept": not isinstance(verdict, str),
@@ -360,14 +449,36 @@ def build_graph(tree: Path, graphe: Path) -> float:
 
 
 def arm_env(work: Path, arm: str, config: Path, tree: Path) -> dict[str, str]:
-    """A fresh config directory, auto memory off, the venv that runs Django's tests first; the arm's own graphe,
-    none "without"."""
+    """A fresh config directory, auto memory off, the venv that runs Django's tests and the Go that runs gitea's
+    first; the arm's own graphe, none "without"."""
     path = [d for d in os.environ["PATH"].split(os.pathsep) if d and not any(
         (Path(d) / name).exists() for name in ("graphe", "graphe.exe"))]
-    first = [str(work / VENV_PYTHON.parent)] + ([str(work / "bin" / arm)] if arm != "without" else [])
-    return dict(os.environ, CLAUDE_CONFIG_DIR=str(config), CLAUDE_CODE_DISABLE_AUTO_MEMORY="1",
+    first = [str(work / VENV_PYTHON.parent), str(work / GO)] + ([str(work / "bin" / arm)] if arm != "without" else [])
+    return dict(os.environ, **go_env(work), CLAUDE_CONFIG_DIR=str(config), CLAUDE_CODE_DISABLE_AUTO_MEMORY="1",
                 DISABLE_AUTOUPDATER="1",  # T-0177: one Claude Code for the whole campaign
                 PATH=os.pathsep.join(first + path), PYTHONPATH=str(tree), VIRTUAL_ENV=str(work / "venv"))
+
+
+def instruct(tree: Path) -> bytes | None:
+    """T-0187: the "instructed" arm's lines at the end of the tree's CLAUDE.md, out of `git status` (gitea tracks its
+    own); the file's earlier content, None when it had none."""
+    claude_md = tree / "CLAUDE.md"
+    kept = claude_md.read_bytes() if claude_md.exists() else None
+    claude_md.write_bytes((kept or b"") + INSTRUCTION.encode())
+    if kept is None:
+        with open(tree / ".git" / "info" / "exclude", "a") as exclude:
+            exclude.write("CLAUDE.md\n")
+    elif git(tree, "ls-files", "CLAUDE.md").strip():
+        git(tree, "update-index", "--assume-unchanged", "CLAUDE.md")
+    return kept
+
+
+def uninstruct(tree: Path, kept: bytes | None) -> None:
+    """CLAUDE.md as it was before `instruct`, so the lines stay out of the agent's patch."""
+    if kept is None:
+        (tree / "CLAUDE.md").unlink(missing_ok=True)
+    else:
+        (tree / "CLAUDE.md").write_bytes(kept)
 
 
 def run_one(work: Path, task: dict, arm: str, rep: int, plugin: Path, claude: str, graphe: Path,
@@ -376,12 +487,13 @@ def run_one(work: Path, task: dict, arm: str, rep: int, plugin: Path, claude: st
     `retry` when the subscription's limit stopped it (to rerun, unscored); a cap (turns, budget) counts unresolved."""
     name = f"{task['id']}/{arm}-{rep}"
     tree, config = work / "runs" / name, work / "config" / name
-    checkout(work / "django", task["parent"], tree)
+    checkout(work / task["host"], task["parent"], tree)
     build_s = None
     if arm != "without":
         with open(tree / ".git" / "info" / "exclude", "a") as exclude:
             exclude.write("graphe/\n")  # out of the agent's diff and of `git status`
         build_s = build_graph(tree, graphe)
+    kept = instruct(tree) if arm == "instructed" else None
     remove(config)
     config.mkdir(parents=True)
     shutil.copy(Path.home() / ".claude" / ".credentials.json", config)  # T-0162: the subscription, per run
@@ -409,11 +521,13 @@ def run_one(work: Path, task: dict, arm: str, rep: int, plugin: Path, claude: st
               "build_s": build_s, "plugin_commit": plugin_commit if arm != "without" else None, **measure(events)}
     if record["rate_limited"] is not None:
         return record | {"retry": True}
+    if arm == "instructed":
+        uninstruct(tree, kept)
     git(tree, "add", "-A")
     patch = git(tree, "diff", "--cached", "--binary", "HEAD")
     (transcript.with_suffix(".patch")).write_bytes(patch)
     capped = bool(record["is_error"])  # a cap (turns, budget) or another error: unresolved, its cost kept
-    statuses = {} if capped else evaluate(tree, task, patch, work / VENV_PYTHON)
+    statuses = {} if capped else evaluate(tree, task, patch, work)
     wanted = task["FAIL_TO_PASS"] + task["PASS_TO_PASS"]
     record |= {"capped": capped, "patch_lines": patch.count(b"\n"),
                "fail_to_pass": sum(statuses.get(t) == "pass" for t in task["FAIL_TO_PASS"]),
@@ -533,7 +647,9 @@ def report(work: Path) -> str:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("step", choices=("mine", "run", "score"))
-    parser.add_argument("--work", type=Path, required=True, help="the Django clone, the venv, the runs' output")
+    parser.add_argument("--work", type=Path, required=True,
+                        help="the hosts' clones, the venv, Go, the runs' output")
+    parser.add_argument("--host", choices=("django", "gitea"), default="django", help="mine: the host of the tasks")
     parser.add_argument("--count", type=int, default=10, help="mine: the tasks to keep (T-0162's pilot: 10)")
     parser.add_argument("--seed", type=int, default=156, help="mine: the draw's seed")
     parser.add_argument("--tasks", type=Path, default=TASKS, help="mine: where the tasks go; run: the tasks it runs")
@@ -548,7 +664,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--graphe", type=Path, default=shutil.which("graphe"), help="run: the graphe they call")
     args = parser.parse_args(argv)
     if args.step == "mine":
-        mine(args.work, args.count, args.seed, args.tasks)
+        mine(args.work, args.count, args.seed, args.tasks, args.host)
     elif args.step == "run":
         claude = shutil.which("claude")
         arms = tuple(args.arms.split(","))
