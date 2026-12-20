@@ -56,6 +56,17 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   paired +$0.014 a task (p = 0.76). Graphe does not win: promotion
   (T-0166) and the incremental build stay set aside. Left: gitea,
   waiting for a Go miner in the harness.
+  Grilling (the user, 2026-12-20): the agent's gain leads; recall is
+  worked only where it weighs on it. Django is the worst ground (recall
+  62%, the test hint wrong on 13 of 17 edited nodes) and the agent called
+  graphe in 5 of 60 runs, so the next measure is gitea (recall 100%),
+  with a third arm told to use graphe (a `CLAUDE.md`), the ceiling.
+  T-0186 (#258): the hook tells an absence with the unattributed calls of
+  its name. T-0187 (#259): the harness reads gitea (unit tests, the issue
+  as prompt, Go portable) and gains the "instructed" arm. T-0188 (#260):
+  20 tasks × 3 arms × 3 runs, about $100, its rule written before the
+  runs (p < 0.025 per comparison). The Kotlin reader and the sort of
+  Django's 13 nodes wait for its result.
 - **How right the graph is, nobody measures: neither its false links nor
   its missed ones.** [T-0168] (All hosts, the user's request, 2026-12-07) A
   direction: a benchmark that gives, per reader and per relation (`calls`,
