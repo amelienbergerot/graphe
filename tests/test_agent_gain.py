@@ -218,8 +218,80 @@ def test_the_test_labels_are_the_touched_test_modules_or_their_app():
         "auth_tests.test_views", "basic", "gis_tests.geoapp.test_regress"]
 
 
+def test_a_gitea_candidate_is_a_pull_request_with_a_unit_test_and_at_most_five_go_files():
+    """T-0187: a squash merge `(#N)`, a `_test.go` outside tests/ (integration tests need a built gitea)."""
+    code = [f"services/m{i}.go" for i in range(6)]
+    assert agent_gain.is_candidate("fix(api): apply the secret (#40909)", ["routers/api/v1/repo/hook.go",
+                                   "routers/api/v1/repo/hook_test.go", "templates/repo/x.tmpl"], "gitea")
+    assert not agent_gain.is_candidate("[skip ci] Updated translations via Crowdin",
+                                       ["services/x.go", "services/x_test.go"], "gitea")  # no pull request
+    assert not agent_gain.is_candidate("fix: x (#1)", ["services/x.go", "tests/integration/x_test.go"], "gitea")
+    assert not agent_gain.is_candidate("test: x (#1)", ["services/x_test.go", "services/testdata/a.go"], "gitea")
+    assert not agent_gain.is_candidate("fix: wide (#1)", [*code, "services/x_test.go"], "gitea")
+    assert agent_gain.is_candidate("fix: five (#1)", [*code[:5], "services/x_test.go"], "gitea")
+
+
+def test_gitea_s_test_labels_are_the_packages_of_its_touched_unit_tests():
+    assert agent_gain.test_labels(["modules/git/repo_test.go", "modules/git/testdata/x", "modules/git/repo.go",
+                                   "models/issues/issue_test.go", "tests/integration/a_test.go", "main_test.go"],
+                                  "gitea") == [".", "./models/issues", "./modules/git"]
+
+
+def test_go_test_json_gives_each_test_and_subtest_its_status():
+    """T-0187: a package that does not build gives no test; any other line is skipped."""
+    lines = [{"Action": "run", "Package": "code.gitea.io/gitea/modules/git", "Test": "TestA"},
+             {"Action": "pass", "Package": "code.gitea.io/gitea/modules/git", "Test": "TestA"},
+             {"Action": "fail", "Package": "code.gitea.io/gitea/modules/git", "Test": "TestB/case_1"},
+             {"Action": "fail", "Package": "code.gitea.io/gitea/modules/git", "Test": "TestB"},
+             {"Action": "skip", "Package": "code.gitea.io/gitea/modules/git", "Test": "TestC"},
+             {"Action": "output", "Package": "code.gitea.io/gitea/modules/git", "Test": "TestC", "Output": "x"},
+             {"Action": "fail", "Package": "code.gitea.io/gitea/models"}]  # a build failure: no test
+    output = "\n".join(agent_gain.json.dumps(line) for line in lines) + "\n# code.gitea.io/gitea/x\n42\n"
+    assert agent_gain.parse_go(output) == {"code.gitea.io/gitea/modules/git TestA": "pass",
+                                           "code.gitea.io/gitea/modules/git TestB/case_1": "fail",
+                                           "code.gitea.io/gitea/modules/git TestB": "fail",
+                                           "code.gitea.io/gitea/modules/git TestC": "skip"}
+
+
+def test_a_go_task_s_hidden_tests_must_build_before_the_fix():
+    """T-0187: a package with no test before the fix did not build: its tests call what the fix adds."""
+    before = {"pkg/a TestOld": "pass", "pkg/a TestFixed": "fail"}
+    assert agent_gain.built_before(before, ["pkg/a TestFixed", "pkg/a TestNew"])
+    assert not agent_gain.built_before(before, ["pkg/a TestFixed", "pkg/b TestNew"])
+
+
+@pytest.mark.parametrize("earlier", [None, b"# The host's own\n"])
+def test_the_instructed_arm_s_lines_stay_out_of_the_patch(tmp_path: Path, earlier: bytes | None):
+    """T-0187: appended to the tree's CLAUDE.md, out of `git status`, a tracked one included; the file as it was
+    before the patch."""
+    agent_gain.git(tmp_path, "init", "-q")
+    claude_md = tmp_path / "CLAUDE.md"
+    if earlier is not None:
+        claude_md.write_bytes(earlier)
+        agent_gain.git(tmp_path, "add", "CLAUDE.md")
+    kept = agent_gain.instruct(tmp_path)
+    assert kept == earlier and claude_md.read_bytes() == (earlier or b"") + agent_gain.INSTRUCTION.encode()
+    assert agent_gain.git(tmp_path, "status", "--porcelain").strip() == (b"" if earlier is None else b"A  CLAUDE.md")
+    agent_gain.uninstruct(tmp_path, kept)
+    assert (claude_md.read_bytes() if claude_md.exists() else None) == earlier
+
+
 def test_a_ticket_trac_returns_no_row_for_is_a_clear_error(monkeypatch):
     """Trac's tab export with its header alone (a ticket it does not serve) names the ticket, not a StopIteration."""
     monkeypatch.setattr(agent_gain.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(b"summary\tdescription\n"))
     with pytest.raises(ValueError, match="ticket 37499"):
         agent_gain.trac("37499")
+
+
+def test_mining_keeps_one_task_per_issue_and_stops_when_gh_cannot_answer(tmp_path: Path, monkeypatch):
+    """T-0187: two pull requests closing one issue make one task; a failing gh is an error, never a candidate out."""
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.setattr(agent_gain, "candidates", lambda clone, host: [{"commit": c, "subject": "fix (#1)"} for c in "ab"])
+    monkeypatch.setattr(agent_gain, "validate", lambda work_, c, host: {"id": "gitea-500", "commit": c["commit"]})
+    agent_gain.mine(work, 2, 1, tmp_path / "gitea.jsonl", "gitea")
+    assert len((tmp_path / "gitea.jsonl").read_text(encoding="utf-8").splitlines()) == 1
+    assert "its issue is already a task" in (work / "mine.jsonl").read_text(encoding="utf-8")
+    monkeypatch.setattr(agent_gain, "gh", lambda *args: None)
+    with pytest.raises(RuntimeError, match="pull request 7"):
+        agent_gain.closed_issues(7)
