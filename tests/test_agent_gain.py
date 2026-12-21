@@ -281,3 +281,17 @@ def test_a_ticket_trac_returns_no_row_for_is_a_clear_error(monkeypatch):
     monkeypatch.setattr(agent_gain.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(b"summary\tdescription\n"))
     with pytest.raises(ValueError, match="ticket 37499"):
         agent_gain.trac("37499")
+
+
+def test_mining_keeps_one_task_per_issue_and_stops_when_gh_cannot_answer(tmp_path: Path, monkeypatch):
+    """T-0187: two pull requests closing one issue make one task; a failing gh is an error, never a candidate out."""
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.setattr(agent_gain, "candidates", lambda clone, host: [{"commit": c, "subject": "fix (#1)"} for c in "ab"])
+    monkeypatch.setattr(agent_gain, "validate", lambda work_, c, host: {"id": "gitea-500", "commit": c["commit"]})
+    agent_gain.mine(work, 2, 1, tmp_path / "gitea.jsonl", "gitea")
+    assert len((tmp_path / "gitea.jsonl").read_text(encoding="utf-8").splitlines()) == 1
+    assert "its issue is already a task" in (work / "mine.jsonl").read_text(encoding="utf-8")
+    monkeypatch.setattr(agent_gain, "gh", lambda *args: None)
+    with pytest.raises(RuntimeError, match="pull request 7"):
+        agent_gain.closed_issues(7)

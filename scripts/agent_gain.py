@@ -11,7 +11,8 @@ On gitea (T-0187), a pull request squash-merged on main, closing one issue whose
 request's, which tells the fix), with a unit test `go test` runs: `tests/`'s integration tests need a built gitea.
 Out, a task whose tests do not build before the fix: they call an API the agent would have to guess.
 `mine` draws the candidates in a seeded order and validates them until --count pass, into --tasks
-(tests/agent_gain/tasks.jsonl, the pilot's; T-0175's full set: tests/agent_gain/full.jsonl).
+(by default the host's: tests/agent_gain/tasks.jsonl, Django's pilot, or gitea.jsonl; T-0175's full set:
+tests/agent_gain/full.jsonl); `run` reads the same file, so a gitea campaign passes --host gitea too.
 `run` runs Claude Code headless per task, arm and run, in a one-commit checkout of the parent, and scores the patch
 by the task's tests (runs.jsonl, transcripts/ under --work). The arms: "without" graphe, "with" it (T-0156), "hook"
 (T-0178: graphe from that branch, its hook answering), "instructed" (T-0187: the hook's, told by the tree's
@@ -66,9 +67,12 @@ FIXED = re.compile(r"^Fixed #(\d+) -- ")
 PULL = re.compile(r" \(#(\d+)\)$")  # gitea's squash merge: `fix(api): apply the secret (#40909)`
 # The test files, out of the gold patch and applied at scoring: Django's tests/; gitea's `_test.go` beside the code,
 # its testdata/ and tests/
-TEST_SPECS = {"django": ["tests"], "gitea": [":(glob)**/*_test.go", ":(glob)**/testdata/**", "tests"]}
+# and the YAML fixtures its unit tests load: a row a test adds is the test's, not the fix's
+TEST_SPECS = {"django": ["tests"], "gitea": [":(glob)**/*_test.go", ":(glob)**/testdata/**", "tests",
+                                             "models/fixtures", "models/migrations/fixtures"]}
 CODE_SPECS = {"django": [".", ":(exclude)tests"],
-              "gitea": [".", ":(exclude,glob)**/*_test.go", ":(exclude,glob)**/testdata/**", ":(exclude)tests"]}
+              "gitea": [".", ":(exclude,glob)**/*_test.go", ":(exclude,glob)**/testdata/**", ":(exclude)tests",
+                        ":(exclude)models/fixtures", ":(exclude)models/migrations/fixtures"]}
 GO = Path("go/bin")  # shortcut: `go.exe`, Windows' name, as VENV_PYTHON's layout
 INSTRUCTION = ("\nBefore searching or reading code, use `graphe explain NAME` and `graphe callers NAME`; before an "
                "edit, `graphe affected`.\n")  # T-0187: the "instructed" arm's CLAUDE.md, as a user would write it
@@ -292,7 +296,7 @@ def go_env(work: Path) -> dict[str, str]:
 def run_tests(tree: Path, labels: list[str], work: Path, host: str) -> dict[str, str]:
     if host == "gitea":
         env = dict(os.environ, **go_env(work), PATH=os.pathsep.join([str(work / GO), os.environ["PATH"]]))
-        p = subprocess.run([str(work / GO / "go.exe"), "test", "-json", "-count=1", *labels], cwd=tree, env=env,
+        p = subprocess.run([str(work / GO / "go.exe"), "test", "-json", "-count=1", "-timeout=40m", *labels], cwd=tree, env=env,
                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3600,
                            stdin=subprocess.DEVNULL)
         return parse_go(p.stdout)
@@ -357,12 +361,16 @@ def pull_request(sha: str) -> int | None:
 
 
 def closed_issues(pull: int) -> list[int]:
-    """The issues a gitea pull request closes, as GitHub reads its `Fix #N`."""
+    """The issues a gitea pull request closes, as GitHub reads its `Fix #N`: gitea's own, another repository's
+    has no text `issue` can fetch. A failing gh raises: read as no issue, it would reject the candidate for good."""
     query = ('query($n:Int!){repository(owner:"go-gitea",name:"gitea"){pullRequest(number:$n)'
-             '{closingIssuesReferences(first:5){nodes{number}}}}}')
-    out = gh("api", "graphql", "-F", f"n={pull}", "-f", f"query={query}",
-             "--jq", ".data.repository.pullRequest.closingIssuesReferences.nodes[].number")
-    return [int(n) for n in (out or "").split()]
+             '{closingIssuesReferences(first:5){nodes{number repository{nameWithOwner}}}}}}')
+    out = gh("api", "graphql", "-F", f"n={pull}", "-f", f"query={query}", "--jq",
+             '.data.repository.pullRequest.closingIssuesReferences.nodes[]'
+             ' | select(.repository.nameWithOwner == "go-gitea/gitea") | .number')
+    if out is None:
+        raise RuntimeError(f"gh could not read the issues pull request {pull} closes")
+    return [int(n) for n in out.split()]
 
 
 def issue(number: int) -> str:
@@ -423,6 +431,8 @@ def mine(work: Path, count: int, seed: int, tasks_file: Path | None = None, host
             if len(tasks) == count:
                 break
             verdict = validate(work, c, host)
+            if not isinstance(verdict, str) and verdict["id"] in {t["id"] for t in tasks}:
+                verdict = "its issue is already a task"  # two pull requests closing one issue: one id, one task
             print(c["commit"][:12], c["subject"][:70], "->", verdict if isinstance(verdict, str) else "task",
                   flush=True)
             log.write(json.dumps({"seed": seed, "commit": c["commit"], "kept": not isinstance(verdict, str),
@@ -650,10 +660,12 @@ def main(argv: list[str]) -> int:
     parser.add_argument("step", choices=("mine", "run", "score"))
     parser.add_argument("--work", type=Path, required=True,
                         help="the hosts' clones, the venv, Go, the runs' output")
-    parser.add_argument("--host", choices=("django", "gitea"), default="django", help="mine: the host of the tasks")
+    parser.add_argument("--host", choices=("django", "gitea"), default="django",
+                        help="mine: the host of the tasks; mine and run: the default --tasks")
     parser.add_argument("--count", type=int, default=10, help="mine: the tasks to keep (T-0162's pilot: 10)")
     parser.add_argument("--seed", type=int, default=156, help="mine: the draw's seed")
-    parser.add_argument("--tasks", type=Path, default=TASKS, help="mine: where the tasks go; run: the tasks it runs")
+    parser.add_argument("--tasks", type=Path, help="mine: where the tasks go; run: the tasks it runs (by default "
+                                                   "the host's, so mining gitea never overwrites Django's pilot)")
     parser.add_argument("--arms", default="without,with", help=f"run: the arms of this campaign, among {', '.join(ARMS)}")
     parser.add_argument("--runs", type=int, default=3, help="run: the runs per task and arm")
     parser.add_argument("--jobs", type=int, default=1, help="run: the runs at once")
@@ -664,6 +676,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--plugin", type=Path, default=REPO, help="run: the graphe plugin of this campaign's graphe arms")
     parser.add_argument("--graphe", type=Path, default=shutil.which("graphe"), help="run: the graphe they call")
     args = parser.parse_args(argv)
+    args.tasks = args.tasks or (TASKS.with_name("gitea.jsonl") if args.host == "gitea" else TASKS)
     if args.step == "mine":
         mine(args.work, args.count, args.seed, args.tasks, args.host)
     elif args.step == "run":
