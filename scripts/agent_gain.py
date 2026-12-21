@@ -488,12 +488,13 @@ def run_one(work: Path, task: dict, arm: str, rep: int, plugin: Path, claude: st
     name = f"{task['id']}/{arm}-{rep}"
     tree, config = work / "runs" / name, work / "config" / name
     checkout(work / task["host"], task["parent"], tree)
+    # Before the build: a CLAUDE.md newer than the graph would have the agent's first query rebuild it (T-0153)
+    kept = instruct(tree) if arm == "instructed" else None
     build_s = None
     if arm != "without":
         with open(tree / ".git" / "info" / "exclude", "a") as exclude:
             exclude.write("graphe/\n")  # out of the agent's diff and of `git status`
         build_s = build_graph(tree, graphe)
-    kept = instruct(tree) if arm == "instructed" else None
     remove(config)
     config.mkdir(parents=True)
     shutil.copy(Path.home() / ".claude" / ".credentials.json", config)  # T-0162: the subscription, per run
