@@ -568,14 +568,14 @@ def build(quiet: bool = False, listed: set[str] | None = None) -> int:
         "built": time.strftime("%Y-%m-%d %H:%M:%S"), "built_s": time.time(), "commit": _commit(),
         "listing": listing, "skipped": skipped,
         "coverage": coverage, "communities": {str(i): name for i, name in names.items()},
-        "unattributed": _unattributed(graph, sites), "areas": _largest(graph),  # the session's line (T-0171)
+        "unattributed": (unattributed := _unattributed(graph, sites)), "areas": _largest(graph),  # T-0171's line
         "nodes": [{**graph.nodes[n], "community": community_of[n]} for n in graph.nodes],
         "links": [{"source": s, "target": t, "relations": sorted(d["relations"]), "confidence": d["confidence"],
                    "locations": d["locations"], "contexts": d["contexts"]} for s, t, d in graph.edges(data=True)],
     }
     _write(JSON, json.dumps(data, ensure_ascii=False))
     _write(OUTPUT / "REPORT.md", report(graph, data, community_of, names, generated))
-    _write(OUTPUT / INDEX, json.dumps(hook_index(graph), ensure_ascii=False))
+    _write(OUTPUT / INDEX, json.dumps(hook_index(graph, unattributed), ensure_ascii=False))
     os.utime(JSON, (began, began))  # T-0153: as old as its start, so a file edited during the build is newer than it
     if not quiet:
         print(f"{graph.number_of_nodes()} nodes, {graph.number_of_edges()} links, {len(names)} communities, "
@@ -779,10 +779,11 @@ def _largest(graph: nx.DiGraph) -> list:
             for p in _within(parent, size, top)[:SESSION_AREAS]]
 
 
-def hook_index(graph: nx.DiGraph) -> dict:
+def hook_index(graph: nx.DiGraph, unattributed: dict[str, dict[str, int]]) -> dict:
     """T-0178: what the hook answers, computed at build so that it loads no networkx (T-0084). `nodes`: each node of
     code as [designation, file, first line, last line, callers one level up, their areas ranked, the tests that reach
-    it (None for a test), their folders ranked]; `names`: each name a node is designated by (hook.keys) -> its rows."""
+    it (None for a test), their folders ranked, the calls of its name not attributed (T-0186, `_missed`'s)];
+    `names`: each name a node is designated by (hook.keys) -> its rows."""
     area, patterns = areas(graph), _test_patterns()
     tests = _host_tests(graph)
     code = [n for n, d in graph.nodes(data=True) if d["kind"] not in NO_CODE]
@@ -817,7 +818,9 @@ def hook_index(graph: nx.DiGraph) -> dict:
         rows.append([designation, d["source_file"], line, int(d.get("end") or line), len(callers),
                      _ranked(Counter(map(area_of, callers)), SHOWN_LINKS), None if apart else bits.bit_count(),
                      _ranked(Counter({f: c for f, a, b in spans if bits and (c := int.from_bytes(held[a:b]).bit_count())}),
-                             SHOWN_LINKS)])
+                             SHOWN_LINKS),
+                     sum(unattributed.get(core.called_name(d), {}).values()) if d["kind"] in (*CALLABLE, "overload")
+                     else 0])
     return {"nodes": rows, "names": names}
 
 

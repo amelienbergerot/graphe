@@ -1606,6 +1606,24 @@ def test_the_hook_tells_what_a_file_s_first_edit_changes(tmp_path: Path):
     _silent(_edit(host, f"../{tmp_path.name}-ailleurs.py", "x = 1", session="s3"))
 
 
+def test_the_hook_tells_an_absence_as_an_unknown_when_calls_of_its_name_went_unattributed(tmp_path: Path):
+    """T-0186: "no caller" and "no test" count the calls of the node's name the graph could not attribute, as
+    `explain`'s `+ 4 calls named...`; a name with none keeps the plain line."""
+    host = _host(tmp_path, {"requete.py": "class Requete:\n    def filtrer(self):\n        return 1\n\n\n"
+                                          "class Autre:\n    def filtrer(self):\n        return 2\n\n\n"
+                                          "def f(x):\n    return x.filtrer()\n"}, tracked=".")
+    assert _run(host, "build").returncode == 0
+    unknown = "(1 call of its name it could not attribute)"
+    lines = _hint(_search(host, "rg filtrer")).splitlines()
+    assert sorted(lines) == [f"graphe: `filtrer`: Autre.filtrer at requete.py:7, no caller in the graph {unknown}.",
+                             f"graphe: `filtrer`: Requete.filtrer at requete.py:2, no caller in the graph {unknown}."
+                             ], lines
+    assert _hint(_edit(host, "requete.py", "        return 1")) == (
+        f"graphe: this edit changes Requete.filtrer (requete.py:2-3): no caller in the graph {unknown}; "
+        f"no test reaches it in the graph {unknown}.")
+    assert _hint(_search(host, "rg f")) == "graphe: `f`: f at requete.py:11, no caller in the graph."
+
+
 def test_the_hook_s_memory_fails_open(tmp_path: Path):
     """T-0178: a memory it cannot read starts afresh, one it cannot write answers every time; an index missing (a graph
     an older graphe built) leaves the hook silent."""
