@@ -14,8 +14,8 @@ sent on (Rust's `T::f()`, Java's and Kotlin's `C.f()`): its last name, if it is 
 `@class` (Rust's `impl`): a class the file only extends, the host's only if another capture declares it, and joined
 to that declaration when one file holds it (T-0102), unless `@outside` (`impl<T> Tr for T`), which no reference
 reaches either; an `@outside` `@class` that extends nothing is named by a type it is not (Java's anonymous class,
-T-0103), no reference's target nor a qualifier's class. `@abstract` (T-0081): a method without a body, Java's abstract or an interface's, a Swift protocol's
-requirement. `@base` on a `@reference`: a base list's, its heir the `@receiver` (Swift's `extension B: P`), or else the class that holds it.
+T-0103), no reference's target nor a qualifier's class. `@abstract` (T-0081): a method without a body, Java's or
+Kotlin's abstract or an interface's, a Swift protocol's requirement. `@base` on a `@reference`: a base list's, its heir the `@receiver` (Swift's `extension B: P`), or else the class that holds it.
 `@suite` on a `@function` (T-0105): a name its `@name` is qualified by, gtest's `TEST_F(S, A)` the function `S.A` when the
 language's `tests` takes its macro (`[c] test_macros` of graphe.toml, T-0144), no other capture of its node's; no call reaches it, a function being reached by its whole name.
 `@package` and `@import` (T-0140), their `@name` a path: a file's package (Java's, Kotlin's) and an import (`a.b.C`,
@@ -561,18 +561,18 @@ SWIFT = Language("swift", {".swift": (tree_sitter.Language(tree_sitter_swift.lan
 # file or of a type's body, an anonymous object's too: `object : Runnable { }` in `A` is the class `A.Runnable`, by its
 # first supertype, as Java's anonymous class (T-0103); a bare `object { }` and a local function are none, their calls
 # their enclosing function's. shortcut: an anonymous object outside any class is the bare `Runnable`; to name it by its
-# file if a host's `explain` confuses it. shortcut: an abstract one (no body) is none, where Java's is
-# `@abstract` (T-0081): a Kotlin implementation of a Java interface overrides it (its supertypes are `@base`), a Kotlin
-# interface's function has no declaration; to capture it if a host's Kotlin calls through an interface stay ambiguous.
+# file if a host's `explain` confuses it. A type's function without a body (an interface's, an abstract one, an `expect`
+# class's) is `@abstract`, as Java's (T-0081), a file's (`expect fun f()`) a function (T-0141); an `external` one is
+# none, as Java's native.
 # An extension function
 # `fun Foo.Bar.f()` is the method `Bar.f` by `@receiver` (as Go's did): libsignal's 73, its `toFfiArgType` of each type
 # apart. A secondary constructor is the method `C.constructor`. A type is named by its last name, generic or not.
 # shortcut: a property's getter or setter (32 on libsignal) and an `init { }` block are no definitions, their calls
 # their class's; to capture them as Swift's computed properties if a host's `explain` needs them. shortcut: the grammar
 # reads no class body on one line (`class C { fun f() {} }`) and takes `Array<Int>(1)` without a trailing lambda for
-# comparisons; to take a newer grammar if a host loses code to them. shortcut: a call to
-# a capitalised name (`C(..)`, `Foo.Bar(..)`) is a reference to that type, a lower-case one a call, Kotlin's naming
-# convention; to tell them apart by their definitions if a host breaks it.
+# comparisons; to take a newer grammar if a host loses code to them. A call to a
+# capitalised name (`C(..)`, `Foo.Bar(..)`) is captured as a reference, a lower-case one as a call, Kotlin's naming
+# convention; the Kotlin reader tells them apart by their definitions (T-0141).
 _KT_LAST = ("[(user_type (identifier) @{c} .) "
             "(user_type (identifier) @{c} . (type_arguments) .)]")
 _KT_TYPE = _KT_LAST.format(c="name")
@@ -582,11 +582,19 @@ _KT_FUNCTION = ("[(function_declaration . name: (identifier) @name (function_bod
                 "(function_declaration (modifiers) . name: (identifier) @name (function_body)) "
                 "(function_declaration (type_parameters) . name: (identifier) @name (function_body)) "
                 "(secondary_constructor \"constructor\" @name)]")
+# The same without a body (T-0141): its last child is its parameters, its type or its constraints.
+_KT_LAST_CHILD = ("[(function_value_parameters) (user_type) (nullable_type) (function_type) (parenthesized_type) "
+                  "(non_nullable_type) (type_constraints)]")
+_KT_BODILESS = [f"(function_declaration {before} . name: (identifier) @name {_KT_LAST_CHILD} .)"
+                for before in ("", "(modifiers)", "(type_parameters)", _KT_RECEIVER, f"(nullable_type {_KT_RECEIVER})")]
+# `external` among the modifiers and the annotations, before `fun`: not a parameter so named.
+_KT_EXTERNAL = (r"^(?:@[\\w.:]+(?:\\((?:[^()]|\\([^()]*\\))*\\))?\\s+|(?!fun\\b)\\w+\\s+)*?external\\s")
 _KT_SPECIFIER = ("(delegation_specifier {t})", "(delegation_specifier (constructor_invocation {t}))",
                  "(delegation_specifier (explicit_delegation {t}))")
 _KT_SPECIFIERS = tuple(s.format(t=_KT_TYPE) for s in _KT_SPECIFIER)
 # an anonymous object's functions where its first supertype names it a class: not `object : () -> Unit`
 _KT_NAMED = " ".join(s.format(t=_KT_LAST.format(c="supertype")) for s in _KT_SPECIFIER)
+# `!f(x)`, which the grammar reads as a call of `!f`, is a call of `f` (T-0141).
 # A Kotlin file's `@package` and `@import`s tell its references to the host's classes from the standard library's
 # (T-0140, `_seen`): libsignal's `ByteArray(32)` is no reference to its Java `zkgroup.internal.ByteArray` (T-0108).
 KOTLIN_QUERY = f"""
@@ -599,6 +607,7 @@ KOTLIN_QUERY = f"""
 (function_declaration {_KT_RECEIVER} . name: (identifier) @name (function_body)) @function
 (function_declaration (nullable_type {_KT_RECEIVER}) . name: (identifier) @name (function_body)) @function
 (call_expression (identifier) @name (#not-match? @name "^[A-Z]")) @call
+(call_expression . (unary_expression . "!" (identifier) @name) (#not-match? @name "^[A-Z]")) @call
 (call_expression (identifier) @name (#match? @name "^[A-Z]")) @reference
 (package_header (qualified_identifier) @name) @package
 (import (qualified_identifier) @name) @import
@@ -608,7 +617,10 @@ KOTLIN_QUERY = f"""
     # a base list (T-0081) but an anonymous object's (`object : Listener`), as Java's anonymous class (T-0103)
     f"({parent} (delegation_specifiers {specifier} @reference{'' if parent == 'object_literal' else ' @base'}))\n"
     for parent in ("class_declaration", "object_declaration", "companion_object", "object_literal")
-    for specifier in _KT_SPECIFIERS)
+    for specifier in _KT_SPECIFIERS) + "".join(
+    f'(({parent} {bodiless} @{role}) (#not-match? @{role} "{_KT_EXTERNAL}"))\n'
+    for parent, role in (("source_file", "function"), ("class_body", "abstract"), ("enum_class_body", "abstract"))
+    for bodiless in _KT_BODILESS)
 
 # The common names: `get` (78 sends, `CompletableFuture.get`, linked to `TestingIntBox.get`), `toString` (32), `map`
 # (31, mostly a collection's, linked to `RequestResult.map`) and `hashCode`, measured on libsignal (T-0038, `check`);
@@ -642,9 +654,8 @@ KOTLIN = Language("kotlin", {".kt": (tree_sitter.Language(tree_sitter_kotlin.lan
 # Java file's references are still by name, its `import` unread, its package read for Kotlin's). A Java send on a value
 # of a type outside the host is `external` by the Java reader when it reads the type (T-0181: moshi's `reader.getPath()`
 # no longer to a Kotlin namesake; protobuf's `container.getValue().unpack()`, on a generated message, still is, T-0139).
-# shortcut: a Kotlin send to a library is still linked to a Java definition so
-# named (`"s".toByteArray()` would be to a host's single Java `toByteArray`); to read Kotlin's receivers (T-0141) if a
-# host's `callers` suffer.
+# Both languages have a reader of their own over this entry (`graphe/java.py`, T-0180; `graphe/kotlin.py`, T-0141),
+# which settles a call before the name decides.
 JVM = Language("java", {**JAVA.grammars, **KOTLIN.grammars}, JAVA.common | KOTLIN.common, erased=KOTLIN.erased)
 
 
@@ -1032,17 +1043,18 @@ def _imports(language: Language, file: str) -> bool:
     return any(query.capture_name(i) == "import" for i in range(query.capture_count))
 
 
-def _seen(uses: list[Use], named_in: dict[str, set[str]], paths: set[str]) -> list[Use]:
-    """T-0140: the uses of a file whose query reads its imports (Kotlin's), its references to the host's classes it sees
-    only, as Kotlin resolves a name; an alias by the name it imports. A bare `C` is seen imported from a class of the host
-    (its whole path, `import a.b.Outer.Inner`), else declared in the file's package, its file's or another's, Java's too;
+def _seen(uses: list[Use], named_in: dict[str, set[str]], paths: set[str]) -> dict[Use, Use]:
+    """T-0140: the uses of a file whose query reads its imports (Kotlin's), each as it is linked, its references to the
+    host's classes it sees only, as Kotlin resolves a name; an alias by the name it imports. A bare `C` is seen
+    imported from a class of the host (its whole path, `import a.b.Outer.Inner`), else declared in the file's package,
+    its file's or another's, Java's too;
     `Outer.C` if `Outer` is seen; `a.b.C`, a path of lower-case names, if it is a host's class. Any other is the standard
     library's or a library's (`ByteArray(32)`, `Exception()`, `kotlin.ByteArray(n)`, `: Map.Entry<K, V>`): no reference.
     shortcut: a star import (none on the sample hosts) sees its package's classes by their bare name, a nested one too
     (as its own package's do), a nested class of a supertype is unseen in its heir, and `x.Inner()` (an inner class on
     an instance) is taken for a package's; to read them if a host's `callers` of a class miss its own.
-    shortcut: a seen name is still linked by its name over the family, not to the class its import designates; to
-    narrow it to that class if a host's references of a name two packages declare stay ambiguous."""
+    A seen name is still linked by its name over the family; the Kotlin reader, which knows the class its import
+    designates, settles it first (T-0141)."""
     package = next((u.text for u in uses if u.kind == "package"), "")
     imported = {u.name: u.text for u in uses if u.kind == "import" and u.name != "*"}
     visible = named_in[package].union(*(named_in[u.text] for u in uses if u.kind == "import" and u.name == "*"))
@@ -1050,25 +1062,26 @@ def _seen(uses: list[Use], named_in: dict[str, set[str]], paths: set[str]) -> li
     def seen(name: str) -> bool:
         return imported[name] in paths if name in imported else name in visible
 
-    kept = []
+    kept = {}
     for u in uses:
+        kept[u] = u
         if u.kind == "reference":
             first, dot, _ = u.text.partition(".")
             if not (seen(first) if first[:1].isupper() else u.text in paths):
-                continue
-            if not dot and u.name in imported:
-                u = u._replace(name=imported[u.name].rsplit(".", 1)[-1])
-        kept.append(u)
+                del kept[u]
+            elif not dot and u.name in imported:
+                kept[u] = u._replace(name=imported[u.name].rsplit(".", 1)[-1])
     return kept
 
 
 def contribute(language: Language, project, resolve=None, reader=None) -> dict:
     """The contribution of one language (docs/contribution.md): only its own definitions are linked. A host without
     its files contributes nothing, not even an empty coverage. `resolve`, a dedicated reader's (the Java reader's,
-    T-0180), is given the project and the files read, `(rel, file id, held, uses)`, and returns what settles a call or
-    a send for sure: `(rel, use)` -> `(targets, verdict)`, `external` with no target or `ours` with one, or None
-    to leave it to the name, as below. `reader`, in place of `resolve` (the Rust reader's, T-0184), is given the
-    project and the files that parse, before any node, and returns the classes `(rel, name)` a file only extends that
+    T-0180), is given the project and the files read, `(rel, file id, held, uses)`, and returns what settles a use:
+    `(rel, use)` -> `(targets, verdict)`, `ours` with one target for sure, `ours?` with one by name, any other verdict
+    with none, or None to leave it to the name, as below. A `reference` may be settled too (Kotlin's `C(..)`, T-0141):
+    to a class, a `references` link, or to the function it calls. `reader`, in place of `resolve` (the Rust reader's,
+    T-0184), is given the project and the files that parse, before any node, and returns the classes `(rel, name)` a file only extends that
     are none of the host's (`@outside`, joined to no class) and its `resolve`, its tables read once."""
     paths = sorted({p for suffix in language.grammars for p in project.files(suffix)})
     if not paths:
@@ -1168,6 +1181,7 @@ def contribute(language: Language, project, resolve=None, reader=None) -> dict:
                 named_in[package].add(d.name.rsplit(".", 1)[-1])
                 paths.add(f"{package}.{d.name}" if package else d.name)
     also: dict[str, list[str]] = defaultdict(list)  # a class's id -> the `file:Lline` of each extension it joined
+    seen, written = {}, {}  # a file -> its uses as linked by name (`_seen`), as written
     for rel, fid, definitions, own, uses, overloaded in read_files:
         held = {d: own.get(d) or declaration[fold(d.name)] for d in [*definitions, *overloaded]}
         in_file = {d.name: i for d, i in own.items() if d.kind == "class"}
@@ -1196,7 +1210,11 @@ def contribute(language: Language, project, resolve=None, reader=None) -> dict:
             if cls in joined or (language.members and cls and not d.local and cls not in in_file
                                  and cls not in anonymous and declaring[fold(cls)] == 1):
                 link(declaration[fold(cls)], held[d], "contains", rel, d.line, sure=False)
-        files.append((rel, fid, held, _seen(uses, named_in, paths) if _imports(language, rel) else uses))
+        written[rel] = uses
+        if _imports(language, rel):
+            seen[rel] = _seen(uses, named_in, paths)
+            uses = [seen[rel][u] for u in uses if u in seen[rel]]
+        files.append((rel, fid, held, uses))
     for n in nodes:
         if n["id"] in also:
             n["also"] = also[n["id"]]
@@ -1219,7 +1237,7 @@ def contribute(language: Language, project, resolve=None, reader=None) -> dict:
             return None
         return fold(caller.name if caller.kind == "class" else _class_name(caller.name))
 
-    declarations = {n["id"] for n in nodes if n["kind"] == "abstract"}
+    declarations = {n["id"]: Path(n["source_file"]).suffix for n in nodes if n["kind"] == "abstract"}
     # T-0081: a method overrides the declaration of its name in its class (Swift's protocol extension) or in a class
     # its base list names, when there is one: its class by its whole name (its bases gathered from all its files,
     # Swift's extensions), a base by its bare name, as a use names it.
@@ -1232,6 +1250,13 @@ def contribute(language: Language, project, resolve=None, reader=None) -> dict:
         for u in uses:
             if u.heir:
                 bases[fold(u.heir)].add(fold(u.name))
+    settle = resolve(project, files) if resolve else None
+    above: dict[str, set[str]] = defaultdict(set)  # a class's whole name -> the bases' ids the language's reader settles
+    for rel, uses in written.items() if settle else ():
+        for u in uses:
+            if u.heir and (found := settle(rel, u)) is not None:
+                above[fold(u.heir)].update(found[0])
+    class_ids = {(rel, fold(d.name)): i for rel, _, held, _ in files for d, i in held.items() if d.kind == "class"}
     abstracts: dict[str, list[str]] = defaultdict(list)  # a declaration's whole name -> its ids
     for n in nodes:
         if n["id"] in declarations:
@@ -1244,19 +1269,25 @@ def contribute(language: Language, project, resolve=None, reader=None) -> dict:
                 for targets in [abstracts.get(fold(d.name), [])] + [
                         [t for t in methods.get((base, fold(name)), []) if t in declarations]
                         for base in sorted(bases[fold(cls)])]:
+                    if len(targets) > 1:  # libsignal's `SessionStore`, Java's and an internal Kotlin one (T-0141)
+                        targets = [t for t in targets if class_ids.get((file_of[t], class_of[t])) in above[fold(cls)]] \
+                            or [t for t in targets if declarations[t] == Path(rel).suffix]
                     if len(targets) == 1 and targets[0] not in overrides[i]:
                         overrides[i].add(targets[0])
                         link(i, targets[0], "overrides", rel, d.line, sure=False)
-    settle = resolve(project, files) if resolve else None
-    for rel, fid, held, uses in files:
+    referred = {i for ids_ in classes.values() for i in ids_}
+    for rel, fid, held, _ in files:
         actions = {d.name: i for d, i in held.items() if d.kind == "action"}
-        for u in uses:
+        for u in written[rel]:
             owner = held[u.owner] if u.owner else fid
             if u.kind == "dispatches":
                 link(owner, actions[u.name], "dispatches", rel, u.line)
                 continue
             if u.kind in SCOPES:
                 continue
+            settled = settle(rel, u) if settle else None
+            if settled is None and rel in seen and (u := seen[rel].get(u)) is None:
+                continue  # a reference to no class of the host the file sees (T-0140)
             ours = (classes if u.kind == "reference" else callables).get(fold(u.name), [])
             # T-0080: `T::f()`, `C.f()` sent on a class of the host: only its methods `f` are candidates, a common
             # name too, still by name (the class is found by its name, no import read); none, the name alone decides
@@ -1266,11 +1297,13 @@ def contribute(language: Language, project, resolve=None, reader=None) -> dict:
             # Rust's `use`, T-0131).
             qualifier = fold(u.qualifier or "")
             named = methods.get((qualifier, fold(u.name)), []) if qualifier in declared else []
-            settled = settle(rel, u) if settle and u.kind != "reference" else None
+            built = u.kind == "reference"  # its target a class, not a function
             if settled is not None:
                 ours, verdict = settled
-                sites.append({"verdict": verdict, "file": rel, "line": u.line, "name": u.name, "text": u.text})
-                if verdict != "ours":
+                built = built and not (ours and ours[0] not in referred)
+                if not built:
+                    sites.append({"verdict": verdict, "file": rel, "line": u.line, "name": u.name, "text": u.text})
+                if not ours:
                     continue
             elif u.kind != "reference":
                 if language.apart:
@@ -1307,6 +1340,6 @@ def contribute(language: Language, project, resolve=None, reader=None) -> dict:
                 fits = [o for o, a in groups[target] if a == u.arity]
                 target = fits[0] if len(fits) == 1 else target
             if target and target != owner:
-                link(owner, target, "calls" if u.kind != "reference" else "references", rel, u.line,
-                     sure=settled is not None)
+                link(owner, target, "references" if built else "calls", rel, u.line,
+                     sure=settled is not None and verdict == "ours")
     return {"nodes": nodes, "links": links, "sites": sites, "generated": marked, "skipped": skipped}

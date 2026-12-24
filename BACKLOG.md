@@ -368,29 +368,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   a message generated at build time, absent from the repository, so
   `getValue()`'s type is unread and the send still goes by name to
   `ProtoAny.unpack` (3 pairs, 8 sites, unchanged).
-- **A Kotlin extension function of one name on several types is
-  ambiguous.** [T-0141] (libsignal, sample host, 2026-11-19, T-0038) Its 40
-  `this.toFfiArgType()` (generated test code: `fun MyTestEnum.Unit.toFfiArgType()`
-  and its siblings, one per type) are not attributed: linking them needs the
-  receiver's type, a dedicated reader's work (ADR 0003).
-  T-0146's hosts (2026-12-08), on names only extensions bear: ktor 1510
-  `ambiguous` sites (`writeFully` 233, `readText` 218), okio 723 (`toPath`
-  677: `String`, `File`, `java.nio.file.Path`), moshi 40; up to 10495 on
-  ktor counting names members bear too. Written by hand and frequent: a
-  dedicated Kotlin reader, T-0120's question for Kotlin. T-0141
-  `ready-for-human`.
-  T-0179 (2026-12-16): Kotlin follows Rust's trigger, behind its own
-  labelled host (ktor or okio). T-0141 `needs-info` until then.
-  T-0185 (2026-12-20): ktor labelled, 96 sites. The generic reader's base:
-  precision 86% (30/35), recall 58% (30/52). Of the 22 in-host sites not
-  reached (20 with no link, 2 linked wrong): 12 the receiver's type (an
-  extension's, a lambda's receiver, one method found on a base interface),
-  3 an import or a package, 2 a file the grammar does not parse, 3 a
-  capitalised call read as its class (a factory function, a companion's
-  `invoke`), 2 a bodiless `expect` declaration, no node; none an override's
-  dispatch. 3 more false, labelled `outside`: 2 the receiver's type, 1 an
-  import. A Kotlin reader makes the `expect` nodes, or a site in `common`
-  stays out of its reach.
 - **A C# send qualified by a library's class is ambiguous among the
   host's methods of its name.** (efcore, sample host, 2026-12-08, T-0146)
   xUnit's `Assert.Equal` (36359 lines) gives 35855 `ambiguous` sites among
@@ -420,6 +397,14 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `context(c: CodeGenContext)` before a `fun`, and its `$$"""` strings
   among them), okio 5 of 327, moshi 2 of 99 (`public sealed class
   JsonReader : Closeable`, its first error); each build names them.
+- **A Kotlin file the grammar misreads without an error loses its
+  definitions, and nothing says so.** (ktor, sample host, 2026-12-24, T-0141)
+  `WebRtc.kt` has no node but its file: `tree-sitter-kotlin` 1.1.0 reads
+  an `annotation class` without a body, a comment, then
+  `public object WebRtc { .. }` as one expression, no error node, so the
+  file is not among the skipped. Found by reading the tree of a missed
+  site's target. A file whose top level holds an expression (no script has
+  the suffix `.kt`) could be named as skipped, as one that does not parse.
 - **A Java file with an annotated varargs is skipped whole.** (guava,
   sample host, 2026-12-08, T-0146) `tree-sitter-java` does not read a type
   annotation before `...` (`@Nullable Object @Nullable ... args`): 13 of
@@ -550,6 +535,39 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   to its definition, would have shown both readers before the edit.
 
 ## Settled
+
+Settled by a ticket (2026-12-24):
+
+- **A Kotlin extension function of one name on several types is
+  ambiguous.** [T-0141] (libsignal, sample host, 2026-11-19, T-0038) Its 40
+  `this.toFfiArgType()` (generated test code: `fun MyTestEnum.Unit.toFfiArgType()`
+  and its siblings, one per type) are not attributed: linking them needs the
+  receiver's type, a dedicated reader's work (ADR 0003).
+  T-0146's hosts (2026-12-08), on names only extensions bear: ktor 1510
+  `ambiguous` sites (`writeFully` 233, `readText` 218), okio 723 (`toPath`
+  677: `String`, `File`, `java.nio.file.Path`), moshi 40; up to 10495 on
+  ktor counting names members bear too. Written by hand and frequent: a
+  dedicated Kotlin reader, T-0120's question for Kotlin. T-0141
+  `ready-for-human`.
+  T-0179 (2026-12-16): Kotlin follows Rust's trigger, behind its own
+  labelled host (ktor or okio). T-0141 `needs-info` until then.
+  T-0185 (2026-12-20): ktor labelled, 96 sites. The generic reader's base:
+  precision 86% (30/35), recall 58% (30/52). Of the 22 in-host sites not
+  reached (20 with no link, 2 linked wrong): 12 the receiver's type (an
+  extension's, a lambda's receiver, one method found on a base interface),
+  3 an import or a package, 2 a file the grammar does not parse, 3 a
+  capitalised call read as its class (a factory function, a companion's
+  `invoke`), 2 a bodiless `expect` declaration, no node; none an override's
+  dispatch. 3 more false, labelled `outside`: 2 the receiver's type, 1 an
+  import. A Kotlin reader makes the `expect` nodes, or a site in `common`
+  stays out of its reach.
+  Settled by T-0141 (2026-12-24, ce8a562): a Kotlin reader,
+  `graphe/kotlin.py`, types each value and settles a call by Kotlin's
+  rules (docs/readers.md). libsignal's 40 `this.toFfiArgType()` reach their
+  own receiver's; ktor's recall 58% -> 92% (48/52), its precision 86% ->
+  100% (48/48). Of the 4 missed, 3 are declared in a file the grammar does
+  not read (T-0142) and `MockEngine { }` is linked to its companion's
+  `invoke`, which `accuracy.py`, by the callee's name, does not count.
 
 Settled by tickets (2026-12-18):
 

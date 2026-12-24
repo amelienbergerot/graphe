@@ -926,7 +926,7 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
                 by_type[t[1]][name].append(((rel, line), trait is None))
 
     def settle(rel: str, u: generic.Use) -> tuple[list[str], str] | None:
-        site = reads[rel].sites.get((u.line, u.name, u.text)) if rel in reads else None
+        site = reads[rel].sites.get((u.line, u.name, u.text)) if rel in reads and u.kind != "reference" else None
         if site is None or site[0] == "local":
             return None
         if site[0] == "fn":

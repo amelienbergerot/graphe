@@ -1,6 +1,6 @@
 """The Java reader (T-0180, ADR 0003's dedicated reader on guava's proof): the JVM family's nodes and links as the
 generic reader makes them (`generic.JVM`, Java and Kotlin one entry, T-0042), and, before the name decides, a Java
-call settled for sure by Java's own scopes (`resolve`):
+call settled for sure by Java's own scopes (`tables`):
 
 - a bare call `f()` or `this.f()` by the nearest class that has `f`: the enclosing class, up its chain of host classes
   (`extends`, then `implements`), then its outer classes, then the file's static imports (single, then on demand). A
@@ -333,9 +333,18 @@ def _class_of(owner: generic.Definition | None) -> str | None:
     return None
 
 
-def resolve(project, files: list) -> callable:
-    """`generic.contribute`'s `resolve`: the tables of the family's files read, and the function that settles a Java
-    call or send for sure, or leaves it (None)."""
+class Tables(NamedTuple):
+    """What the Java reader knows of the family's files, and the Kotlin reader asks it (T-0141)."""
+    settle: callable  # settles a Java call or send for sure, or leaves it (None)
+    classes: dict[tuple[str, str], Class]  # (rel, `C`)
+    methods: dict[tuple[str, str], dict[str, list[tuple[str, bool]]]]  # a class's methods by name: (id, abstract)
+    returned: dict[str, set]  # a method's id -> its declarations' return types, each an `Expr`
+    supertypes: callable  # (rel, `C`) -> its supertypes: (its `extends`, its `implements`)
+    evaluate: callable  # an `Expr`'s type
+
+
+def tables(project, files: list) -> Tables:
+    """The tables of the family's files read, for `generic.contribute`'s `resolve` (the Kotlin reader's)."""
     classes: dict[tuple[str, str], Class] = {}
     by_path: dict[str, list[Class]] = {}
     methods: dict[tuple[str, str], dict[str, list[tuple[str, bool]]]] = {}  # its methods by name: (id, abstract)
@@ -595,7 +604,7 @@ def resolve(project, files: list) -> callable:
         return None if unknown or r is None else ([], "external")
 
     def settle(rel: str, u: generic.Use) -> tuple[list[str], str] | None:
-        if not rel.endswith(".java") or (context := _class_of(u.owner)) is None or (rel, context) not in classes:
+        if u.kind == "reference" or not rel.endswith(".java") or (context := _class_of(u.owner)) is None or (rel, context) not in classes:
             return None
         if u.kind == "call":
             return bare(rel, context, u.name)
@@ -691,7 +700,4 @@ def resolve(project, files: list) -> callable:
         # a Kotlin class's static method is its companion's (`@JvmStatic`), which the walk does not read: by name
         return verdict(r) if c and (c.java or isinstance(r, tuple)) else None
 
-    return settle
-
-
-contribute = functools.partial(generic.contribute, generic.JVM, resolve=resolve)
+    return Tables(settle, classes, methods, returned, supertypes, evaluate)

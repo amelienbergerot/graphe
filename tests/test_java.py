@@ -207,8 +207,8 @@ def test_a_class_declared_in_two_source_trees_is_the_caller_s_nearest(tmp_path: 
     assert not [t for s, t in calls if s == "three_p_user_java_user_u"]
 
 
-def test_the_java_reader_s_nodes_are_the_generic_reader_s_and_kotlin_keeps_its_links(tmp_path: Path):
-    """T-0042's family through the reader: a Kotlin call to a Java method is linked by name, as before."""
+def test_the_java_reader_s_nodes_are_the_generic_reader_s_and_kotlin_reaches_java(tmp_path: Path):
+    """T-0042's family through the reader: a Kotlin call to a Java method is linked, for sure since T-0141."""
     project = Project(tmp_path, {
         "src/Foo.java": """\
             class Foo {
@@ -225,7 +225,7 @@ def test_the_java_reader_s_nodes_are_the_generic_reader_s_and_kotlin_keeps_its_l
     })
     java, jvm = READERS["java"](project), generic.contribute(generic.JVM, project)
     assert java["nodes"] == jvm["nodes"]
-    assert _calls(java) == {("src_foo_kt_bar_m", "src_foo_java_foo_nativehandle"): "INFERRED"}
+    assert _calls(java) == {("src_foo_kt_bar_m", "src_foo_java_foo_nativehandle"): "EXTRACTED"}
 
 
 def test_a_class_whose_file_does_not_parse_is_no_outside_one(tmp_path: Path):

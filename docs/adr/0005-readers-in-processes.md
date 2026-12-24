@@ -29,6 +29,8 @@ Amended by T-0181 (2026-12-17): the Java reader reads its receivers' types (ADR 
 
 Amended by T-0131 (2026-12-18): the Rust reader reads its modules, `use`s, `impl`s and receivers' types from each Rust file's tree once the generic reader has read Rust, so from `SPLIT_BYTES` of Rust it opens a pool of its own, 8 workers, as Java's (T-0181). Each worker returns a file's items, uses, impls and sites by value, and the parent resolves them once all are known.
 
+Amended by T-0141 (2026-12-24): the Kotlin reader reads each Kotlin file's declarations and bodies as tuples, so from `SPLIT_BYTES` of Kotlin it opens a pool of its own, as Java's (T-0181); the parent types the bodies once all are known (ktor's 2653 files: 1.5 s over the pool, then about 5 s in one process).
+
 ## Options set aside
 
 - Threads: the GIL, measured above.

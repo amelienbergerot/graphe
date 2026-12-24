@@ -846,7 +846,7 @@ def test_a_swift_defer_or_a_standard_function_libsignal_shadows_is_no_call():
 def test_a_kotlin_class_its_methods_and_its_calls():
     """libsignal (T-0038): a class, an interface, an enum and an `object` are classes, a companion object's functions
     its class's; a secondary constructor is the method `C.constructor`; an anonymous object is named by its type
-    (T-0103); an abstract function and a local one are no definitions. `b()` is a call, `x.c()`, `y?.z()` and `this.m()` are sends; a call to a
+    (T-0103); a function without a body is `abstract` (T-0141), a local one no definition. `b()` is a call, `x.c()`, `y?.z()` and `this.m()` are sends; a call to a
     capitalised name, `D(..)`, `Foo.Bar(..)`, `Box<Int>(..)`, and a supertype are references by the last name."""
     definitions, uses = _read(KOTLIN, "src/c.kt", """\
         class C(val x: Int) : B(), P, a.Q<Int> {
@@ -879,7 +879,7 @@ def test_a_kotlin_class_its_methods_and_its_calls():
         """)
     assert definitions == {("class", "C", 1), ("method", "C.constructor", 2), ("method", "C.m", 5),
                            ("class", "C.Runnable", 7), ("method", "C.Runnable.run", 8),
-                           ("method", "C.s", 13), ("class", "P", 16), ("method", "P.w", 18), ("class", "O", 20),
+                           ("method", "C.s", 13), ("class", "P", 16), ("abstract", "P.v", 17), ("method", "P.w", 18), ("class", "O", 20),
                            ("method", "O.o", 21), ("class", "E", 23), ("method", "E.e", 25), ("function", "top", 27)}
     assert uses == {("reference", "B", 1, "C"), ("reference", "P", 1, "C"), ("reference", "Q", 1, "C"),
                     ("call", "b", 3, "C.constructor"), ("send", "c", 6, "C.m"), ("send", "z", 6, "C.m"),
