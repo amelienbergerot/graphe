@@ -67,6 +67,14 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   20 tasks × 3 arms × 3 runs, about $100, its rule written before the
   runs (p < 0.025 per comparison). The Kotlin reader and the sort of
   Django's 13 nodes wait for its result.
+  Result (T-0188, 2026-12-24; #260's results comment): resolved 65% in
+  all three arms, the same tasks. Instructed $0.440 a run against $0.544
+  without (−19%, p = 0.008), graphe called in every run; hook $0.603
+  (+11%, p = 0.021), graphe called in 2 runs of 60. By the rule: the
+  graph helps, its adoption is the problem. T-0189 (#264): the agent
+  consults the graph unprompted. T-0190 (#265): the harness stops on an
+  authentication error (15 empty runs, removed and run again). The
+  Django sort becomes the next measure's lever.
 - **How right the graph is, nobody measures: neither its false links nor
   its missed ones.** [T-0168] (All hosts, the user's request, 2026-12-07) A
   direction: a benchmark that gives, per reader and per relation (`calls`,
