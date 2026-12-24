@@ -10,6 +10,14 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 ## Open
 
+- **A nested function and a top-level one whose names join alike share an id: one of them is lost.** (graphe, 2026-12-24)
+  For T-0190, `graphe explain run_one` gave only the tests' local `run_one`, and
+  `graphe explain scripts/agent_gain.py::run_one` "no node": `run`'s nested `one`
+  has the id `scripts_agent_gain_run_one`, the one the top-level `run_one`
+  would have, and the graph keeps one node; read by hand with sed instead.
+  An id that keeps the nesting apart from the name (or a suffix on a collision)
+  would have answered.
+
 - **A name written as the code writes it, `module.function`, finds no node.** (graphe, 2026-12-17)
   For T-0181, `graphe explain generic.contribute` answered "no node", and
   `graphe search generic.contribute` 0 nodes, where `contribute` lists six
