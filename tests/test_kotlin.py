@@ -2,11 +2,13 @@
 nodes."""
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from test_generic import Project
 
 from graphe import generic
+from graphe.kotlin import File, Source, _read_file
 from graphe.readers import READERS
 
 
@@ -858,3 +860,447 @@ def test_a_kotlin_expect_class_may_be_a_typealias(tmp_path: Path):
     })
     assert _lines(kotlin, "src/jvmMain/kotlin/o/Jvm.kt")[
         11, "src_commonmain_kotlin_o_common_kt_t_using"] == "EXTRACTED"
+
+
+def _reached(contribution: dict, rel: str, relation: str = "calls") -> dict[int, tuple[str, str]]:
+    """A file's links by their line, one each: the target without its file's prefix, and the confidence."""
+    return {int(e["source_location"][1:]): (e["target"].split("_kt_")[-1], e["confidence"])
+            for e in contribution["links"] if e["relation"] == relation and e["source_file"] == rel}
+
+
+def test_what_the_kotlin_reader_cannot_place_does_not_stop_it(tmp_path: Path):
+    """`this` tested to be a type its class is not; an `expect class` beside a Java class of its path; `object : T` in the
+    default package, whose path is its interface's: each stopped the family's reader, or lost what it inherits."""
+    kotlin = _read(tmp_path, {
+        "p/Tested.kt": """\
+            package p
+
+            interface Marker
+
+            fun shown(x: String) {
+            }
+
+            class Foo {
+                fun f() {
+                    if (this is Marker) {
+                        shown("x")
+                    }
+                }
+            }
+            """,
+        "common/src/Lock.kt": """\
+            package c
+
+            expect class Lock {
+                fun lock()
+            }
+
+            fun use(l: Lock) {
+                l.lock()
+            }
+            """,
+        "jvm/src/Lock.java": """\
+            package c;
+
+            public class Lock {
+                public void lock() {
+                }
+            }
+            """,
+        "Default.kt": """\
+            interface Listener {
+                fun on()
+                fun log() {
+                }
+            }
+
+            fun use() {
+                val l = object : Listener {
+                    override fun on() {
+                        log()
+                    }
+                }
+                l.log()
+            }
+            """,
+    })
+    assert _reached(kotlin, "p/Tested.kt") == {11: ("shown", "EXTRACTED")}
+    assert _reached(kotlin, "common/src/Lock.kt") == {8: ("abstract_lock_lock", "EXTRACTED")}
+    assert _reached(kotlin, "Default.kt") == {10: ("listener_log", "EXTRACTED"), 13: ("listener_log", "EXTRACTED")}
+
+
+def test_a_long_kotlin_chain_is_read_in_a_worker_process(tmp_path: Path):
+    """A worker has Python's own recursion limit, 1000: a generated chain of 300 calls passed it, and no file was read."""
+    (tmp_path / "Chain.kt").write_text("package p\n\nfun f(b: B) {\n    b" + ".add(1)" * 300 + "\n}\n", encoding="utf-8")
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(1000)
+    try:
+        assert [f.name for f in _read_file(tmp_path, "Chain.kt").functions] == ["f"]
+    finally:
+        sys.setrecursionlimit(limit)
+
+
+def test_a_module_s_name_is_no_kotlin_platform(tmp_path: Path):
+    """`json/src/main` and `web/src/main` are modules, not JS source sets: `js` was found in `json`. A platform's folder
+    holds its sources itself (`js/src`), its name read by whole words."""
+    platforms = {rel: Source(rel, File("", {}, [], {}, (), (), ())).declares for rel in (
+        "json/src/main/kotlin/A.kt", "web/src/main/kotlin/A.kt", "scenarios/src/A.kt", "js/src/A.kt",
+        "jvmAndPosix/src/A.kt", "src/wasmJsMain/kotlin/A.kt", "src/unixMain/kotlin/A.kt", "nonJvm/src/A.kt")}
+    every = {"jvm", "js", "native"}
+    assert list(platforms.values()) == [every, every, every, {"js"}, {"jvm", "native"}, {"js"}, {"native"}, {"js", "native"}]
+
+
+def test_a_kotlin_value_s_type_from_where_it_is_declared(tmp_path: Path):
+    """A primary constructor's plain parameter in a property's initialiser, not a secondary one's; a lambda's own
+    parameters; a generic class tested without its arguments; the contracts of `require`, `check` and `assertIs`."""
+    kotlin = _read(tmp_path, {
+        "p/Kinds.kt": """\
+            package p
+
+            class Item {
+                fun go() {
+                }
+            }
+
+            class Other {
+                fun load() {
+                }
+
+                fun go() {
+                }
+            }
+
+            class Repo {
+                fun load(): Item {
+                    return Item()
+                }
+            }
+
+            sealed class Result<T>
+
+            class Success<T>(val value: T) : Result<T>()
+
+            fun block() {
+            }
+
+            fun log(m: String) {
+            }
+
+            fun register(h: (Item) -> Unit) {
+            }
+            """,
+        "p/Use.kt": """\
+            package p
+
+            import kotlin.test.assertIs
+
+            class A(repo: Repo, block: () -> Unit) {
+                val items = repo.load()
+                val z = block()
+
+                fun use() {
+                    items.go()
+                }
+            }
+
+            class Second {
+                val z = block()
+
+                constructor(block: () -> Unit)
+            }
+
+            fun lambdas() {
+                val handler = { i: Item -> i.go() }
+                register(handler)
+                val log = { m: String -> m }
+                log("x")
+            }
+
+            fun tested(r: Result<Item>, x: Any, y: Any, z: Any) {
+                when (r) {
+                    is Success -> r.value.go()
+                }
+                require(x is Item)
+                x.go()
+                check(y is Item) { "no" }
+                y.go()
+                assertIs<Item>(z)
+                z.go()
+            }
+            """,
+    })
+    go = ("item_go", "EXTRACTED")
+    assert _reached(kotlin, "p/Use.kt") == {
+        6: ("repo_load", "EXTRACTED"), 10: go, 15: ("block", "EXTRACTED"), 21: go, 22: ("register", "EXTRACTED"),
+        29: go, 32: go, 34: go, 36: go}
+
+
+def test_kotlin_arithmetic_has_the_type_of_kotlin_s(tmp_path: Path):
+    """`c - '0'` is an `Int`, `2 * duration` no `Int`; `5u` may be a `ULong`; a host's class is no `String`."""
+    kotlin = _read(tmp_path, {
+        "p/Sums.kt": """\
+            package p
+
+            import kotlin.time.Duration
+
+            open class Loose : lib.Unknown()
+
+            fun digit(n: Int) {
+            }
+
+            fun digit(s: String) {
+            }
+
+            fun wide(n: Long) {
+            }
+
+            fun wide(n: Int, m: Int = 0) {
+            }
+
+            fun pause(d: Duration) {
+            }
+
+            fun seek(at: ULong) {
+            }
+
+            fun named(l: Loose) {
+            }
+
+            fun named(s: String) {
+            }
+
+            fun use(c: Char, timeout: Duration, n: Int, l: Loose) {
+                digit(c - '0')
+                pause(2 * timeout)
+                seek(5u)
+                named(l)
+                digit("a" + n)
+            }
+            """,
+    })
+    named = _named(kotlin, "p/Sums.kt")
+    assert {n for (_, n), v in named.items() if v == "ours"} == {"digit", "pause", "seek", "named"}
+    found = {int(e["source_location"][1:]): e["target"] for e in kotlin["links"] if e["relation"] == "calls"}
+    assert set(found) == {32, 33, 34, 35, 36}
+
+
+def test_a_kotlin_call_picks_among_the_inherited_overloads(tmp_path: Path):
+    """The most specific of all a type's methods, its supertypes' too, and an override called with a default its base
+    alone writes; an `actual` takes its `expect`'s defaults, not any missing argument (okio's `Sink.write`)."""
+    kotlin = _read(tmp_path, {
+        "p/Kinds.kt": """\
+            package p
+
+            open class Base {
+                fun f(x: String) {
+                }
+
+                open fun g(x: Int = 0) {
+                }
+
+                open fun h() {
+                }
+            }
+
+            class Derived : Base() {
+                fun f(x: Any) {
+                }
+
+                override fun g(x: Int) {
+                }
+
+                fun h(x: Int) {
+                }
+            }
+
+            fun use(d: Derived) {
+                d.f("x")
+                d.f(1)
+                d.g()
+                d.h()
+            }
+            """,
+        "src/commonMain/kotlin/s/Sink.kt": """\
+            package s
+
+            expect class Sink {
+                fun write(data: String, at: Int = 0)
+                fun write(data: Sink, count: Long)
+            }
+            """,
+        "src/jvmMain/kotlin/s/Sink.kt": """\
+            package s
+
+            actual class Sink {
+                actual fun write(data: String, at: Int) {
+                }
+
+                actual fun write(data: Sink, count: Long) {
+                }
+
+                fun use() {
+                    write("x")
+                    write(lib.unknown())
+                }
+            }
+            """,
+    })
+    assert _reached(kotlin, "p/Kinds.kt") == {
+        26: ("base_f", "EXTRACTED"), 27: ("derived_f", "EXTRACTED"), 28: ("derived_g", "EXTRACTED"),
+        29: ("base_h", "EXTRACTED")}
+    write = _reached(kotlin, "src/jvmMain/kotlin/s/Sink.kt")
+    assert write[11] == write[12] and write[12][1] == "EXTRACTED"
+
+
+def test_a_kotlin_value_called_hides_a_function_of_its_name(tmp_path: Path):
+    """`module: App.() -> Unit` called `app.module()` is the parameter, not the extension; a property of unknown type, or
+    what lies past a library's lambda, leaves a guess (INFERRED), a labelled `this` does not."""
+    kotlin = _read(tmp_path, {
+        "p/Use.kt": """\
+            package p
+
+            import lib.builder
+            import lib.loader
+
+            class App
+
+            fun App.module() {
+            }
+
+            fun start(module: App.() -> Unit) {
+                App().module()
+            }
+
+            fun load() {
+            }
+
+            class Store {
+                fun only() {
+                }
+            }
+
+            class A(val store: Store) {
+                private val load = loader()
+
+                fun close() {
+                }
+
+                fun use() {
+                    load()
+                    builder {
+                        this.close()
+                        store.only()
+                        this@A.close()
+                    }
+                    LATE.only()
+                }
+
+                companion object {
+                    val LATE = lib.open()
+                }
+            }
+
+            class Route {
+                fun handle() {
+                }
+            }
+
+            class Other {
+                fun handle() {
+                }
+            }
+
+            fun route(b: Route.() -> Unit) {
+            }
+
+            fun labelled() {
+                route {
+                    this@route.handle()
+                }
+            }
+            """,
+    })
+    found = _reached(kotlin, "p/Use.kt")
+    assert 12 not in found
+    assert {line: found[line] for line in (30, 32, 33, 34, 36, 59)} == {
+        30: ("load", "INFERRED"), 32: ("a_close", "INFERRED"), 33: ("store_only", "INFERRED"),
+        34: ("a_close", "EXTRACTED"), 36: ("store_only", "INFERRED"), 59: ("route_handle", "EXTRACTED")}
+
+
+def test_a_kotlin_typealias_imported_by_its_name_is_its_class(tmp_path: Path):
+    kotlin = _read(tmp_path, {
+        "k/Engine.kt": """\
+            package k
+
+            class Engine {
+                companion object {
+                    fun create() {
+                    }
+                }
+            }
+
+            typealias Motor = Engine
+            """,
+        "m/Use.kt": """\
+            package m
+
+            import k.Motor
+
+            fun use() {
+                Motor()
+                Motor.create()
+            }
+            """,
+    })
+    assert _reached(kotlin, "m/Use.kt", "references") == {6: ("engine", "EXTRACTED")}
+    assert _reached(kotlin, "m/Use.kt") == {7: ("engine_create", "EXTRACTED")}
+
+
+def test_a_kotlin_declaration_s_node_and_what_overrides_it(tmp_path: Path):
+    """A parameter named `external` is no modifier, an annotation's text neither; `(() -> Unit)` and `T & Any` end a
+    declaration; of a Java and a Kotlin `Store`, a class overrides the one it imports."""
+    kotlin = _read(tmp_path, {
+        "p/Loader.kt": """\
+            package p
+
+            interface Loader {
+                fun load(external: Boolean): Int
+                @Deprecated("external use") fun old(): Int
+                fun handler(): (() -> Unit)
+                fun <T> strict(x: T): T & Any
+            }
+
+            object Native {
+                @JvmStatic
+                private external fun hash(): Long
+            }
+            """,
+        "s/Store.java": """\
+            package s;
+
+            public interface Store {
+                void save();
+            }
+            """,
+        "i/Store.kt": """\
+            package i
+
+            internal interface Store {
+                fun save()
+            }
+            """,
+        "m/Memory.kt": """\
+            package m
+
+            import s.Store
+
+            class Memory : Store {
+                override fun save() {
+                }
+            }
+            """,
+    })
+    names = {n["name"] for n in kotlin["nodes"] if n["kind"] == "abstract"}
+    assert names == {"Loader.load", "Loader.old", "Loader.handler", "Loader.strict", "Store.save"}
+    assert not [n for n in kotlin["nodes"] if "hash" in n["name"]]
+    assert [t for _, t in _links(kotlin, "overrides")] == ["s_store_java_abstract_store_save"]

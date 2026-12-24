@@ -12,7 +12,8 @@ name decides, a Kotlin file's calls and references settled by Kotlin's own rules
   extension on that type the file sees; none: `external`;
 - `C(..)`: a class's constructor (a `references` link), a function so named or a companion's `invoke` (`calls`), by the
   arguments; a `typealias` is its class;
-- overloads by the arguments' types, the most specific, then the one with fewer defaults used;
+- overloads by the arguments' types, the most specific of all a type's methods, inherited ones too, then the one with
+  fewer defaults used;
 - an `expect` and its `actual`s by the source set (`jvm/src`, `src/jvmMain`): a file sees the declarations of all its own
   platforms, its platform's `actual` before the `expect`.
 
@@ -29,6 +30,8 @@ shortcut: a Java method's parameters are unread, so any arguments fit; to read t
 overloads suffer.
 shortcut: whether a type is nullable is not kept: on an `A?`, a member `f` of `A` is taken before an extension
 `A?.f()`, which is Kotlin's; to keep it if a host declares both.
+shortcut: a local that holds a value found past a lambda's unread receiver (`val h = headers`) is typed as if for sure;
+to carry the doubt in the type if a host's wrong links come from it.
 shortcut: a platform is known by its source set's name (jvm, js and wasm, native), not by the Gradle files, and a module's
 dependencies are unread: of two modules' namesakes, the nearest folder's; to read the build if a host's do.
 """
@@ -509,8 +512,8 @@ class _Reader:
         if callee.type == "call_expression" and [r.type for r in rest] == ["annotated_lambda"] and not any(
                 c.type == "annotated_lambda" for c in callee.named_children):
             inner = self.x_call_expression(callee)  # `f(x) { .. }`: its lambda is the inner call's last argument
-            return (*inner[:3], (*inner[3], ("{}", self.expression(rest[0]), False)), inner[4]) \
-                if inner[0] == "call" else inner
+            return (*inner[:3], (*inner[3], ("{}", self.labelled(self.expression(rest[0]), inner[4] and inner[4][1]),
+                                              False)), inner[4]) if inner[0] == "call" else inner
         arguments, generics = (), ()
         for r in rest:
             if r.type == "value_arguments":
@@ -521,7 +524,15 @@ class _Reader:
                 generics = tuple(self.written(p) for p in r.named_children)
         name = callee if callee.type == "identifier" else callee.children[-1] \
             if callee.type == "navigation_expression" and callee.children[-1].type == "identifier" else None
-        return "call", self.expression(callee), generics, arguments, self.site(n, name) if name is not None else None
+        if name is None:
+            return "call", self.expression(callee), generics, arguments, None
+        return "call", self.expression(callee), generics, tuple(
+            (as_, self.labelled(e, _text(name)), spread) for as_, e, spread in arguments), self.site(n, name)
+
+    @staticmethod
+    def labelled(e: tuple | None, name: str | None) -> tuple | None:
+        """A lambda given to `f` bears its name, `this@f`, but one with its own label."""
+        return (*e[:3], e[3] or name) if e is not None and e[0] == "lambda" else e
 
     def arguments(self, n) -> tuple:
         """A call's arguments: (its name, `{}` for a trailing lambda, or None; its expression; whether spread)."""
@@ -709,7 +720,11 @@ def _read(source: bytes) -> File:
     return _Reader(source).file(PARSER.parse(source).root_node)
 
 
+DEEP = 20_000  # the recursion limit: a body's expressions are read, then run, one in another
+
+
 def _read_file(root, rel: str) -> File:
+    sys.setrecursionlimit(max(sys.getrecursionlimit(), DEEP))  # a worker process has its own
     return _read((root / rel).read_bytes())
 
 
@@ -720,14 +735,18 @@ DEFAULTS = ("kotlin", "kotlin.collections", "kotlin.text", "kotlin.sequences", "
             "kotlin.comparisons", "kotlin.annotation", "kotlin.jvm", "java.lang")
 AWAY = ("outside", "")
 NUMBERS = {"Int", "Long", "Short", "Byte", "Double", "Float", "Number"}
+UNSIGNED = {"UInt", "ULong", "UShort", "UByte"}
 # Classes nothing extends, and what the library's text leaves out of theirs: any other library type refuses them.
 FINAL = re.compile(r"kotlin\.(?:String|Boolean|Char|U?(?:Int|Long|Short|Byte)|Double|Float|\w*Array)")
 LEFT_OUT = {"Any", "Object", "Serializable", "Cloneable", "Comparable", "CharSequence", "Number", "Constable"}
 UNREAD = ("unread",)  # a function type's receiver whose type is unknown: there is one
-# A multiplatform source set's name, `src/jvmMain` or `jvm/src`, and the platforms its words name.
+# A multiplatform source set's name, `src/jvmMain` or `jvm/src`, and the platforms its words name. In Gradle's layout for
+# one platform, `web/src/main`, the folder is a module's name, no platform's.
 SOURCE_SETS = re.compile(r"(?:^|/)src/(\w+?)(?:Main|Test)/"), re.compile(r"(?:^|/)(\w+)/(?:src|test)/")
-FAMILIES = {"jvm": re.compile("jvm|android"), "js": re.compile("js|wasm|web"), "native": re.compile(
-    "native|posix|nix|linux|macos|ios|darwin|apple|mingw|windows|tvos|watchos")}
+ONE_PLATFORM = re.compile(r"(?:^|/)src/(?:main|test)/")
+WORDS = re.compile(r"[A-Z]?[a-z]+")
+FAMILIES = {"jvm": {"jvm", "android"}, "js": {"js", "wasm", "web"}, "native": {
+    "native", "posix", "unix", "nix", "linux", "macos", "ios", "darwin", "apple", "mingw", "windows", "tvos", "watchos"}}
 EVERY = frozenset(FAMILIES)
 MAYBE = None  # a parameter whose type, or its argument's, is unknown: neither yes nor no
 
@@ -741,8 +760,9 @@ class Source:
         self.rel, self.file, self.library = rel, file, library
         self.env = Env(None, "file", self)
         named, folder = (r.search(rel) for r in SOURCE_SETS)
-        self.platform = (named or folder)[1].lower() if named or folder else ""
-        words = {f for f, names in FAMILIES.items() if names.search(self.platform)}
+        name = named[1] if named else folder[1] if folder and not ONE_PLATFORM.search(rel) else ""
+        self.platform = name.lower()
+        words = {f for f, names in FAMILIES.items() if names & {w.lower() for w in WORDS.findall(name)}}
         self.declares = EVERY - words if self.platform in ("nonjvm", "nonjs", "nonweb", "nonnative") else \
             EVERY if self.platform.startswith("non") else frozenset(words) or EVERY
         self.sees = self.declares if words or named or self.platform == "common" else frozenset({"jvm"})
@@ -811,10 +831,10 @@ class Callable:
 
 class Value:
     """A property."""
-    __slots__ = ("property", "source", "env", "bounds", "outcome", "running")
+    __slots__ = ("property", "source", "cls", "env", "bounds", "outcome", "running")
 
-    def __init__(self, property: Property, source: Source, env: Env) -> None:
-        self.property, self.source = property, source
+    def __init__(self, property: Property, source: Source, env: Env, cls: Class | None = None) -> None:
+        self.property, self.source, self.cls = property, source, cls
         self.bounds = dict(property.generics)
         self.env = _generic(env, self.bounds, self)
         self.outcome, self.running = None, False
@@ -854,6 +874,7 @@ class Resolver:
         self.chains: dict[tuple, tuple] = {}  # (a class, what a file sees) -> its supertypes (`climb`)
         self.climbing = 0  # the classes whose supertypes are being resolved: what is found meanwhile may be partial
         self.sees = EVERY  # what the file whose body is run sees
+        self.doubt = False  # whether the receiver being read lies past a lambda's own receiver, unread
         self.host = [Source(rel, file) for rel, file in self.read(project).items()]
         self.stems = {s.rel.rsplit("/", 1)[-1].split(".", 1)[0] for s in self.host}
         library = [Source("", _read(f"package {part}".encode()), True) for part in LIBRARY.split("package ")[1:]]
@@ -923,7 +944,7 @@ class Resolver:
             elif not source.library:
                 self.members.setdefault(f.name, []).append(m)
         for p in type.properties:
-            c.properties[p.name] = v = Value(p, source, env)
+            c.properties[p.name] = v = Value(p, source, env, c)
             self.bodies.append(v)
         static = Env(parent, "static", c)
         if type.companion is not None:
@@ -976,14 +997,17 @@ class Resolver:
         if isinstance(found, Class):
             return "class", found, tuple(self.type(a, env) for a in arguments)
         if found is not None and found[0] == "alias":
-            (generics, target), source = found[1]
-            if target is None:
-                return None
-            owner = found[1]
-            scope = Env(source.env, "generics", {g: ("variable", g, id(owner)) for g, _ in generics})
-            given = {("variable", g, id(owner)): self.type(a, env) for (g, _), a in zip(generics, arguments, strict=False)}
-            return self.put(self.type(target, scope), given)
+            return self.unaliased(found[1], [self.type(a, env) for a in arguments])
         return found
+
+    def unaliased(self, alias: tuple, arguments: list) -> tuple | None:
+        """The type a `typealias` (its entry in `aliases`) names, given its arguments."""
+        (generics, target), source = alias
+        if target is None:
+            return None
+        scope = Env(source.env, "generics", {g: ("variable", g, id(alias)) for g, _ in generics})
+        given = {("variable", g, id(alias)): a for (g, _), a in zip(generics, arguments, strict=False)}
+        return self.put(self.type(target, scope), given)
 
     def named(self, text: str, env: Env):
         """What a type's name is in a scope: a `Class`, a type parameter, ("alias", ..), or ("outside", name)."""
@@ -1050,6 +1074,8 @@ class Resolver:
             found = self.at(".".join(parts[:i]), source)
             if isinstance(found, Class):
                 return self.nested(found, parts[i:], text)
+            if found is not None and i == len(parts):
+                return found
         return ("outside", text) if first not in self.stems else None  # a class of a file misread: unknown
 
     def at(self, path: str, source: Source):
@@ -1142,9 +1168,11 @@ class Resolver:
                 elif one[1].path not in seen or one[1].kind in ("bare", "anonymous", "entry"):
                     if one[1].path in seen and one is not t:
                         continue
-                    seen.add(one[1].path)
-                    twins = sorted((k for k in self.classes.get(one[1].path, ()) if "actual" in k.type.modifiers
-                                    and sees <= k.source.declares), key=lambda k: len(k.source.declares))[:1] \
+                    if one[1].kind not in ("bare", "anonymous", "entry"):  # `object : T` bears its supertype's path
+                        seen.add(one[1].path)
+                    twins = sorted((k for k in self.classes.get(one[1].path, ()) if k.type is not None and
+                                    "actual" in k.type.modifiers and sees <= k.source.declares),
+                                   key=lambda k: len(k.source.declares))[:1] \
                         if one[1].type is not None and "expect" in one[1].type.modifiers else []
                     for k in (*twins, one[1]):
                         found.append(("class", k, one[2]))
@@ -1229,7 +1257,10 @@ class Resolver:
                             return False
                     return True
             if c.source.library and given[1].source.library:
-                return MAYBE if {c.type.name, given[1].type.name} <= NUMBERS else False
+                names = {c.type.name, given[1].type.name}
+                return MAYBE if names <= NUMBERS or names <= UNSIGNED else False
+            if FINAL.fullmatch(c.path):
+                return False
             if None in others:
                 return MAYBE
             return MAYBE if others and c.source.library else False
@@ -1320,8 +1351,8 @@ class Resolver:
                 return None
             taken.add(i)
             places.append(i)
-        if any(i not in taken and not p[2] and not p[3] for i, p in enumerate(parameters)) and \
-                "actual" not in m.function.modifiers:  # an `actual`'s defaults are its `expect`'s
+        missing = [i for i, p in enumerate(parameters) if i not in taken and not p[2] and not p[3]]
+        if missing and not self.defaulted(m, missing):
             return None
         fits = True
         for i, (_, expression, t) in zip(places, arguments, strict=True):
@@ -1331,6 +1362,19 @@ class Resolver:
                 return None
             fits = fits and fit
         return Applied(m, True if fits else MAYBE, True if receiver else MAYBE, bound, tuple(types[i] for i in places))
+
+    def defaulted(self, m: Callable, missing: list[int]) -> bool:
+        """Whether parameters given nothing have their default on another declaration, where Kotlin writes it: an
+        `override`'s on what it overrides, an `actual`'s on its `expect`."""
+        if not m.function.modifiers & {"override", "actual"}:
+            return False
+        if m.cls is None:
+            declared = self.functions.get((m.source.file.package, m.name), ())
+        else:
+            declared = [o for c in self.lineage(m.cls) for k in self.classes.get(c.path, (c,)) for o in
+                        k.functions.get(m.name, ())]
+        return any(len(o.function.parameters) == len(m.function.parameters) and all(
+            o.function.parameters[i][2] for i in missing) for o in declared if o.function is not None)
 
     def shape(self, wanted: tuple | None, expression: tuple, owner) -> bool | None:
         """Whether a lambda may be given for a type, by its parameters' count."""
@@ -1415,7 +1459,7 @@ class Resolver:
         if path in self.classes:
             found.append(self.nearest(self.classes[path], source))
         elif path in self.aliases:
-            t = self.type(("type", path, ()), self.aliases[path][1].env)
+            t = self.unaliased(self.aliases[path], [])
             if t is not None and t[0] == "class":
                 found.append(t[1])
         return found + [v for v in self.properties.get((package, name), ()) if
@@ -1509,10 +1553,31 @@ class Resolver:
                     for p, (_, e, a) in zip(taken, arguments, strict=True)):
                 return None  # `config { .. }`, whose property `config` takes no lambda: an extension of that name
             return Outcome([], "external", [], t[3], t[2])
-        for level in self.methods(t, "invoke"):
-            if applied := [a for m, g in level if (a := self.apply(m, None, g, arguments)) is not None]:
-                return self.settled(applied, source)
-        return None
+        applied = self.inherited(t, "invoke", arguments, (), source)
+        return self.settled(applied, source) if applied else None
+
+    def inherited(self, t: tuple | None, name: str, arguments: list, explicit: tuple, source: Source) -> list[Applied]:
+        """The methods of a name a call on a type may reach, its supertypes' too: Kotlin picks the most specific of them
+        all. One a nearer class overrides is left out."""
+        applied: list[Applied] = []
+        for level in self.methods(t, name) if t is not None else ():
+            nearer = [*applied]
+            applied += [a for m, g in level if self.visible(m, source)
+                        and (a := self.apply(m, None, g, arguments, explicit)) is not None
+                        and not any(self.hides(n, a) for n in nearer)]
+        return applied
+
+    def hides(self, near: Applied, far: Applied) -> bool:
+        """Whether a method overrides a farther class's: it takes the same. A Java one's parameters are unread: it hides
+        any, any hides it."""
+        a, b = near.callable, far.callable
+        if a.function is None or b.function is None:
+            return True
+        ours, theirs = ([self.put(t, {v: g for v, g in one.bound.items() if isinstance(v[2], Class)})
+                         for t in self.signature(one.callable)[1]] for one in (near, far))
+        return len(ours) == len(theirs) and len(a.bounds) == len(b.bounds) and all(
+            self.fits(x, y, {}) is not False and self.fits(y, x, {}) is not False
+            for x, y in zip(ours, theirs, strict=True))
 
     def settled(self, applied: list[Applied], source: Source, sure: bool = True) -> Outcome:
         pool, certain = self.choose(applied, source)
@@ -1523,10 +1588,8 @@ class Resolver:
 
     def sent(self, t: tuple | None, name: str, arguments: list, explicit: tuple, env: Env, source: Source):
         """`x.f(..)`, `x` a value of a known type: its member, else an extension the scope sees; None if none."""
-        for level in self.methods(t, name):
-            if applied := [a for m, g in level if self.visible(m, source) and
-                           (a := self.apply(m, None, g, arguments, explicit)) is not None]:
-                return self.settled(applied, source)
+        if applied := self.inherited(t, name, arguments, explicit, source):
+            return self.settled(applied, source)
         if name == "copy" and t is not None and t[0] == "class" and self.data(t[1]):
             return Outcome([], "external", [], t)
         has, held = self.member_value(t, name)
@@ -1538,8 +1601,29 @@ class Resolver:
             if AWAY in [m for m, _ in level] and not any(a.receiver for a in applied):
                 return Outcome([], "external")
             if applied:
-                return self.settled(applied, source)
+                _, value = self.scoped(name, env)  # `module: App.() -> Unit`, called `app.module()`
+                if value is not None and value[0] == "function" and value[1] and len(value[2]) == len(arguments) and \
+                        self.fits(value[1], t, {}) is not False:
+                    return Outcome([], "external", [], value[3], value[2])
+                return self.settled(applied, source, not has or held is not None)  # a property we cannot type may take it
         return None
+
+    def scoped(self, name: str, env: Env) -> tuple[bool, tuple | None]:
+        """A value a scope inside the file's top level declares: (whether one does, its type)."""
+        for one in env.up():
+            if one.kind == "variables" and name in one.data:
+                return True, one.data[name]
+        for one in env.up():
+            found, t = self.member_value(one.data, name) if one.kind in ("class", "this") else (False, None)
+            if not found and one.kind in ("class", "static"):
+                found, t = self.static_value(one.data[1] if one.kind == "class" else one.data, name)
+            if found:
+                return True, t
+        return False, None
+
+    def untyped(self, level: list) -> bool:
+        """Whether a name is, at one level, a property whose type is unknown: a call of it may be its `invoke`."""
+        return any(isinstance(x, Value) and x.property.receiver is None and self.of(x) is None for x in level)
 
     def extensions(self, name: str, env: Env, source: Source):
         """The extension functions of a name a scope sees, by order: its classes', local ones, the file's top level's."""
@@ -1600,6 +1684,10 @@ class Resolver:
     def array(self, t: tuple | None) -> tuple | None:
         return ("class", self.classes["kotlin.Array"][0], (t,))
 
+    def parameters(self, parameters: tuple, env: Env) -> dict:
+        """The types of a constructor's parameters by their names."""
+        return {p[0]: self.array(self.type(p[1], env)) if p[3] else self.type(p[1], env) for p in parameters}
+
     def run_value(self, v: Value) -> None:
         if v.running:
             return
@@ -1608,9 +1696,12 @@ class Resolver:
         p = v.property
         written = self.type(p.type, v.env)
         env = Env(v.env, "this", self.type(p.receiver, v.env)) if p.receiver is not None else v.env
-        found = self.value(self.expression(p.value, env, written)) if p.value is not None else None
+        within = env
+        if v.cls is not None and (given := v.cls.type.constructors[0]) and all(given != q for q, _ in v.cls.type.initial):
+            within = Env(env, "variables", self.parameters(given, v.env))  # a secondary constructor's are its own
+        found = self.value(self.expression(p.value, within, written)) if p.value is not None else None
         if p.delegate is not None:
-            found = self.delegated(self.value(self.expression(p.delegate, env)))
+            found = self.delegated(self.value(self.expression(p.delegate, within)))
         v.outcome = v.outcome or written or found  # an accessor may read it
         for kind, body, expression, parameter in p.accessors:
             names = {"field": v.outcome} | ({parameter: v.outcome} if parameter else {})
@@ -1633,13 +1724,10 @@ class Resolver:
         """What a class holds beside its functions and properties: its supertypes, its `init`s, its entries."""
         t, inside = c.type, self.inside(c)
         self.sees = c.source.sees
-        names = {}
-        env = Env(inside, "variables", names)
-        for parameters in t.constructors[:1]:
-            for name, written, _, variadic, default in parameters:
-                names[name] = self.array(self.type(written, inside)) if variadic else self.type(written, inside)
-                if default is not None:
-                    self.expression(default, env, self.type(written, inside))
+        env = Env(inside, "variables", self.parameters(t.constructors[0], inside))
+        for _, written, _, _, default in t.constructors[0]:
+            if default is not None:
+                self.expression(default, env, self.type(written, inside))
         for (_, arguments, delegate, site), above in zip(t.supertypes, self.supertypes(c), strict=False):
             if site is not None and above is not None and above[0] in ("class", "outside"):
                 target = above[1].id if above[0] == "class" else None
@@ -1685,19 +1773,40 @@ class Resolver:
 
     def e_jump(self, e, env, wanted) -> tuple:
         self.expression(e[1], env)
-        return "class", self.classes["kotlin.Nothing"][0], ()
+        return self.standard("Nothing")
 
     def e_literal(self, e, env, wanted) -> tuple:
         for one in e[2] if len(e) > 2 else ():
             self.expression(one, env)
-        return "class", self.classes[f"kotlin.{e[1]}"][0], ()
+        return self.standard(e[1])
 
     def e_null(self, e, env, wanted) -> None:
         return None
 
     def e_sum(self, e, env, wanted) -> tuple | None:
-        first, *rest = [self.value(self.expression(one, env)) for one in e[1]]
-        return first if first is not None and first[0] == "class" and first[1].source.library else None
+        return self.summed([self.value(self.expression(one, env)) for one in e[1]], "+")
+
+    def summed(self, types: list, operator: str) -> tuple | None:
+        """An arithmetic's type: its left side's when it is a library's (a `String`, a list); of numbers, the widest's,
+        an `Int` for `c - '0'`. Unknown for a number and another type (`2 * duration`)."""
+        first, *rest = types
+        if first is None or first[0] != "class" or not first[1].source.library:
+            return None
+        name = first[1].type.name
+        if name not in NUMBERS | UNSIGNED | {"Char"}:
+            return first
+        if None in rest:
+            return first if operator in "+-" and name != "Char" else None
+        names = {t[1].type.name if t[0] == "class" and t[1].source.library else None for t in types}
+        if name == "Char":
+            return first if names != {"Char"} else self.standard("Int") if operator == "-" else None
+        if not names <= NUMBERS and not names <= UNSIGNED:
+            return None
+        return self.standard(next((n for n in ("Double", "Float", "Long", "ULong") if n in names),
+                                  "UInt" if name in UNSIGNED else "Int"))
+
+    def standard(self, name: str) -> tuple:
+        return "class", self.classes[f"kotlin.{name}"][0], ()
 
     def e_range(self, e, env, wanted) -> tuple | None:
         found = [self.value(self.expression(one, env)) for one in e[1]]
@@ -1712,11 +1821,10 @@ class Resolver:
             second = self.expression(right, env, wanted)
             return self.value(first) or (None if self.nothing(second) else self.value(second))
         else:
-            first = self.value(self.expression(left, env))
-            self.expression(right, env)
+            types = [self.value(self.expression(one, env)) for one in (left, right)]
             if operator in ("-", "*", "/", "%"):
-                return first if first is not None and first[0] == "class" and first[1].source.library else None
-        return "class", self.classes["kotlin.Boolean"][0], ()
+                return self.summed(types, operator)
+        return self.standard("Boolean")
 
     @staticmethod
     def nothing(t: tuple | None) -> bool:
@@ -1725,12 +1833,12 @@ class Resolver:
     def e_unary(self, e, env, wanted) -> tuple | None:
         if e[1] == "!":
             self.test(e[2], env)
-            return "class", self.classes["kotlin.Boolean"][0], ()
+            return self.standard("Boolean")
         return self.expression(e[2], env, wanted)
 
     def e_is(self, e, env, wanted) -> tuple:
         self.expression(e[1], env)
-        return "class", self.classes["kotlin.Boolean"][0], ()
+        return self.standard("Boolean")
 
     def e_as(self, e, env, wanted) -> tuple | None:
         self.expression(e[1], env)
@@ -1769,6 +1877,12 @@ class Resolver:
     def narrowed(self, t: tuple | None, to: tuple) -> tuple | None:
         """A value's type once tested to be `to`."""
         t = self.value(t)
+        if to[0] == "class" and not to[2] and (own := to[1].own[2]):  # `is Success`: its arguments are the value's
+            bound = {}
+            for one in self.climb(to)[0] if t is not None and t[0] == "class" else ():
+                if one[1].path == t[1].path:
+                    self.fits(one, t, bound, to[1])
+            to = "class", to[1], tuple(bound.get(g) for g in own)
         if t is None or self.fits(t, to, {}):
             return to
         return t if self.fits(to, t, {}) else ("both", to, t)
@@ -1832,6 +1946,12 @@ class Resolver:
                 known = self.test(s[1], env, settled=True)[1]
             elif s[0] == "as" and not s[3] and (path := self.path(s[1])) and last is not None:
                 known = {path: last}
+            elif s[0] == "call" and s[1] is not None and s[1][0] == "name" and s[3]:  # what their contracts tell
+                if s[1][1] in ("require", "check", "assertTrue"):
+                    known = self.test(s[3][0][1], env, settled=True)[0]
+                elif s[1][1] == "assertIs" and s[2] and (path := self.path(s[3][0][1])) and (
+                        t := self.type(s[2][0], env)) is not None:
+                    known = {path: t}
             if s[0] == "class":
                 env = self.local_class(s[1], env)
             if known:
@@ -1955,6 +2075,9 @@ class Resolver:
     def e_this(self, e, env, wanted) -> tuple | None:
         for t, label in self.receivers(env):
             if e[1] is None or e[1] == label:
+                self.doubt = self.doubt or e[1] is None and next(
+                    one.kind for one in env.up() if one.kind in ("class", "this", "unknown", "outside")) in (
+                        "unknown", "outside")
                 return t
         return None
 
@@ -1991,9 +2114,12 @@ class Resolver:
                 return self.narrowed(t, tested) if tested else t
             if one.kind == "narrow":
                 tested = tested or one.data.get(name)
+        past = False
         for one in env.up():
             found, t = False, None
-            if one.kind in ("class", "this"):
+            if one.kind in ("unknown", "outside"):
+                past = True
+            elif one.kind in ("class", "this"):
                 found, t = self.member_value(one.data, name)
                 if not found and one.kind == "class":
                     found, t = self.static_value(one.data[1], name)
@@ -2004,6 +2130,7 @@ class Resolver:
             elif one.kind == "file":
                 source = one.data
             if found:
+                self.doubt = self.doubt or past
                 return self.narrowed(t, tested) if tested else t
         for level in self.levels(name, source):
             for x in level:
@@ -2091,8 +2218,10 @@ class Resolver:
                 self.several(written, t, names, env)
             else:
                 names[name] = self.type(written, env) or t
+        if parameters and not types:
+            types = tuple(names[name] if name is not None else None for name, _ in parameters)
         found = self.value(self.statements(body, Env(env, "variables", names)))
-        return "function", wanted[1] if types or wanted and wanted[0] == "function" else None, types, found
+        return "function", wanted[1] if wanted is not None and wanted[0] == "function" else None, types, found
 
     # The calls
 
@@ -2157,28 +2286,35 @@ class Resolver:
 
     def e_call(self, e, env, wanted) -> tuple | None:
         _, callee, generics, arguments, site = e
-        source = self.source(env)
+        source, doubt = self.source(env), False
         explicit = tuple(self.type(g, env) for g in generics)
         if callee is not None and callee[0] == "name":
             given = self.arguments(arguments, env)
             found, away = self.bare(callee[1], given, explicit, env, source), True
         elif callee is not None and callee[0] == "get":
+            self.doubt = False
             t = self.expression(callee[1], env)
+            doubt = self.doubt
             given = self.arguments(arguments, env)
             found, away = self.on(t, callee[1], callee[2], given, explicit, env, source), t is not None
+            if doubt and found.verdict == "ours":
+                found = found._replace(verdict="ours?")
         else:
             t = self.value(self.expression(callee, env))
             given = self.arguments(arguments, env)
             found, away = self.invoked(t, given, source) or Outcome([], "external"), False
         self.settle(source, site, found)
-        return self.outcome(found, given, env, away and found.verdict == "external")
+        result = self.outcome(found, given, env, away and found.verdict == "external")
+        self.doubt = doubt  # its arguments' and its lambdas' are their own
+        return result
 
     def on(self, t: tuple | None, receiver: tuple, name: str, given: list, explicit: tuple, env: Env,
            source: Source) -> Outcome:
         """`x.f(..)`, by what `x` is."""
         if t is None:
             if receiver[0] == "name" and receiver[1][:1].isupper() and not any(self.levels(receiver[1], source)) and (
-                    self.type(("type", receiver[1], ()), env) or AWAY[1:])[0] == "outside":
+                    self.type(("type", receiver[1], ()), env) or AWAY[1:])[0] == "outside" and \
+                    not self.scoped(receiver[1], env)[0]:
                 return Outcome([], "external")  # `Thread.sleep(..)`: a library's class nothing imports
             return self.guessed(name, given, explicit, env, source)
         if t[0] == "package":
@@ -2255,12 +2391,16 @@ class Resolver:
                     unsure = unread = True
                     continue
                 found = self.sent(t, name, given, explicit, env, source)
-                if found is None and one.kind == "class":
-                    found = self.constructed(self.statics(t[1], name), given, explicit, source)
+                level = self.statics(one.data[1], name) if found is None and one.kind == "class" else []
+                if level:
+                    found = self.constructed(level, given, explicit, source)
                 # a member of a library's type may take what lies farther, but a capitalised one: a class's
-                past = past or found is None and not name[:1].isupper() and self.partly(t)
+                past = past or found is None and (not name[:1].isupper() and self.partly(t) or self.untyped(level)
+                                                  or self.member_value(t, name) == (True, None))
             elif one.kind == "static":
-                found = self.constructed(self.statics(one.data, name), given, explicit, source)
+                level = self.statics(one.data, name)
+                found = self.constructed(level, given, explicit, source)
+                past = past or found is None and self.untyped(level)
             elif one.kind == "unknown":
                 unsure = unread = True
             elif one.kind == "outside":
@@ -2272,6 +2412,7 @@ class Resolver:
                                      source)
             if found is not None:
                 return seen(found)
+            past = past or self.untyped(level)
             if AWAY in level:
                 path = source.file.imports[name][0]
                 return Outcome([], "external", [], ("outside", path) if name[:1].isupper() else None)
@@ -2318,7 +2459,7 @@ def resolve(project, files: list) -> callable:
     if not any(rel.endswith(".kt") for rel, *_ in files):
         return tables.settle if tables else None
     limit = sys.getrecursionlimit()
-    sys.setrecursionlimit(max(limit, 20_000))  # a body's expressions run one in another
+    sys.setrecursionlimit(max(limit, DEEP))
     try:
         resolver = Resolver(project, files, tables)
         resolver.resolve()

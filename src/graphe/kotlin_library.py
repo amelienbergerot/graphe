@@ -487,6 +487,12 @@ package kotlinx.coroutines.test
 interface TestScope : kotlinx.coroutines.CoroutineScope
 fun runTest(context: Any = 0, timeout: Any = 0, testBody: suspend TestScope.() -> Unit)
 
+package kotlin.test
+
+fun <T> assertFailsWith(message: Any = "", block: () -> Unit): T
+fun <T> assertFailsWith(type: Any, message: Any, block: () -> Unit): T
+fun assertFails(message: Any = "", block: () -> Unit): Throwable
+
 package kotlin.coroutines
 
 interface CoroutineContext

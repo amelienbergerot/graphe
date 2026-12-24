@@ -583,9 +583,12 @@ _KT_FUNCTION = ("[(function_declaration . name: (identifier) @name (function_bod
                 "(function_declaration (type_parameters) . name: (identifier) @name (function_body)) "
                 "(secondary_constructor \"constructor\" @name)]")
 # The same without a body (T-0141): its last child is its parameters, its type or its constraints.
-_KT_LAST_CHILD = "[(function_value_parameters) (user_type) (nullable_type) (function_type) (type_constraints)]"
+_KT_LAST_CHILD = ("[(function_value_parameters) (user_type) (nullable_type) (function_type) (parenthesized_type) "
+                  "(non_nullable_type) (type_constraints)]")
 _KT_BODILESS = [f"(function_declaration {before} . name: (identifier) @name {_KT_LAST_CHILD} .)"
                 for before in ("", "(modifiers)", "(type_parameters)", _KT_RECEIVER, f"(nullable_type {_KT_RECEIVER})")]
+# `external` among the modifiers and the annotations, before `fun`: not a parameter so named.
+_KT_EXTERNAL = (r"^(?:@[\\w.:]+(?:\\((?:[^()]|\\([^()]*\\))*\\))?\\s+|(?!fun\\b)\\w+\\s+)*?external\\s")
 _KT_SPECIFIER = ("(delegation_specifier {t})", "(delegation_specifier (constructor_invocation {t}))",
                  "(delegation_specifier (explicit_delegation {t}))")
 _KT_SPECIFIERS = tuple(s.format(t=_KT_TYPE) for s in _KT_SPECIFIER)
@@ -615,7 +618,7 @@ KOTLIN_QUERY = f"""
     f"({parent} (delegation_specifiers {specifier} @reference{'' if parent == 'object_literal' else ' @base'}))\n"
     for parent in ("class_declaration", "object_declaration", "companion_object", "object_literal")
     for specifier in _KT_SPECIFIERS) + "".join(
-    f'(({parent} {bodiless} @{role}) (#not-match? @{role} "\\\\bexternal\\\\b"))\n'
+    f'(({parent} {bodiless} @{role}) (#not-match? @{role} "{_KT_EXTERNAL}"))\n'
     for parent, role in (("source_file", "function"), ("class_body", "abstract"), ("enum_class_body", "abstract"))
     for bodiless in _KT_BODILESS)
 
@@ -1247,6 +1250,13 @@ def contribute(language: Language, project, resolve=None, reader=None) -> dict:
         for u in uses:
             if u.heir:
                 bases[fold(u.heir)].add(fold(u.name))
+    settle = resolve(project, files) if resolve else None
+    above: dict[str, set[str]] = defaultdict(set)  # a class's whole name -> the bases' ids the language's reader settles
+    for rel, uses in written.items() if settle else ():
+        for u in uses:
+            if u.heir and (found := settle(rel, u)) is not None:
+                above[fold(u.heir)].update(found[0])
+    class_ids = {(rel, fold(d.name)): i for rel, _, held, _ in files for d, i in held.items() if d.kind == "class"}
     abstracts: dict[str, list[str]] = defaultdict(list)  # a declaration's whole name -> its ids
     for n in nodes:
         if n["id"] in declarations:
@@ -1260,11 +1270,11 @@ def contribute(language: Language, project, resolve=None, reader=None) -> dict:
                         [t for t in methods.get((base, fold(name)), []) if t in declarations]
                         for base in sorted(bases[fold(cls)])]:
                     if len(targets) > 1:  # libsignal's `SessionStore`, Java's and an internal Kotlin one (T-0141)
-                        targets = [t for t in targets if declarations[t] == Path(rel).suffix]
+                        targets = [t for t in targets if class_ids.get((file_of[t], class_of[t])) in above[fold(cls)]] \
+                            or [t for t in targets if declarations[t] == Path(rel).suffix]
                     if len(targets) == 1 and targets[0] not in overrides[i]:
                         overrides[i].add(targets[0])
                         link(i, targets[0], "overrides", rel, d.line, sure=False)
-    settle = resolve(project, files) if resolve else None
     referred = {i for ids_ in classes.values() for i in ids_}
     for rel, fid, held, _ in files:
         actions = {d.name: i for d, i in held.items() if d.kind == "action"}
