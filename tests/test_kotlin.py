@@ -712,3 +712,149 @@ def test_a_kotlin_lambda_s_type_may_be_a_type_parameter_s(tmp_path: Path):
     hook = "h_hook_kt_"
     assert _lines(kotlin, "h/Hook.kt") == {key: "EXTRACTED" for key in (
         (23, hook + "on"), (24, hook + "request_url"), (25, hook + "request_retry"), (26, hook + "send_sender_proceed"))}
+
+
+def test_a_kotlin_call_past_a_library_s_receiver_is_by_name(tmp_path: Path):
+    """The members of a class outside the host are unread: a bare call it may take is no sure link to what lies farther
+    (ktor's `call.respondHtml { head { } }`, kotlinx.html's, by `Route.head`); a scope the reader knows hides nothing."""
+    kotlin = _read(tmp_path, {
+        "p/Past.kt": """\
+            package p
+
+            import java.io.File
+            import kotlinx.coroutines.test.runTest
+            import org.junit.TestCase
+
+            fun fail(message: String) {
+            }
+
+            class Holder {
+                fun delete() {
+                }
+
+                fun use(file: File) {
+                    file.apply { delete() }
+                    delete()
+                }
+            }
+
+            class My : TestCase() {
+                fun test() {
+                    fail("x")
+                    Holder()
+                }
+            }
+
+            fun later() = runTest { fail("y") }
+            """,
+    })
+    past = "p_past_kt_"
+    assert _lines(kotlin, "p/Past.kt") == {
+        (15, past + "holder_delete"): "INFERRED", (16, past + "holder_delete"): "EXTRACTED",
+        (22, past + "fail"): "INFERRED", (27, past + "fail"): "EXTRACTED"}
+
+
+def test_a_kotlin_value_has_its_written_type(tmp_path: Path):
+    """A declared result is the call's type, not its body's; overloads of one node each have their own; a cast ends where
+    the variable is assigned; `val (a) = x` is `component1`'s; a `while` tests as an `if`; a data class's `copy` is one."""
+    kotlin = _read(tmp_path, {
+        "w/Kinds.kt": """\
+            package w
+
+            open class A {
+                fun f() {
+                }
+            }
+
+            class B {
+                fun f() {
+                }
+            }
+
+            class Circle : A()
+
+            fun A.show() {
+            }
+
+            fun Circle.show(size: Int = 1) {
+            }
+
+            data class Point(val x: B)
+
+            class Raw(val raw: A) {
+                operator fun component1(): B = B()
+            }
+            """,
+        "w/Use.kt": """\
+            package w
+
+            fun shape(): A = Circle()
+
+            fun q(a: Any): A = A()
+            fun q(b: B): B = B()
+
+            fun use(x: Any, p: Point) {
+                q(B()).f()
+                q(1).f()
+                val (r) = Raw(A())
+                r.f()
+                val (y) = p
+                y.f()
+                p.copy().x.f()
+                while (x is A) {
+                    x.f()
+                }
+                List(3) { B() }[0].f()
+            }
+
+            fun cast(x: Any) {
+                var w: Any = x
+                if (w is A) {
+                    w.f()
+                    w = B()
+                    w.f()
+                }
+            }
+
+            fun shown() {
+                shape().show()
+            }
+            """,
+    })
+    kinds = "w_kinds_kt_"
+    found = {line: target for (line, target) in _lines(kotlin, "w/Use.kt") if target.startswith(kinds)}
+    assert found == {9: kinds + "b_f", 10: kinds + "a_f", 12: kinds + "b_f", 14: kinds + "b_f", 15: kinds + "b_f",
+                     17: kinds + "a_f", 19: kinds + "b_f", 25: kinds + "a_f", 32: kinds + "a_show"}
+
+
+def test_a_kotlin_expect_class_may_be_a_typealias(tmp_path: Path):
+    """okio's `expect interface Closeable`, on the JVM an `actual typealias` of `java.io.Closeable`: what implements the
+    one is the other's."""
+    kotlin = _read(tmp_path, {
+        "src/commonMain/kotlin/o/Common.kt": """\
+            package o
+
+            expect interface Closeable {
+                fun close()
+            }
+
+            fun <T : Closeable> T.using(block: (T) -> Unit) {
+            }
+            """,
+        "src/jvmMain/kotlin/o/Jvm.kt": """\
+            package o
+
+            actual typealias Closeable = java.io.Closeable
+
+            class Cursor : java.io.Closeable {
+                override fun close() {
+                }
+            }
+
+            fun use() {
+                Cursor().using { }
+            }
+            """,
+    })
+    assert _lines(kotlin, "src/jvmMain/kotlin/o/Jvm.kt")[
+        11, "src_commonmain_kotlin_o_common_kt_t_using"] == "EXTRACTED"

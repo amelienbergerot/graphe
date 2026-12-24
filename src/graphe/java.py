@@ -1,6 +1,6 @@
 """The Java reader (T-0180, ADR 0003's dedicated reader on guava's proof): the JVM family's nodes and links as the
 generic reader makes them (`generic.JVM`, Java and Kotlin one entry, T-0042), and, before the name decides, a Java
-call settled for sure by Java's own scopes (`resolve`):
+call settled for sure by Java's own scopes (`tables`):
 
 - a bare call `f()` or `this.f()` by the nearest class that has `f`: the enclosing class, up its chain of host classes
   (`extends`, then `implements`), then its outer classes, then the file's static imports (single, then on demand). A

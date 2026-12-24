@@ -29,7 +29,7 @@ A reader that serves many languages the same way: their definitions, and their c
 _Avoid_: fallback reader, basic reader
 
 **Declaration**:
-A method without a body that other methods implement: Java's abstract or an interface's method, a Swift protocol's requirement (T-0081). A node of kind `abstract`; each implementation `overrides` it.
+A method without a body that other methods implement: Java's or Kotlin's abstract or an interface's method, a Swift protocol's requirement (T-0081, T-0141). A node of kind `abstract`; each implementation `overrides` it.
 _Avoid_: signature, prototype
 
 **Overload**:

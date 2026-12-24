@@ -5,7 +5,8 @@ name decides, a Kotlin file's calls and references settled by Kotlin's own rules
 - a bare call `f()`: a local function or value; then, the innermost first, each implicit receiver (a class, an extension's
   receiver, a lambda's by its parameter's type, `Route.() -> Unit`), its member before an extension on it; then the
   file's explicit imports, its package, its star imports, Kotlin's default ones. A name the file imports from outside the
-  host is `external`, never a namesake;
+  host is `external`, never a namesake. Past a receiver whose members are unread (a library's class, or its heir), what
+  is found farther is by name (`ours?`), but a class's constructor;
 - `x.f()` by the type of `x`: declared, or inferred from its value (a call's result, generics bound by the arguments, a
   property, an `is` or `!= null` test, `when`, `as`, a lambda's parameter): its member, up its supertypes, else the
   extension on that type the file sees; none: `external`;
@@ -26,6 +27,8 @@ shortcut: operators (`a + b`, `a[i]`, `for`, `by`) and property reads give no li
 typed only; to capture them if a host's `operator fun` misses its callers.
 shortcut: a Java method's parameters are unread, so any arguments fit; to read them if a host's Kotlin calls to Java
 overloads suffer.
+shortcut: whether a type is nullable is not kept: on an `A?`, a member `f` of `A` is taken before an extension
+`A?.f()`, which is Kotlin's; to keep it if a host declares both.
 shortcut: a platform is known by its source set's name (jvm, js and wasm, native), not by the Gradle files, and a module's
 dependencies are unread: of two modules' namesakes, the nearest folder's; to read the build if a host's do.
 """
@@ -45,6 +48,8 @@ from graphe.kotlin_library import LIBRARY
 
 GRAMMAR = generic.KOTLIN.grammars[".kt"][0]
 PARSER = tree_sitter.Parser(GRAMMAR)
+# Libraries' interfaces that hide nothing from a bare call: their one member is the heir's to define.
+SPARE = {"Cloneable", "java.io.Closeable", "java.io.Flushable", "java.io.Serializable", "okio.Closeable"}
 TYPED = {"user_type", "nullable_type", "function_type", "parenthesized_type", "non_nullable_type"}
 
 
@@ -69,21 +74,21 @@ class Property(NamedTuple):
     type: tuple | None
     value: tuple | None
     delegate: tuple | None
-    accessors: tuple  # the getter's body first, each (body, is an expression, the setter's parameter)
+    accessors: tuple  # each (getter or setter, its body, whether an expression, the setter's parameter)
 
 
 class Type(NamedTuple):
     """A class, an interface, an object, an anonymous object or a companion."""
     name: str
     whole: str  # `Outer.Inner`, as the generic reader names it; a companion's its class's
-    kind: str  # class, interface, object, enum, anonymous, companion
+    kind: str  # class, interface, object, enum, companion, anonymous (`object : T`), bare (`object { }`), entry
     modifiers: frozenset
     generics: tuple
     supertypes: tuple  # (type, its constructor's arguments or None, `by`'s expression, its site)
     constructors: tuple  # each one's parameters; none written, one without
     functions: tuple
     properties: tuple
-    initial: tuple  # the expressions of its `init` blocks and its secondary constructors
+    initial: tuple  # (parameters, body) of its `init` blocks, without parameters, and its secondary constructors
     nested: tuple
     companion: tuple | None
     entries: tuple  # an enum's: (name, arguments, its body's `Type` or None)
@@ -207,7 +212,7 @@ class _Reader:
                 entries.append((name, self.arguments(arguments), body and self.type_of_body(
                     name, self.enclosing[-1], "entry", body.named_children)))
             elif t not in ("line_comment", "block_comment", "multiline_comment", "import", "package_header"):
-                initial.append(((), self.expression(n)))  # a script's statement, a piece of an unread declaration
+                initial.append(((), self.expression(n)))  # a piece of an unread declaration
         return tuple(classes), tuple(functions), tuple(properties), tuple(initial), tuple(constructors), companion, \
             tuple(entries)
 
@@ -622,6 +627,9 @@ class _Reader:
                 branches[current] = self.expression(c)
         return "if", self.expression(condition) if condition is not None else None, branches[")"], branches["else"]
 
+    def x_while_statement(self, n) -> tuple:
+        return self.x_if_expression(n)  # its calls and its casts are those of an `if` without `else`
+
     def x_when_expression(self, n) -> tuple:
         subject, named, entries = None, None, []
         for c in n.named_children:
@@ -757,12 +765,17 @@ class Env:
             env = env.parent
 
 
+def _generic(env: Env | None, names, owner) -> Env | None:
+    """A scope in which an owner's type parameters are seen."""
+    return Env(env, "generics", {g: ("variable", g, owner) for g in names}) if names else env
+
+
 class Class:
-    __slots__ = ("type", "source", "whole", "path", "outer", "id", "parent", "java", "nested", "functions", "properties",
+    __slots__ = ("type", "source", "whole", "path", "id", "parent", "java", "nested", "functions", "properties",
                  "companion", "entries", "bounds", "own", "above", "climbing", "constructors")
 
-    def __init__(self, type: Type | None, source: Source, path: str, outer, id: str | None, parent: Env) -> None:
-        self.type, self.source, self.path, self.outer, self.id, self.parent = type, source, path, outer, id, parent
+    def __init__(self, type: Type | None, source: Source, path: str, id: str | None, parent: Env) -> None:
+        self.type, self.source, self.path, self.id, self.parent = type, source, path, id, parent
         self.whole = type.whole if type else ""
         self.java = None
         self.nested: dict[str, Class] = {}
@@ -790,7 +803,7 @@ class Callable:
                  env: Env | None) -> None:
         self.function, self.name, self.source, self.cls, self.id = function, name, source, cls, id
         self.bounds = dict(function.generics) if function else {}
-        self.env = Env(env, "generics", {g: ("variable", g, self) for g in self.bounds}) if self.bounds else env
+        self.env = _generic(env, self.bounds, self)
         self.types = self.outcome = self.java = None
         self.running = False
         self.built = False
@@ -798,13 +811,13 @@ class Callable:
 
 class Value:
     """A property."""
-    __slots__ = ("property", "source", "cls", "env", "bounds", "outcome", "running", "done")
+    __slots__ = ("property", "source", "env", "bounds", "outcome", "running")
 
-    def __init__(self, property: Property, source: Source, cls: Class | None, env: Env) -> None:
-        self.property, self.source, self.cls = property, source, cls
+    def __init__(self, property: Property, source: Source, env: Env) -> None:
+        self.property, self.source = property, source
         self.bounds = dict(property.generics)
-        self.env = Env(env, "generics", {g: ("variable", g, self) for g in self.bounds}) if self.bounds else env
-        self.outcome, self.running, self.done = None, False, False
+        self.env = _generic(env, self.bounds, self)
+        self.outcome, self.running = None, False
 
 
 class Applied(NamedTuple):
@@ -855,7 +868,7 @@ class Resolver:
             for f in source.file.functions:
                 self.functions.setdefault((package, f.name), []).append(self.callable(f, source, None, source.env))
             for p in source.file.properties:
-                v = Value(p, source, None, source.env)
+                v = Value(p, source, source.env)
                 self.properties.setdefault((package, p.name), []).append(v)
                 self.bodies.append(v)
         self.java_classes: dict = {}
@@ -866,7 +879,7 @@ class Resolver:
                 self.packages.add(package)
                 for d, i in held.items():
                     if d.kind == "class" and not d.outside:
-                        c = Class(None, source, f"{package}.{d.name}" if package else d.name, None, i, source.env)
+                        c = Class(None, source, f"{package}.{d.name}" if package else d.name, i, source.env)
                         c.whole, c.java = d.name, tables.classes[rel, d.name]
                         self.java_classes[rel, d.name] = c
                         self.classes.setdefault(c.path, []).append(c)
@@ -880,7 +893,6 @@ class Resolver:
         for (_, whole), c in self.java_classes.items():
             if "." in whole and (outer := self.java_classes.get((c.source.rel, whole.rsplit(".", 1)[0]))):
                 outer.nested[whole.rsplit(".", 1)[1]] = c
-                c.outer = outer
         self.top = {name for _, name in (*self.functions, *self.properties)} | {
             path.rpartition(".")[2] for path in (*self.classes, *self.aliases)}  # what a package may declare
         self.prefixes = {".".join(p.split(".")[:i]) for p in self.packages for i in range(1, p.count(".") + 2)}
@@ -899,7 +911,7 @@ class Resolver:
 
     def declare(self, type: Type, source: Source, outer: Class | None, parent: Env, package: str = "") -> Class:
         path = f"{outer.path}.{type.name}" if outer else f"{package}.{type.name}" if package else type.name
-        c = Class(type, source, path, outer, self.ids.get((source.rel, "class", type.whole)), parent)
+        c = Class(type, source, path, self.ids.get((source.rel, "class", type.whole)), parent)
         if type.kind not in ("anonymous", "bare", "entry") and parent.kind in ("file", "static", "class"):
             self.classes.setdefault(path, []).append(c)
         env = self.inside(c)
@@ -911,7 +923,7 @@ class Resolver:
             elif not source.library:
                 self.members.setdefault(f.name, []).append(m)
         for p in type.properties:
-            c.properties[p.name] = v = Value(p, source, c, env)
+            c.properties[p.name] = v = Value(p, source, env)
             self.bodies.append(v)
         static = Env(parent, "static", c)
         if type.companion is not None:
@@ -933,8 +945,7 @@ class Resolver:
         return c
 
     def inside(self, c: Class) -> Env:
-        parent = Env(c.parent, "generics", {g: ("variable", g, c) for g in c.bounds}) if c.bounds else c.parent
-        return Env(parent, "class", c.own, c.type.name if c.type else None)
+        return Env(_generic(c.parent, c.bounds, c), "class", c.own, c.type.name if c.type else None)
 
     def built(self, c: Class) -> list[Callable]:
         """A class's constructors, each a callable whose result is the class."""
@@ -1086,9 +1097,7 @@ class Resolver:
                 if c.java is not None:
                     above = [self.of_java(s) for level in self.tables.supertypes((c.java.rel, c.java.whole)) for s in level]
                 else:
-                    env = c.parent
-                    if c.bounds:
-                        env = Env(env, "generics", {g: ("variable", g, c) for g in c.bounds})
+                    env = _generic(c.parent, c.bounds, c)
                     above = [self.type(s[0], env) for s in c.type.supertypes]
             finally:
                 c.climbing = False
@@ -1201,6 +1210,10 @@ class Resolver:
             return MAYBE
         if wanted[0] == "class":
             c = wanted[1]
+            if c.type is not None and "expect" in c.type.modifiers and c.path in self.aliases:  # an `actual typealias`
+                (_, target), source = self.aliases[c.path]
+                if self.fits(self.type(target, source.env), given, bound, owner, depth + 1):
+                    return True
             if given[0] == "function":
                 return MAYBE if c.java or c.kind == "interface" and "fun" in c.type.modifiers else False
             if given[0] == "outside":
@@ -1348,7 +1361,7 @@ class Resolver:
                 one = self.nearest(list(files.values()), source)
                 same = [a for a in same if a.callable.source is one.source]
             pool += same
-        if len(self.nodes(pool)) > 1:
+        if len(pool) > 1:  # of one node too, each its own result
             best = [a for a in pool if all(a is b or self.narrower(a, b) for b in pool)]
             pool = best[:1] or pool
         sure = len(self.nodes(pool)) == 1 and all(a.receiver for a in pool) and (
@@ -1427,7 +1440,8 @@ class Resolver:
                 for t in self.climb(h.own)[0] if not h.java else [h.own]:
                     nearer = set(written)
                     for m in t[1].functions.get(name, ()):
-                        # shortcut: a Java method hides every farther one of its name, its parameters unread here
+                        # shortcut: a Java method hides every farther one of its name, its parameters unread here; to
+                        # read them if a host's Kotlin calls to Java overloads suffer
                         as_written = m.function and (m.function.receiver, *(p[1] for p in m.function.parameters))
                         if as_written not in nearer:
                             found.append(m)
@@ -1513,6 +1527,8 @@ class Resolver:
             if applied := [a for m, g in level if self.visible(m, source) and
                            (a := self.apply(m, None, g, arguments, explicit)) is not None]:
                 return self.settled(applied, source)
+        if name == "copy" and t is not None and t[0] == "class" and self.data(t[1]):
+            return Outcome([], "external", [], t)
         has, held = self.member_value(t, name)
         if has and (found := self.invoked(held, arguments, source)) is not None:
             return found
@@ -1577,7 +1593,7 @@ class Resolver:
             if p[4] is not None:
                 self.expression(p[4], env, t)
         found = self.expression(f.body, env, self.type(f.result, m.env)) if f.body is not None else None
-        if f.expression and m.outcome is None:
+        if f.expression and f.result is None and m.outcome is None:
             m.outcome = self.value(found)
         self.sees = kept
 
@@ -1585,9 +1601,9 @@ class Resolver:
         return ("class", self.classes["kotlin.Array"][0], (t,))
 
     def run_value(self, v: Value) -> None:
-        if v.done or v.running:
+        if v.running:
             return
-        v.running = True
+        v.running = True  # once: read by its own value, it has no type
         kept, self.sees = self.sees, v.source.sees
         p = v.property
         written = self.type(p.type, v.env)
@@ -1601,7 +1617,7 @@ class Resolver:
             got = self.expression(body, Env(env, "variables", names), written if kind == "getter" else None)
             if kind == "getter" and expression and v.outcome is None:
                 v.outcome = self.value(got)
-        v.running, v.done, self.sees = False, True, kept
+        self.sees = kept
 
     def delegated(self, t: tuple | None) -> tuple | None:
         """The type of a property `by` a value: a `Lazy`'s, or its `getValue`'s result."""
@@ -1725,17 +1741,19 @@ class Resolver:
             self.expression(e[1], env)
         return None if e[1] is None or e[2] != "class" else ("outside", "KClass")
 
-    def test(self, e: tuple | None, env: Env) -> tuple[dict, dict]:
-        """A condition's calls settled, and the types it gives what it tests, when it holds and when it does not."""
+    def test(self, e: tuple | None, env: Env, settled: bool = False) -> tuple[dict, dict]:
+        """A condition's calls settled (unless they are already), and the types it gives what it tests, when it holds
+        and when it does not."""
         if e is not None and e[0] == "binary" and e[1] in ("&&", "||"):
-            first = self.test(e[2], env)
+            first = self.test(e[2], env, settled)
             both = e[1] == "&&"
             known = first[0 if both else 1]
-            second = self.test(e[3], Env(env, "narrow", known) if known else env)
+            second = self.test(e[3], Env(env, "narrow", known) if known else env, settled)
             return (first[0] | second[0], {}) if both else ({}, first[1] | second[1])
         if e is not None and e[0] == "unary" and e[1] == "!":
-            return self.test(e[2], env)[::-1]
-        self.expression(e, env)
+            return self.test(e[2], env, settled)[::-1]
+        if not settled:
+            self.expression(e, env)
         if e is not None and e[0] == "is" and (path := self.path(e[1])) and (t := self.type(e[2], env)) is not None:
             return ({}, {path: t}) if e[3] else ({path: t}, {})
         return {}, {}
@@ -1811,7 +1829,7 @@ class Resolver:
             last = self.expression(s, env, wanted if i == len(statements) - 1 else None)
             known = None
             if s[0] == "if" and s[3] is None and self.leaves(s[2]):  # `if (x !is T) return`: `x` is a `T` below
-                known = self.known(s[1], env)[1]
+                known = self.test(s[1], env, settled=True)[1]
             elif s[0] == "as" and not s[3] and (path := self.path(s[1])) and last is not None:
                 known = {path: last}
             if s[0] == "class":
@@ -1824,19 +1842,6 @@ class Resolver:
         if e is not None and e[0] == "block":
             return bool(e[1]) and self.leaves(e[1][-1])
         return e is not None and (e[0] == "jump" or e[0] == "call" and e[1] == ("name", "error"))
-
-    def known(self, e: tuple | None, env: Env) -> tuple[dict, dict]:
-        """`test`'s types of a condition already settled."""
-        if e is None:
-            return {}, {}
-        if e[0] == "binary" and e[1] in ("&&", "||"):
-            first, second = self.known(e[2], env), self.known(e[3], env)
-            return (first[0] | second[0], {}) if e[1] == "&&" else ({}, first[1] | second[1])
-        if e[0] == "unary" and e[1] == "!":
-            return self.known(e[2], env)[::-1]
-        if e[0] == "is" and (path := self.path(e[1])) and (t := self.type(e[2], env)) is not None:
-            return ({}, {path: t}) if e[3] else ({path: t}, {})
-        return {}, {}
 
     def e_class(self, e, env, wanted) -> None:
         return None  # declared by `statements`, whose scope it enters
@@ -1898,6 +1903,10 @@ class Resolver:
         if env.kind == "variables":
             self.several(e[1], t, env.data, env)
 
+    @staticmethod
+    def data(c: Class) -> bool:
+        return c.type is not None and "data" in c.type.modifiers and bool(c.type.constructors)
+
     def several(self, names: tuple, t: tuple | None, into: dict, env: Env) -> None:
         """`(a, b)` of a value: a data class's constructor's, a pair's, a map entry's, a list's."""
         parts = ()
@@ -1906,10 +1915,14 @@ class Resolver:
             given = dict(zip(c.own[2], t[2], strict=False))
             if c.path == "kotlin.collections.Map.Entry":
                 parts = t[2]
-            elif c.type is not None and c.kind == "class" and c.type.constructors and c.type.constructors[0]:
+            elif self.data(c):
                 parts = [self.put(self.type(p[1], self.inside(c)), given) for p in c.type.constructors[0]]
             elif (element := self.element(t)) is not None:
                 parts = [element] * len(names)
+            else:
+                parts = [self.result(m) if m is not None else None for m in (
+                    next((m for level in self.methods(t, f"component{i + 1}") for m, _ in level), None)
+                    for i in range(len(names)))]
         for i, (name, written) in enumerate(names):
             into[name] = self.type(written, env) or (parts[i] if i < len(parts) else None)
 
@@ -1925,6 +1938,10 @@ class Resolver:
 
     def e_assign(self, e, env, wanted) -> None:
         self.expression(e[2], env, self.expression(e[1], env))
+        path = self.path(e[1])
+        for one in env.up():  # what a test told of it holds no more
+            if one.kind == "narrow" and path in one.data:
+                one.data[path] = None
 
     def e_for(self, e, env, wanted) -> None:
         t = self.element(self.value(self.expression(e[2], env)))
@@ -1936,19 +1953,19 @@ class Resolver:
         self.expression(e[3], Env(env, "variables", names))
 
     def e_this(self, e, env, wanted) -> tuple | None:
-        for t, label, _ in self.receivers(env):
+        for t, label in self.receivers(env):
             if e[1] is None or e[1] == label:
                 return t
         return None
 
     def receivers(self, env: Env):
-        """The implicit receivers of a scope, the innermost first: (type, label, its scope); None's is unknown."""
+        """The implicit receivers of a scope, the innermost first: (type, label); a None type is unknown."""
         tested = None
         for one in env.up():
             if one.kind == "narrow":
                 tested = tested or one.data.get("this")
             elif one.kind in ("class", "this"):
-                yield self.narrowed(one.data, tested) if tested else one.data, one.label, one
+                yield self.narrowed(one.data, tested) if tested else one.data, one.label
                 tested = None
 
     def e_super(self, e, env, wanted) -> tuple | None:
@@ -2154,8 +2171,7 @@ class Resolver:
             given = self.arguments(arguments, env)
             found, away = self.invoked(t, given, source) or Outcome([], "external"), False
         self.settle(source, site, found)
-        result = self.outcome(found, given, env, away and found.verdict == "external")
-        return result
+        return self.outcome(found, given, env, away and found.verdict == "external")
 
     def on(self, t: tuple | None, receiver: tuple, name: str, given: list, explicit: tuple, env: Env,
            source: Source) -> Outcome:
@@ -2197,14 +2213,21 @@ class Resolver:
                 return found
         return None
 
+    def partly(self, t: tuple) -> bool:
+        """Whether a type has members the reader does not read: a library's, or an heir of one."""
+        if t[0] == "both":
+            return any(self.partly(one) for one in t[1:] if one is not None)
+        return t[0] == "outside" and t[1] not in SPARE or t[0] == "class" and any(
+            one is None or one[0] == "outside" and one[1] not in SPARE for one in self.climb(t)[1])
+
     def bare(self, name: str, given: list, explicit: tuple, env: Env, source: Source) -> Outcome:
         """`f(..)`: a local, then a member of or an extension on each implicit receiver, the innermost first, then what
         the file sees."""
-        unsure = unread = False
+        unsure = unread = past = False
         tested = None
 
         def seen(found: Outcome) -> Outcome:
-            return found._replace(verdict="ours?") if unsure and found.verdict == "ours" else found
+            return found._replace(verdict="ours?") if (unsure or past) and found.verdict == "ours" else found
 
         for one in env.up():  # a local first, whatever receivers are nearer
             if one.kind == "variables" and name in one.data:
@@ -2234,6 +2257,8 @@ class Resolver:
                 found = self.sent(t, name, given, explicit, env, source)
                 if found is None and one.kind == "class":
                     found = self.constructed(self.statics(t[1], name), given, explicit, source)
+                # a member of a library's type may take what lies farther, but a capitalised one: a class's
+                past = past or found is None and not name[:1].isupper() and self.partly(t)
             elif one.kind == "static":
                 found = self.constructed(self.statics(one.data, name), given, explicit, source)
             elif one.kind == "unknown":

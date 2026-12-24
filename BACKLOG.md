@@ -561,14 +561,13 @@ Settled by a ticket (2026-12-24):
   dispatch. 3 more false, labelled `outside`: 2 the receiver's type, 1 an
   import. A Kotlin reader makes the `expect` nodes, or a site in `common`
   stays out of its reach.
-  Settled by T-0141 (2026-12-24, COMMIT): a Kotlin reader,
+  Settled by T-0141 (2026-12-24, ce8a562): a Kotlin reader,
   `graphe/kotlin.py`, types each value and settles a call by Kotlin's
   rules (docs/readers.md). libsignal's 40 `this.toFfiArgType()` reach their
   own receiver's; ktor's recall 58% -> 92% (48/52), its precision 86% ->
   100% (48/48). Of the 4 missed, 3 are declared in a file the grammar does
-  not read (T-0142)
-  and `MockEngine { }` is linked to its companion's `invoke`, which
-  `accuracy.py`, by the callee's name, does not count.
+  not read (T-0142) and `MockEngine { }` is linked to its companion's
+  `invoke`, which `accuracy.py`, by the callee's name, does not count.
 
 Settled by tickets (2026-12-18):
 

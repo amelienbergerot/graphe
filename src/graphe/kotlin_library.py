@@ -45,7 +45,7 @@ class String : CharSequence, Comparable<String>
 interface Comparable<in T> {
     fun compareTo(other: T): Int
 }
-class Array<T> {
+class Array<T>(size: Int, init: (Int) -> T) {
     val size: Int
     fun get(index: Int): T
 }
@@ -69,8 +69,8 @@ class BooleanArray
 class ShortArray
 class FloatArray
 class DoubleArray
-class Pair<A, B>(val first: A, val second: B)
-class Triple<A, B, C>(val first: A, val second: B, val third: C)
+data class Pair<A, B>(val first: A, val second: B)
+data class Triple<A, B, C>(val first: A, val second: B, val third: C)
 interface Lazy<out T> {
     val value: T
 }
@@ -209,6 +209,8 @@ interface MutableMap<K, V> : Map<K, V> {
 class HashMap<K, V> : MutableMap<K, V>
 class LinkedHashMap<K, V> : MutableMap<K, V>
 class IndexedValue<out T>(val index: Int, val value: T)
+fun <T> List(size: Int, init: (Int) -> T): List<T>
+fun <T> MutableList(size: Int, init: (Int) -> T): MutableList<T>
 fun <T> listOf(vararg elements: T): List<T>
 fun <T> listOfNotNull(vararg elements: T): List<T>
 fun <T> emptyList(): List<T>
@@ -370,6 +372,15 @@ package kotlin.text
 class StringBuilder : CharSequence {
     fun append(value: Any): StringBuilder
     fun insert(index: Int, value: Any): StringBuilder
+    fun delete(start: Int, end: Int): StringBuilder
+    fun deleteAt(index: Int): StringBuilder
+    fun deleteCharAt(index: Int): StringBuilder
+    fun deleteRange(start: Int, end: Int): StringBuilder
+    fun replace(start: Int, end: Int, value: String): StringBuilder
+    fun reverse(): StringBuilder
+    fun indexOf(value: String, start: Int = 0): Int
+    fun lastIndexOf(value: String, start: Int = 0): Int
+    fun capacity(): Int
     fun setLength(length: Int)
     fun clear(): StringBuilder
 }
@@ -473,7 +484,7 @@ fun <T> Collection<Deferred<T>>.awaitAll(): List<T>
 
 package kotlinx.coroutines.test
 
-interface TestScope : CoroutineScope
+interface TestScope : kotlinx.coroutines.CoroutineScope
 fun runTest(context: Any = 0, timeout: Any = 0, testBody: suspend TestScope.() -> Unit)
 
 package kotlin.coroutines

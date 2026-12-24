@@ -14,8 +14,8 @@ sent on (Rust's `T::f()`, Java's and Kotlin's `C.f()`): its last name, if it is 
 `@class` (Rust's `impl`): a class the file only extends, the host's only if another capture declares it, and joined
 to that declaration when one file holds it (T-0102), unless `@outside` (`impl<T> Tr for T`), which no reference
 reaches either; an `@outside` `@class` that extends nothing is named by a type it is not (Java's anonymous class,
-T-0103), no reference's target nor a qualifier's class. `@abstract` (T-0081): a method without a body, Java's abstract or an interface's, a Swift protocol's
-requirement. `@base` on a `@reference`: a base list's, its heir the `@receiver` (Swift's `extension B: P`), or else the class that holds it.
+T-0103), no reference's target nor a qualifier's class. `@abstract` (T-0081): a method without a body, Java's or
+Kotlin's abstract or an interface's, a Swift protocol's requirement. `@base` on a `@reference`: a base list's, its heir the `@receiver` (Swift's `extension B: P`), or else the class that holds it.
 `@suite` on a `@function` (T-0105): a name its `@name` is qualified by, gtest's `TEST_F(S, A)` the function `S.A` when the
 language's `tests` takes its macro (`[c] test_macros` of graphe.toml, T-0144), no other capture of its node's; no call reaches it, a function being reached by its whole name.
 `@package` and `@import` (T-0140), their `@name` a path: a file's package (Java's, Kotlin's) and an import (`a.b.C`,
@@ -570,9 +570,9 @@ SWIFT = Language("swift", {".swift": (tree_sitter.Language(tree_sitter_swift.lan
 # shortcut: a property's getter or setter (32 on libsignal) and an `init { }` block are no definitions, their calls
 # their class's; to capture them as Swift's computed properties if a host's `explain` needs them. shortcut: the grammar
 # reads no class body on one line (`class C { fun f() {} }`) and takes `Array<Int>(1)` without a trailing lambda for
-# comparisons; to take a newer grammar if a host loses code to them. shortcut: a call to
-# a capitalised name (`C(..)`, `Foo.Bar(..)`) is a reference to that type, a lower-case one a call, Kotlin's naming
-# convention; to tell them apart by their definitions if a host breaks it.
+# comparisons; to take a newer grammar if a host loses code to them. A call to a
+# capitalised name (`C(..)`, `Foo.Bar(..)`) is captured as a reference, a lower-case one as a call, Kotlin's naming
+# convention; the Kotlin reader tells them apart by their definitions (T-0141).
 _KT_LAST = ("[(user_type (identifier) @{c} .) "
             "(user_type (identifier) @{c} . (type_arguments) .)]")
 _KT_TYPE = _KT_LAST.format(c="name")
@@ -1043,7 +1043,8 @@ def _imports(language: Language, file: str) -> bool:
 def _seen(uses: list[Use], named_in: dict[str, set[str]], paths: set[str]) -> dict[Use, Use]:
     """T-0140: the uses of a file whose query reads its imports (Kotlin's), each as it is linked, its references to the
     host's classes it sees only, as Kotlin resolves a name; an alias by the name it imports. A bare `C` is seen
-    imported from a class of the host (its whole path, `import a.b.Outer.Inner`), else declared in the file's package, its file's or another's, Java's too;
+    imported from a class of the host (its whole path, `import a.b.Outer.Inner`), else declared in the file's package,
+    its file's or another's, Java's too;
     `Outer.C` if `Outer` is seen; `a.b.C`, a path of lower-case names, if it is a host's class. Any other is the standard
     library's or a library's (`ByteArray(32)`, `Exception()`, `kotlin.ByteArray(n)`, `: Map.Entry<K, V>`): no reference.
     shortcut: a star import (none on the sample hosts) sees its package's classes by their bare name, a nested one too
