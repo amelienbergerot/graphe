@@ -186,6 +186,8 @@ def measure(events: list[dict]) -> dict:
     queries = [m.group(3) for b in uses.values() if b["name"] in ("Bash", "PowerShell")
                for line in b["input"].get("command", "").splitlines()  # QUERY's `^` is the command's start
                for m in QUERY.finditer(line)]
+    usage = {model: {"input": u["inputTokens"] + u["cacheReadInputTokens"] + u["cacheCreationInputTokens"],
+                     "output": u["outputTokens"]} for model, u in (result.get("modelUsage") or {}).items()}
     return {
         "tool_calls": len(uses), "tools": dict(Counter(b["name"] for b in uses.values())),
         "files_read": len({b["input"].get("file_path") for b in uses.values() if b["name"] == "Read"}),
@@ -196,9 +198,10 @@ def measure(events: list[dict]) -> dict:
         "turns": result.get("num_turns"), "duration_ms": result.get("duration_ms"),
         "total_cost_usd": result.get("total_cost_usd"), "subtype": result.get("subtype"),
         "is_error": result.get("is_error"),
+        # T-0190: an error before any token (an expired login): the model never saw the task
+        "unreached": bool(result.get("is_error")) and not any(u["input"] or u["output"] for u in usage.values()),
         "rate_limited": resets if rejected or result.get("api_error_status") == 429 else None, "windows": windows,
-        "usage": {model: {"input": u["inputTokens"] + u["cacheReadInputTokens"] + u["cacheCreationInputTokens"],
-                          "output": u["outputTokens"]} for model, u in (result.get("modelUsage") or {}).items()},
+        "usage": usage,
     }
 
 
@@ -494,7 +497,8 @@ def uninstruct(tree: Path, kept: bytes | None) -> None:
 def run_one(work: Path, task: dict, arm: str, rep: int, plugin: Path, claude: str, graphe: Path,
             plugin_commit: str | None = None) -> dict:
     """One run: the agent on the task in a one-commit checkout of its parent, then its patch scored: its record, with
-    `retry` when the subscription's limit stopped it (to rerun, unscored); a cap (turns, budget) counts unresolved."""
+    `retry` when the subscription's limit stopped it (to rerun, unscored), `unreached` when it never reached the model
+    (unscored, to stop the campaign); a cap (turns, budget) counts unresolved."""
     name = f"{task['id']}/{arm}-{rep}"
     tree, config = work / "runs" / name, work / "config" / name
     checkout(work / task["host"], task["parent"], tree)
@@ -532,6 +536,8 @@ def run_one(work: Path, task: dict, arm: str, rep: int, plugin: Path, claude: st
               "build_s": build_s, "plugin_commit": plugin_commit if arm != "without" else None, **measure(events)}
     if record["rate_limited"] is not None:
         return record | {"retry": True}
+    if record["unreached"]:
+        return record
     if arm == "instructed":
         uninstruct(tree, kept)
     git(tree, "add", "-A")
@@ -553,7 +559,8 @@ def run(work: Path, runs: int, jobs: int, plugin: Path, graphe: Path, claude: st
         week_ceiling: float, arms: tuple[str, ...] = ("without", "with"), tasks_file: Path | None = None) -> None:
     """Every task × arm × run not yet in runs.jsonl, task by task, the arms alternating; a run stopped by the
     subscription's limit waits for its reset and starts over. Gently (T-0177): past `ceiling` of the five-hour window
-    the next run waits for its reset, past `week_ceiling` of the week's the campaign stops, to resume later. The graphe
+    the next run waits for its reset, past `week_ceiling` of the week's the campaign stops, to resume later; so does a
+    run that never reached the model (T-0190: an expired login), unrecorded. The graphe
     arms of this campaign share `graphe` and `plugin`, each its own copy in bin/ (T-0178). Refused when Claude Code is
     not the version the earlier runs had: the arms would not be alike."""
     tasks = [json.loads(line) for line in (tasks_file or TASKS).read_text(encoding="utf-8").splitlines()]
@@ -602,6 +609,13 @@ def run(work: Path, runs: int, jobs: int, plugin: Path, graphe: Path, claude: st
             print(f"{task['id']} {arm}-{rep}: {record['subtype']}, rate limited {record['rate_limited']}; "
                   f"waiting {wait / 60:.0f} min", flush=True)
             time.sleep(min(wait, 5 * 3600))
+        if record.get("unreached"):
+            with lock:
+                if not stopped:
+                    print(f"{task['id']} {arm}-{rep}: never reached the model (an expired login?): stopped, "
+                          "unrecorded; log in, then `run` again resumes", flush=True)
+                stopped.append(job)
+            return
         with lock, open(records, "a", encoding="utf-8") as out:
             out.write(json.dumps(record) + "\n")
             windows.update(record["windows"])

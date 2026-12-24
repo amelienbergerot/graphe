@@ -121,7 +121,7 @@ def test_a_run_s_stream_gives_its_tool_calls_graphe_calls_and_usage():
         "graphe_calls": 4, "affected_calls": 2, "graphe_skill": 1, "hints": 2, "edit_hints": 1, "holds": 1, "rebuilds": 1,
         "version": "2.1.346", "skills": ["anthropic-skills:pdf", "debug", "graphe:graphe"],
         "turns": 9, "duration_ms": 61000, "total_cost_usd": 0.5, "subtype": "success", "is_error": False,
-        "rate_limited": None, "windows": {"five_hour": [0.32, 1796844000], "seven_day": [0.61, 1797253200]},
+        "unreached": False, "rate_limited": None, "windows": {"five_hour": [0.32, 1796844000], "seven_day": [0.61, 1797253200]},
         "usage": {"claude-sonnet-5-5": {"input": 900_100, "output": 1000}}}
 
 
@@ -209,6 +209,41 @@ def test_a_campaign_runs_its_arms_alternating_with_their_own_graphe(tmp_path: Pa
     (work / "runs.jsonl").write_text(agent_gain.json.dumps(done | {"version": "0.0.1"}) + "\n", encoding="utf-8")
     with pytest.raises(SystemExit, match="install"):
         agent_gain.run(work, 2, 1, tmp_path, graphe, str(claude), 1.0, 1.0, ("hook",))
+
+
+def test_a_run_that_never_reached_the_model_stops_the_campaign_unrecorded(tmp_path: Path, monkeypatch):
+    """T-0190: an expired login ends each run at once, $0 and no turn; recorded, they would count as failures."""
+    expired = [{"type": "result", "subtype": "success", "is_error": True, "num_turns": 0, "total_cost_usd": 0,
+                "result": "Failed to authenticate: OAuth session expired and could not be refreshed", "modelUsage": {}}]
+    assert agent_gain.measure(expired)["unreached"] is True
+    budget = {"claude-sonnet-5-5": {"inputTokens": 9, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0,
+                                    "outputTokens": 1}}
+    capped = {"type": "result", "subtype": "error_max_budget_usd", "is_error": True, "modelUsage": budget}
+    assert agent_gain.measure([capped])["unreached"] is False  # a cap reached the model: unresolved, recorded
+    (tmp_path / "tasks.jsonl").write_text('{"id": "A"}\n{"id": "B"}\n', encoding="utf-8")
+    monkeypatch.setattr(agent_gain, "TASKS", tmp_path / "tasks.jsonl")
+    work, graphe = tmp_path / "work", tmp_path / "graphe.exe"
+    (work / "skills").mkdir(parents=True)
+    graphe.write_text("x", encoding="utf-8")
+    claude = tmp_path / ("claude.bat" if os.name == "nt" else "claude")
+    claude.write_text("@echo 2.1.0 (Claude Code)\n" if os.name == "nt" else "#!/bin/sh\necho '2.1.0 (Claude Code)'\n",
+                      encoding="utf-8")
+    claude.chmod(0o755)
+    earlier = agent_gain.json.dumps({"task": "A", "arm": "without", "rep": 0, "version": "2.1.0"}) + "\n"
+    (work / "runs.jsonl").write_text(earlier, encoding="utf-8")
+    calls = []
+
+    def run_one(work_, task, arm, rep, *rest):
+        calls.append((task["id"], arm, rep))
+        return {"task": task["id"], "arm": arm, "rep": rep, **agent_gain.measure(expired)}
+
+    monkeypatch.setattr(agent_gain, "run_one", run_one)
+    out = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", out)
+    agent_gain.run(work, 2, 1, tmp_path, graphe, str(claude), 1.0, 1.0, ("without",))
+    assert calls == [("A", "without", 1)]  # the first failure stops the next runs
+    assert (work / "runs.jsonl").read_text(encoding="utf-8") == earlier
+    assert "log in" in out.getvalue() and "`run` again resumes" in out.getvalue(), out.getvalue()
 
 
 def test_the_test_labels_are_the_touched_test_modules_or_their_app():
