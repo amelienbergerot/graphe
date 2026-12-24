@@ -198,8 +198,9 @@ def measure(events: list[dict]) -> dict:
         "turns": result.get("num_turns"), "duration_ms": result.get("duration_ms"),
         "total_cost_usd": result.get("total_cost_usd"), "subtype": result.get("subtype"),
         "is_error": result.get("is_error"),
-        # T-0190: an error before any token (an expired login): the model never saw the task
-        "unreached": bool(result.get("is_error")) and not any(u["input"] or u["output"] for u in usage.values()),
+        # T-0190: an error before any token, or a login expired mid-run: not the agent's failure
+        "unreached": bool(result.get("is_error")) and (not any(u["input"] or u["output"] for u in usage.values())
+                                                       or "Failed to authenticate" in str(result.get("result"))),
         "rate_limited": resets if rejected or result.get("api_error_status") == 429 else None, "windows": windows,
         "usage": usage,
     }

@@ -220,6 +220,8 @@ def test_a_run_that_never_reached_the_model_stops_the_campaign_unrecorded(tmp_pa
                                     "outputTokens": 1}}
     capped = {"type": "result", "subtype": "error_max_budget_usd", "is_error": True, "modelUsage": budget}
     assert agent_gain.measure([capped])["unreached"] is False  # a cap reached the model: unresolved, recorded
+    midway = expired[0] | {"num_turns": 4, "modelUsage": budget}  # the login expired after some turns
+    assert agent_gain.measure([midway])["unreached"] is True
     (tmp_path / "tasks.jsonl").write_text('{"id": "A"}\n{"id": "B"}\n', encoding="utf-8")
     monkeypatch.setattr(agent_gain, "TASKS", tmp_path / "tasks.jsonl")
     work, graphe = tmp_path / "work", tmp_path / "graphe.exe"
