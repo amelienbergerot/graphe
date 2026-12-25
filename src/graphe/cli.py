@@ -20,7 +20,8 @@
                                      node and its callers
     graphe search PATTERN            by name, then by displayed texts, string
                                      literals (whole) and comments
-    graphe install [--remove]        the git hooks that rebuild it
+    graphe install [--remove]        the git hooks that rebuild it, and two lines in
+                                     CLAUDE.local.md that have Claude Code query it
     graphe trust                     runs the local extensions graphe.toml
                                      declares, as they are now (T-0154)
     graphe hook                   Claude Code's hook (the plugin's): a line on the
@@ -105,8 +106,14 @@ from graphe.root import CONFIGURATION, OUTPUT, ROOT
 JSON = OUTPUT / "graphe.json"
 HOOKS = ("post-commit", "post-merge", "post-checkout", "post-rewrite")
 # (start, end) of the block set in a hook; the second, the one from before T-0011 (the host's relay, then the tool in
-# French), is removed too.
-BLOCKS = (("# >>> graphe code graph", "# <<< graphe code graph"), ("# >>> graphe du code", "# <<< graphe du code"))
+# French), is removed too; the third, CLAUDE.local.md's.
+BLOCKS = (("# >>> graphe code graph", "# <<< graphe code graph"), ("# >>> graphe du code", "# <<< graphe du code"),
+          ("<!-- >>> graphe code graph", "<!-- <<< graphe code graph"))
+# T-0189: an agent follows the project's instructions (graphe called in 60 runs of 60, T-0188), not a hook's context
+# (1 of 19). The words are those T-0188 measured (scripts/agent_gain.py, INSTRUCTION).
+INSTRUCTIONS = "CLAUDE.local.md"
+INSTRUCTION = ("Before searching or reading code, use `graphe explain NAME` and `graphe callers NAME`; before an edit, "
+               "`graphe affected`.")
 # What leads from the caller to the callee.
 CALLS = {"calls", "uses", "references", "indirect_call", "sends", "dispatches", "reads", "writes", "value"}
 # What a call can reach: an abstract method, an interface's or a protocol's requirement too (T-0081).
@@ -1695,15 +1702,14 @@ def check() -> int:
 
 # ---------- the git hooks
 
-def _hooks_folder() -> Path:
-    r = subprocess.run(["git", "rev-parse", "--git-path", "hooks"], cwd=ROOT, capture_output=True, text=True,
-                       check=True)
-    folder = Path(r.stdout.strip())
-    return folder if folder.is_absolute() else ROOT / folder
+def _git_path(name: str) -> Path:
+    r = subprocess.run(["git", "rev-parse", "--git-path", name], cwd=ROOT, capture_output=True, text=True, check=True)
+    path = Path(r.stdout.strip())
+    return path if path.is_absolute() else ROOT / path
 
 
 def _without_block(text: str) -> str:
-    """The hook as it was before `install`, to the byte: the block is an exact addition."""
+    """The file as it was before `install`, to the byte: the block is an exact addition."""
     for opening, closing in BLOCKS:
         start = text.find("\n" + opening)
         end = text.find(closing, start)
@@ -1714,20 +1720,41 @@ def _without_block(text: str) -> str:
     return text
 
 
-def _ignore_output() -> None:
-    """Adds the output to the host's .gitignore, unless git already ignores it (in whatever form)."""
-    if subprocess.run(["git", "check-ignore", "-q", f"{OUTPUT.name}/"], cwd=ROOT).returncode == 0:
+def _ignore(name: str, file: Path) -> None:
+    """Adds a path of the host's root to an ignore file, unless git already ignores it (in whatever form)."""
+    if subprocess.run(["git", "check-ignore", "-q", name], cwd=ROOT).returncode == 0:
         return
-    file = ROOT / ".gitignore"
+    file.parent.mkdir(parents=True, exist_ok=True)
     text = file.read_bytes() if file.exists() else b""  # in bytes: a .gitignore outside UTF-8 stays intact
-    file.write_bytes(text + (b"\n" if text and not text.endswith(b"\n") else b"") + f"/{OUTPUT.name}/\n".encode())
-    print(f"  .gitignore: /{OUTPUT.name}/ added")
+    file.write_bytes(text + (b"\n" if text and not text.endswith(b"\n") else b"") + f"/{name}\n".encode())
+    print(f"  {file.name}: /{name} added")
+
+
+def _instruct(remove: bool) -> None:
+    """Sets (or removes) the block that has Claude Code query the graph, in the developer's own CLAUDE.local.md, out
+    of git: a colleague without graphe is told nothing (T-0189)."""
+    file = ROOT / INSTRUCTIONS
+    # surrogateescape: a file outside UTF-8 stays intact
+    earlier = file.read_bytes().decode("utf-8", "surrogateescape") if file.exists() else ""
+    text = _without_block(earlier)
+    if remove:
+        if text == earlier:
+            return
+        if not text.strip():
+            file.unlink()
+            print(f"  {INSTRUCTIONS}: removed")
+            return
+    else:
+        opening, closing = BLOCKS[2]
+        text += f"\n{opening} (graphe install) -->\n{INSTRUCTION}\n{closing} -->\n"
+    file.write_bytes(text.encode("utf-8", "surrogateescape"))
+    print(f"  {INSTRUCTIONS}: {'block removed' if remove else 'set'}")
 
 
 def install(remove: bool = False) -> int:
     """Sets (or removes) the block that rebuilds the graph in each hook; a
-    hook already there keeps what it did."""
-    folder = _hooks_folder()
+    hook already there keeps what it did. Then CLAUDE.local.md's."""
+    folder = _git_path("hooks")
     folder.mkdir(parents=True, exist_ok=True)
     # shortcut: `graphe` must be in the PATH of git's shell, else the hook fails silently (the next query rebuilds
     # anyway); an absolute path if a git client does not inherit the PATH.
@@ -1746,8 +1773,10 @@ def install(remove: bool = False) -> int:
         hook.write_bytes(text.encode("utf-8"))
         hook.chmod(0o755)
         print(f"  {name}: {'block removed' if remove else 'set'} ({hook})")
+    _instruct(remove)
     if not remove:
-        _ignore_output()
+        _ignore(f"{OUTPUT.name}/", ROOT / ".gitignore")
+        _ignore(INSTRUCTIONS, _git_path("info/exclude"))  # this clone's alone, like the hooks
         issues.choose(ROOT)  # T-0095: the repository of the tickets, when the remotes name several
     return 0
 

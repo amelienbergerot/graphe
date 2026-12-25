@@ -75,7 +75,8 @@ From inside a git repository (graphe reads the files git tracks):
 
 ```
 cd my-project
-graphe install           # the git hooks that rebuild the graph after a commit, merge or checkout; graphe/ git-ignored
+graphe install           # the git hooks that rebuild the graph after a commit, merge or checkout; graphe/ git-ignored;
+                         # and two lines in CLAUDE.local.md that have Claude Code query it (--remove undoes both)
 graphe trust             # only if its graphe.toml declares local extensions, once you have read them
 graphe explain main      # any function of the project: the first query builds the graph
 graphe explain .         # the project's areas, their size and the links between them; FOLDER/ within one
@@ -140,7 +141,7 @@ Public sample hosts, pinned in `docs/sample-hosts.md` with 22 more, each languag
 | libsignal | Rust, Java/Kotlin, Swift, TypeScript | 1852 (612 `.rs`, 344 `.java`, 218 `.swift`, 125 `.kt`) | 5.3 s | `explain Timestamp.from_epoch_millis`: 57 callers, 4 by name, 1585 bytes; grep `from_epoch_millis(`: 81 lines in 30 files, 8260 bytes | not measured |
 | protobuf | C/C++, Java/Kotlin, C#, Ruby, Python, Rust, PHP, Go | 3795 (1363 C/C++, 293 `.java`, 224 `.cs`, 158 `.php`, 54 `.rb`) | 12.9 s | `callers ByteString.copyFromUtf8`: 128 callers, none by name, 13757 bytes; grep `copyFromUtf8(` in `.java` and `.kt`: 176 lines in 44 files, 26514 bytes | not measured |
 
-Whether an agent works better with graphe (T-0188, `scripts/agent_gain.py`): 20 gitea tasks replayed from their merged pull request, 3 runs each, Sonnet 5.5 through Claude Code headless, in three arms. Without graphe: $0.544 a run, cache-adjusted, 65% resolved. With its hook alone: $0.603, the agent calling graphe in 3% of the runs (+11%, paired Wilcoxon p = 0.021). Told by two lines in the host's `CLAUDE.md` to use graphe: $0.440, graphe called in every run, fewer files read (−19%, p = 0.008). The same tasks resolved in all three arms. The graph lowers the cost when the agent consults it, and the hook alone does not get it to (T-0189). On Django (T-0175: 20 tasks, without graphe and with the hook), no gain was measured (p = 0.76).
+Whether an agent works better with graphe (T-0188, `scripts/agent_gain.py`): 20 gitea tasks replayed from their merged pull request, 3 runs each, Sonnet 5.5 through Claude Code headless, in three arms. Without graphe: $0.544 a run, cache-adjusted, 65% resolved. With its hook alone: $0.603, the agent calling graphe in 3% of the runs (+11%, paired Wilcoxon p = 0.021). Told by two lines in the host's `CLAUDE.md` to use graphe: $0.440, graphe called in every run, fewer files read (−19%, p = 0.008). The same tasks resolved in all three arms. The graph lowers the cost when the agent consults it, and the hook alone does not get it to. So `graphe install` writes those lines itself, in `CLAUDE.local.md`, which Claude Code reads as it does `CLAUDE.md` and which stays out of git (T-0189): of 5 gitea tasks, all 5 began by a graphe query; the same words given by the plugin's hook, at the session's start or beside the prompt, got one in 19. On Django (T-0175: 20 tasks, without graphe and with the hook), no gain was measured (p = 0.76).
 
 ## Developing graphe
 
