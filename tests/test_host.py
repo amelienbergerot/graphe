@@ -17,6 +17,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+import pytest
 from conftest import GRID_ZERO, grid_zero
 
 CALLER = "from outils import aider\n\n\ndef travailler():\n    return aider()\n"
@@ -344,6 +345,28 @@ def test_install_sets_the_hooks_and_ignores_the_output_only_once(tmp_path: Path)
     assert (host / ".gitignore").read_text(encoding="utf-8") == ".venv/\n/graphe/\n"
     assert _run(host, "install", "--remove").returncode == 0
     assert _hooks(host) == before
+
+
+@pytest.mark.parametrize("earlier", [None, b"# Mine\r\n\r\nd\xe9j\xe0 l\xe0"])  # outside UTF-8, no final newline
+def test_install_has_claude_code_query_the_graph_through_the_developer_s_own_file(tmp_path: Path, earlier: bytes | None):
+    """T-0189: CLAUDE.local.md, out of git and of the graph, its block set once; `--remove` leaves the file as it was."""
+    host = _host(tmp_path, {"outils.py": CALLEE, ".gitignore": "graphe/\n"})
+    file = host / "CLAUDE.local.md"
+    if earlier:
+        file.write_bytes(earlier)
+    for _ in range(2):
+        r = _run(host, "install")
+        assert r.returncode == 0, r.stderr
+    text = file.read_bytes()
+    assert text.startswith(earlier or b"") and text.count(b"`graphe explain NAME`") == 1, text
+    status = subprocess.run(["git", "status", "--porcelain"], cwd=host, capture_output=True, text=True, check=True).stdout
+    assert "CLAUDE.local.md" not in status, status
+    assert (host / ".git" / "info" / "exclude").read_text(encoding="utf-8").count("/CLAUDE.local.md\n") == 1
+    assert _run(host, "build").returncode == 0
+    os.utime(file, (time.time() + 60, time.time() + 60))  # newer than the graph: no query rebuilds for it
+    assert "rebuilding" not in _run(host, "explain", "aider").stderr
+    assert _run(host, "install", "--remove").returncode == 0
+    assert (file.read_bytes() if file.exists() else None) == earlier
 
 
 def test_help_or_an_unknown_flag_prints_the_help_and_runs_nothing(tmp_path: Path):

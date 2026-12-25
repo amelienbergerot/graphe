@@ -211,6 +211,15 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   agent called graphe in 5 of 60 runs. It costs what no graphe costs
   (+$0.014 a task, p = 0.76) and resolves the same tasks: the hints
   neither save nor hurt.
+  T-0189 (2026-12-25): the channel decides, not the words. Of gitea
+  tasks run for their first turns (Sonnet 5.5), told to use graphe by the
+  session-start line (an order, or a statement as the hooks' documentation
+  advises) 1 run of 9 called it, beside the prompt (`UserPromptSubmit`) 0
+  of 10; by `CLAUDE.local.md` 5 of 5, by `CLAUDE.md` 60 of 60 (T-0188). A
+  plugin's own `CLAUDE.md` is not loaded. So `graphe install` writes the
+  lines in `CLAUDE.local.md` (the user's choice: personal, out of git).
+  Left: an agent other than Claude Code; a host where nobody ran `graphe
+  install`; the hook's hints, which alone cost 11% more (T-0188).
 - **The hook points to the nodes of a name, not to where a word is used.**
   (graphe, 2026-12-08, T-0155) Looking for how a contribution's
   `generated` key reaches REPORT.md, a grep for `generated` was held:
