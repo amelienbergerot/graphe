@@ -4,7 +4,7 @@ One entry per release, newest first. graphe follows [SemVer](https://semver.org)
 
 A release that changes `contribute(project)`, `Project`, the shape of the nodes and links, or another field of `graphe/graphe.json` carries a **Contract** section: what breaks, and how to adapt an extension or a tool that reads the file. Such a release is at least a minor bump in `0.x` (never a patch), a major from `1.0`.
 
-## Unreleased
+## 0.13.0
 
 `graphe install` has Claude Code query the graph (T-0189): it writes, in the host's `CLAUDE.local.md`, the lines T-0188 measured ("Before searching or reading code, use `graphe explain NAME`...": 19% cheaper on gitea, graphe called in every run). The file is the developer's own: what it held stays, git ignores it on this clone alone (`.git/info/exclude`), and `graphe install --remove` takes the lines out. The plugin could not carry them: an agent given the same words by a hook called graphe in 1 run of 19. Run `graphe install` again on a host installed before.
 
