@@ -412,6 +412,7 @@ def communities(graph: nx.DiGraph) -> tuple[dict[str, int], dict[int, str]]:
             holds[m] += holds.pop(n)
             if len(weights[m]) == 1:
                 leaves.append(m)
+    # T-0182: numbered in the graph's order (sorted by id, `_sorted`), which decides between equal gains.
     at = {n: i for i, n in enumerate(holds)}
     links = [{at[m]: w for m, w in weights[n].items()} for n in holds]
     for n, w in loops.items():

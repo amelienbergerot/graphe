@@ -6,7 +6,7 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
-The communities are found 3.5 times faster, and are the same (T-0182): `graphe/louvain.py` runs networkx's Louvain with a node's links summed by community kept until a neighbour moves, where networkx sums them again at each of some 15 passes. On the 26 sample hosts, the communities and their names are identical, so no `graphe.json` changes. On guava, `communities()` 4.8 -> 1.8 s, its time before T-0180; the build 22.2 -> 19.2 s, still 24% longer than before T-0180 (15.5 s): the rest is the Java reader (1.7 s), the hook's index (0.8 s) and the links' sort and writing (1 s), so no gain on the communities alone would bring it within 10%.
+The communities are found 2.7 times faster on guava, and are the same (T-0182): `graphe/louvain.py` runs networkx's Louvain with a node's links summed by community kept until a neighbour moves, where networkx sums them again at each of some 15 passes. On the 26 sample hosts, the communities and their names are identical, so no `graphe.json` changes. On guava, `communities()` 4.8 -> 1.8 s, its time before T-0180; the build 22.2 -> 19.2 s, still 24% longer than before T-0180 (15.5 s): the rest is the Java reader (1.7 s), the hook's index (0.8 s) and the links' sort and writing (1 s), so no gain on the communities alone would bring it within 10%. Measured and set aside, as each changes the hosts' graphs: folding the nodes of two neighbours too (0.25 s less on guava), Leiden's queue (0.7 s less), every link of weight 1 (no gain, protobuf's modularity 0.902 -> 0.880).
 
 ## 0.13.0
 

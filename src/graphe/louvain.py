@@ -1,9 +1,10 @@
 """Louvain's communities, on nodes numbered from 0 (T-0182).
 
-networkx's `louvain_communities(seed=0)`, its partition node for node on the 26 sample hosts, 3.5 times faster
-(guava 4.8 -> 1.4 s): a node's links summed by community are kept from one pass to the next, until a neighbour moves.
-A level takes about 15 passes, and few nodes move after the first ones. The order of the nodes, of the links and of
-the operations on floats is networkx's: it decides between equal gains.
+networkx's `louvain_communities(seed=0)` (3.6.1), its partition node for node on the 26 sample hosts, 4 times faster
+(guava 3.6 -> 0.9 s): a node's links summed by community are kept from one pass to the next, until a neighbour moves.
+The first level takes about 15 passes, and few nodes move after the first ones. The order of the nodes, of the links
+and of the operations on floats is networkx's: it decides between equal gains. One difference: networkx also stops
+after a level that gains 1e-7 of modularity or less, this one goes on until no node moves.
 """
 from __future__ import annotations
 
