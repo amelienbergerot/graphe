@@ -723,6 +723,39 @@ def test_a_leaf_stays_in_its_neighbours_community():
     assert cli.communities(g) == (community_of, names)
 
 
+def test_the_communities_are_networkx_s_louvain():
+    """T-0182: `louvain.py` gives the partition of networkx's, on 40 groups of 10 nodes linked mostly inside. A ring
+    gives each node two neighbours, so none is folded; some gains are equal, and the order decides."""
+    import random
+
+    import networkx as nx
+    rng, ids = random.Random(2), [f"n{i:03}" for i in range(400)]
+    pairs = {(i, (i + 1) % 400) for i in range(400)}
+    pairs |= {(i, i // 10 * 10 + rng.randrange(10)) for i in range(400) for _ in range(2)}
+    pairs |= {(rng.randrange(400), rng.randrange(400)) for _ in range(300)}
+    g, plain = nx.DiGraph(), nx.Graph()
+    for graph in (g, plain):
+        graph.add_nodes_from(ids, kind="function", source_file="a.py")
+    for i, j in sorted({(min(p), max(p)) for p in pairs if p[0] != p[1]}):
+        weight = rng.randint(1, 3)
+        g.add_edge(ids[i], ids[j], locations=["a.py:1"] * weight)
+        plain.add_edge(ids[i], ids[j], weight=weight)
+    found: dict[int, set] = {}
+    for n, i in cli.communities(g)[0].items():
+        found.setdefault(i, set()).add(n)
+    expected = nx.community.louvain_communities(plain, weight="weight", seed=0)
+    assert 10 < len(expected) < 100
+    assert sorted(map(sorted, found.values())) == sorted(map(sorted, expected))
+
+
+def test_nodes_without_links_are_each_their_community():
+    import networkx as nx
+    g = nx.DiGraph()
+    assert cli.communities(g) == ({}, {})
+    g.add_nodes_from("ab", kind="function", source_file="a.py")
+    assert sorted(cli.communities(g)[0].values()) == [0, 1]
+
+
 def test_the_area_cut_opens_a_folder_holding_more_than_an_eighth_of_the_code():
     """T-0171, T-0164: from the root, a folder holding more than an eighth of the code and more than one child is
     opened, each file directly inside it an area; a folder of one child is skipped; the tests and what is no code are in

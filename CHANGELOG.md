@@ -4,6 +4,10 @@ One entry per release, newest first. graphe follows [SemVer](https://semver.org)
 
 A release that changes `contribute(project)`, `Project`, the shape of the nodes and links, or another field of `graphe/graphe.json` carries a **Contract** section: what breaks, and how to adapt an extension or a tool that reads the file. Such a release is at least a minor bump in `0.x` (never a patch), a major from `1.0`.
 
+## Unreleased
+
+The communities are found 3.5 times faster, and are the same (T-0182): `graphe/louvain.py` runs networkx's Louvain with a node's links summed by community kept until a neighbour moves, where networkx sums them again at each of some 15 passes. On the 26 sample hosts, the communities and their names are identical, so no `graphe.json` changes. On guava, `communities()` 4.8 -> 1.8 s, its time before T-0180; the build 22.2 -> 19.2 s, still 24% longer than before T-0180 (15.5 s): the rest is the Java reader (1.7 s), the hook's index (0.8 s) and the links' sort and writing (1 s), so no gain on the communities alone would bring it within 10%.
+
 ## 0.13.0
 
 `graphe install` has Claude Code query the graph (T-0189): it writes, in the host's `CLAUDE.local.md`, the lines T-0188 measured ("Before searching or reading code, use `graphe explain NAME`...": 19% cheaper on gitea, graphe called in every run). The file is the developer's own: what it held stays, git ignores it on this clone alone (`.git/info/exclude`), and `graphe install --remove` takes the lines out. The plugin could not carry them: an agent given the same words by a hook called graphe in 1 run of 19. Run `graphe install` again on a host installed before.

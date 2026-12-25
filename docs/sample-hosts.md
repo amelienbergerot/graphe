@@ -237,7 +237,7 @@ flatbuffers holds documents that cite the code of several languages (T-0134), an
 - **License**: Apache-2.0.
 - **Languages**: Java (3254 of its 3339 files), JavaScript (2), Kotlin (2).
 - **`graphe.toml`**: none.
-- **Measured by**: T-0146 (its first build, graphe 0.10.0: 65161 nodes, 81526 links, 0 dangling, 11.9 s; 13 of its 3254 Java files do not parse, skipped: an annotated varargs, `Object @Nullable ...` (BACKLOG.md)), T-0157 (8623 overloads, 1069 call pairs between overloads of a group, 1689 to an overload, no link lost read as its group).
+- **Measured by**: T-0146 (its first build, graphe 0.10.0: 65161 nodes, 81526 links, 0 dangling, 11.9 s; 13 of its 3254 Java files do not parse, skipped: an annotated varargs, `Object @Nullable ...` (BACKLOG.md)), T-0157 (8623 overloads, 1069 call pairs between overloads of a group, 1689 to an overload, no link lost read as its group), T-0182 (`communities()` 4.8 -> 1.8 s with the same communities; the build 22.2 -> 19.2 s, 15.5 s before T-0180, alternated runs on an idle machine).
 
 ## fmt
 

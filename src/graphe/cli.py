@@ -100,6 +100,7 @@ import networkx as nx
 from graphe import core, godot, issues
 from graphe import root as graphe_root  # `root` is the host's path in this module's signatures
 from graphe.hook import HEAD_WORDS, INDEX, hook, keys
+from graphe.louvain import louvain
 from graphe.readers import READERS, SUFFIXES, Project, run_reader
 from graphe.root import CONFIGURATION, OUTPUT, ROOT
 
@@ -411,13 +412,14 @@ def communities(graph: nx.DiGraph) -> tuple[dict[str, int], dict[int, str]]:
             holds[m] += holds.pop(n)
             if len(weights[m]) == 1:
                 leaves.append(m)
-    folded = nx.Graph()
-    folded.add_nodes_from(holds)
-    folded.add_weighted_edges_from((n, m, w) for n in weights for m, w in weights[n].items() if n < m)
-    folded.add_weighted_edges_from((n, n, w) for n, w in loops.items())
-    groups = [{x for n in group for x in holds[n]}
-              for group in nx.community.louvain_communities(folded, weight="weight", seed=0)]
-    groups = sorted(groups, key=lambda g: (-len(g), min(g)))
+    at = {n: i for i, n in enumerate(holds)}
+    links = [{at[m]: w for m, w in weights[n].items()} for n in holds]
+    for n, w in loops.items():
+        links[at[n]][at[n]] = w
+    found: dict[int, set[str]] = defaultdict(set)
+    for n, i in zip(holds, louvain(links), strict=True):
+        found[i].update(holds[n])
+    groups = sorted(found.values(), key=lambda g: (-len(g), min(g)))
     community_of, names, seen = {}, {}, Counter()
     for i, group in enumerate(groups):
         for n in group:
