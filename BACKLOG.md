@@ -521,6 +521,30 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `EqualsTester.java`). Django's graph is identical, so the hook's hint on
   T-0175's 17 edited nodes is unchanged (tests named for 4): the 13 are
   Python's to sort by cause, as above.
+  Sorted (2026-12-25), by running each task's fail-to-pass tests under a
+  profiler and comparing the real stacks with the graph's calls. The hook
+  arm's transcripts name 16 nodes told "no test" (counted by hint, a node
+  and its methods apart, where the entry above says 13). The missing
+  link nearest each node:
+  an override's dispatch 5 (`self.m()` linked to the base's method alone:
+  `_construct_form`, `get_prep_lookup`, `resolve_expression_parameter`,
+  `_apply_rel_filters`, `_create_test_db`, this last by the simulation,
+  no test in its stack); a receiver's type 5 (`clone.query.set_values()`,
+  `.add_filtered_relation()`, `.add_ordering()`, a local `compiler`, a
+  list's element); a class held in a value 2 (`_iterable_class`,
+  `RelatedPopulator` and its `__init__`); a registry, a signal, a
+  `partial` 3 (`now`, `rename_permissions_after_model_rename`, `_path`); a
+  chain off a manager 1 (`totally_ordered`). The two causes T-0179 names
+  are nearest for 10 of 16, but adding their links to Django's graph
+  (simulated, `__init__` and `super().m()` apart) gives a test to 5 of 16
+  only: 2 by the overrides, 3 by `query`'s and `compiler`'s types. The
+  others miss several links, or lie further than `TEST_DEPTH` (4): 8 of
+  the real stacks are longer. Over all of `django/`, the overrides raise
+  the functions a test reaches from 3314 to 4410 of 9559 (+33%), the two
+  types to 3338. So the lever is `overrides` from the Python reader, for a
+  concrete base method too (the query side reads the relation since
+  T-0081); its cost, callers marked `?` that may never run the override,
+  is to measure.
 - **A Rust name behind a cycle of globs is unknown.** (libsignal, sample
   host, 2026-12-19, T-0184) T-0184 was to detach libsignal's 12 `impl`s
   for `uuid::Uuid` from its FFI `struct Uuid`; it detached 2. The 10 of
