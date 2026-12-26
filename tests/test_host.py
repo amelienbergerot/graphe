@@ -1743,3 +1743,315 @@ def test_the_report_s_import_cycles_skip_a_package_s_re_exports(tmp_path: Path):
     section = report[report.index("## Import cycles"):report.index("## Communities")]
     cycles = [line[2:].split(" → ")[:-1] for line in section.splitlines() if line.startswith("- ")]
     assert {frozenset(cy) for cy in cycles} == {frozenset({"a.py", "b.py"}), frozenset({"x.py", "pkg/m.py"})}, section
+
+
+def test_the_callers_of_a_python_override_are_those_whose_call_may_run_it(tmp_path: Path):
+    """T-0191: a call to `Base.m` may run `Leaf.m`, which overrides it, by the class it is sent on: not a
+    `super().m()`, a `Base.m(self)`, a `Base()` built there (a local, an attribute, another module's variable), nor a
+    sister class's `self`; a copy of `self` is of its receiver's class. No `__init__` nor `__private` overrides."""
+    host = _host(tmp_path, {
+        "base.py": """\
+import copy
+
+
+class Base:
+    def __init__(self):
+        self.__hidden()
+
+    def __hidden(self):
+        pass
+
+    def m(self):
+        pass
+
+    @property
+    def size(self):
+        return 1
+
+    def __call__(self):
+        pass
+
+    def clone(self):
+        return copy.copy(self)
+
+    def by_self(self):
+        self.m()
+
+    def by_copy(self):
+        twin = self.clone()
+        twin.m()
+
+    def by_property(self):
+        return self.size
+
+    def by_instance(self):
+        self()
+
+
+class Leaf(Base):
+    def __init__(self):
+        super().__init__()
+
+    def __hidden(self):
+        pass
+
+    def m(self):
+        super().m()
+
+    @property
+    def size(self):
+        return 2
+
+    def __call__(self):
+        pass
+
+
+class Sister(Base):
+    def m(self):
+        super().m()
+
+    def sister_super(self):
+        super().m()
+
+    def sister_base(self):
+        Base.m(self)
+
+
+class Quiet(Base):
+    def quiet_self(self):
+        self.m()
+
+    def quiet_copy(self):
+        twin = self.clone()
+        twin.m()
+
+    def quiet_property(self):
+        return self.size
+
+    def quiet_instance(self):
+        self()
+
+
+shared = Base()
+""",
+        "use.py": """\
+from base import Base, shared
+
+
+class Holder:
+    def __init__(self):
+        self.kept = Base()
+
+    def by_attribute(self):
+        self.kept.m()
+
+
+def by_parameter(x: Base):
+    x.m()
+
+
+def by_local():
+    x = Base()
+    x.m()
+
+
+def by_shared():
+    shared.m()
+
+
+def by_both(x: Base):
+    Base().m()
+    x.m()
+""",
+        # two modules that import a name from each other: no endless walk
+        "left.py": "from right import thing\n\n\ndef go():\n    thing.m()\n",
+        "right.py": "from left import thing\n",
+    }, tracked=".")
+
+    def callers(name: str) -> set[str]:
+        r = _run(host, "callers", name)
+        assert r.returncode == 0, r.stderr
+        level = r.stdout.split("level 2")[0]
+        return set(re.findall(r"[\w.]+(?=:\d+)", level))
+
+    assert callers("Leaf.m") == {"Base.by_self", "Base.by_copy", "by_parameter", "by_both"}
+    assert callers("Leaf.size") == {"Base.by_property"}
+    assert callers("Leaf.__call__") == {"Base.by_instance"}
+    assert callers("Base.m") >= {"Leaf.m", "Sister.sister_base", "Quiet.quiet_self", "by_local", "by_shared"}
+    overrides = {(e["source"], e["target"], e["confidence"]) for e in _graph(host)["links"]
+                 if "overrides" in e["relations"]}
+    assert overrides == {(f"base_{c}_{m}", f"base_base_{m}", "EXTRACTED")
+                         for c, m in (("leaf", "m"), ("leaf", "size"), ("leaf", "__call__"), ("sister", "m"))}
+
+
+def test_a_python_override_keeps_the_callers_whose_receiver_is_not_known_for_sure(tmp_path: Path):
+    """T-0191: no caller that runs `Leaf.m` is left out: a parameter with a default built there, a copy of `self` in a
+    subclass of `Leaf`, a bound method kept in an attribute, one class among several, a nested class read on `self`, a
+    variable a function rebinds, an attribute redefined as a property, a class with its own `__new__`, a call of an
+    unknown receiver beside a sure one."""
+    host = _host(tmp_path, {"a.py": """\
+import copy
+
+
+class Base:
+    def m(self):
+        pass
+
+    def clone(self):
+        return copy.copy(self)
+
+    def me(self):
+        return self
+
+    @property
+    def size(self):
+        return 1
+
+
+class Leaf(Base):
+    def m(self):
+        pass
+
+
+class Quiet(Base):
+    size = 3
+
+
+class Grand(Leaf):
+    @property
+    def size(self):
+        return 2
+
+    def by_grand_copy(self):
+        twin = self.clone()
+        twin.m()
+
+
+class Holder:
+    def __init__(self, x: Base):
+        self.cb = x.m
+
+    def by_bound(self):
+        self.cb()
+
+
+class Cousin(Base):
+    def __init__(self, x: Base):
+        self.cb = x.m
+
+    def by_cousin_bound(self):
+        self.cb()
+
+
+class Far:
+    kept = Base()
+
+
+class Near(Far):
+    @property
+    def kept(self) -> Base:
+        return self._k
+
+    def by_near_property(self):
+        self.kept.m()
+
+
+shared = Base()
+run = shared.m
+
+
+def setup():
+    global shared
+    shared = Leaf()
+
+
+def by_default(x=None):
+    if x is None:
+        x = Base()
+    x.m()
+
+
+def by_unpacking(pair):
+    x = Base()
+    [x, y] = pair
+    x.m()
+
+
+def by_union(x: Quiet | Leaf):
+    x.m()
+
+
+def by_list():
+    for x in [Quiet(), Leaf()]:
+        x.m()
+
+
+def by_either(c):
+    (Quiet() if c else Leaf()).m()
+
+
+def by_global():
+    shared.m()
+
+
+def by_unknown():
+    Base().m()
+    run()
+
+
+def by_quiet(x: Quiet):
+    x.m()
+    return x.size
+
+
+def by_expression(c, x: Base):
+    y = (x.me if c else x.clone)()
+    y.m()
+""", "b.py": """\
+class Outer:
+    class Options:
+        def n(self):
+            pass
+
+    def by_nested(self):
+        self.Options().n()
+
+    def by_named(self):
+        Outer.Options().n()
+
+
+class Sub(Outer):
+    class Options(Outer.Options):
+        def n(self):
+            pass
+
+
+class Made:
+    def __new__(cls, kind=None):
+        return object.__new__(Special if kind else cls)
+
+    def o(self):
+        pass
+
+
+class Special(Made):
+    def o(self):
+        pass
+
+
+def by_new():
+    Made("special").o()
+"""}, tracked=".")
+
+    def callers(name: str) -> set[str]:
+        r = _run(host, "callers", name)
+        assert r.returncode == 0, r.stderr
+        return set(re.findall(r"[\w.]+(?=:\d+)", r.stdout.split("level 2")[0])) - {"a.py", "b.py"}
+
+    assert callers("Leaf.m") == {
+        "Grand.by_grand_copy", "Holder.by_bound", "Holder.__init__", "Cousin.by_cousin_bound", "Cousin.__init__",
+        "Near.by_near_property", "by_default", "by_unpacking", "by_union", "by_list", "by_either", "by_global",
+        "by_unknown", "by_expression"}
+    assert callers("Grand.size") == set()  # `Quiet` holds a plain `size`: no getter runs
+    assert callers("Sub.Options.n") == {"Outer.by_nested"}
+    assert callers("Special.o") == {"by_new"}

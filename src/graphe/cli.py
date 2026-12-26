@@ -1360,7 +1360,30 @@ def _reached(graph: nx.DiGraph, n: str) -> list[str]:
 
 def _callers_of(graph: nx.DiGraph, y: str) -> list[str]:
     """What calls `y` one level up, through the declarations it overrides and its overload's group (`_reached`)."""
-    return [s for t in _reached(graph, y) for s in graph.predecessors(t) if CALLS & set(graph[s][t]["relations"])]
+    reached = _reached(graph, y)
+    own = {s for s in graph.predecessors(y) if "method" in graph[s][y]["relations"]} if len(reached) > 1 else set()
+    above = _bases(graph, own)
+    return [s for t in reached for s in graph.predecessors(t)
+            if CALLS & set(graph[s][t]["relations"]) and (t == y or _may_run(graph, graph[s][t]["contexts"], own, above))]
+
+
+def _may_run(graph: nx.DiGraph, contexts: list[str], own: set[str], above: set[str]) -> bool:
+    """T-0191: whether a call to an overridden method may run the override of a class (`own`; `above`, it and its
+    bases): the Python reader says the classes it is sent `on`, one of `above` or a subclass of `own`, or that it runs
+    its target alone (`exact`: `super().m()`)."""
+    on = {c.removeprefix("on ") for c in contexts if c.startswith("on ")}
+    return bool(on & above) or any(own & _bases(graph, {c}) for c in on) if on else "exact" not in contexts
+
+
+def _bases(graph: nx.DiGraph, classes: set[str]) -> set[str]:
+    """The classes and all their bases."""
+    front = [c for c in classes if c in graph]
+    found = set(front)
+    while front:
+        c = front.pop()
+        front += [b for b in graph.successors(c) if "inherits" in graph[c][b]["relations"] and b not in found]
+        found.update(front)
+    return found
 
 
 def _levels(graph: nx.DiGraph, start, depth: int, callers_of=None):
@@ -1528,7 +1551,7 @@ def _run_tests(graph: nx.DiGraph, tests: list[str]) -> str:
 def _called(graph: nx.DiGraph, n: str) -> bool:
     """Something calls n, or calls of its name went unattributed: what `_callers` would print."""
     d = graph.nodes[n]
-    return any(CALLS & set(graph[s][t]["relations"]) for t in _reached(graph, n) for s in graph.predecessors(t)) or \
+    return bool(_callers_of(graph, n)) or \
         (d["kind"] in (*CALLABLE, "overload") and core.called_name(d) in graph.graph["unattributed"])
 
 
