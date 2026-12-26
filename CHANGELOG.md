@@ -6,7 +6,7 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
-`callers` of a Python method lists the calls that reach it through a base's (T-0191): a method `overrides` each method of its name in its class's bases, a concrete one too, and a call to an overridden method says the class it is sent on, so only the overrides it may run take it. `super().m()`, `Base.m(self)`, `Base().m()` and a sister class's `self.m()` do not. On Django, the functions of `django/` a test reaches go from 3314 to 4115 of 9559 (+24%), `calls` unchanged; of 40 (caller, override) pairs drawn among the 1962 gained and read by hand, 39 can happen (13 of 40 without the receiver's class).
+`callers` of a Python method lists the calls that reach it through a base's (T-0191): a method `overrides` each method of its name in its class's bases, a concrete one too, and a call to an overridden method says the class it is sent on, so only the overrides it may run take it. `super().m()`, `Base.m(self)`, `Base().m()` and a sister class's `self.m()` do not; a receiver not known for sure may run any. On Django, the functions of `django/` a test reaches go from 3314 to 4118 of 9559 (+24%), `calls` unchanged; of 40 (caller, override) pairs drawn among the 1997 gained and read by hand, 37 can happen (13 of 40 without the receiver's class).
 
 ### Contract
 

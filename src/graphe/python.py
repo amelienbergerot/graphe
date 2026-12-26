@@ -42,7 +42,7 @@ import os
 import pickle
 import re
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -106,6 +106,7 @@ class Module:
     classes: dict[str, Class] = field(default_factory=dict)
     imports: dict[str, tuple] = field(default_factory=dict)
     variables: dict[str, list] = field(default_factory=lambda: defaultdict(list))
+    rebound: set[str] = field(default_factory=set)  # T-0191: the names a function declares `global` or `nonlocal`
 
 
 def _store(entry: Path, value: tuple) -> None:
@@ -367,6 +368,7 @@ class Reader:
                     (f.cls, "class" if "classmethod" in f.decorators else "instance", f, start))
         own = list(self._own_nodes(f.node))  # T-0026: walked once, not twice (Django: 4.4 million nodes)
         globals_ = {name for n in own if isinstance(n, ast.Global) for name in n.names}
+        f.module.rebound.update(name for n in own if isinstance(n, (ast.Global, ast.Nonlocal)) for name in n.names)
         for node in own:
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 for local, imp in self._import_entries(f.module, node).items():
@@ -551,16 +553,28 @@ class Reader:
         return None
 
     # T-0191: an instance of C known to be of N, a subclass of C, is ("instance", C, N), and ("instance", C, N, True)
-    # when it is `self`: a method that returns it returns its receiver's (`clone = self.copy()`, `_result`). The links
-    # go by C, as before; N tells which overrides a call may run (`_receiver`).
+    # when it is `self`: a method that returns it returns its receiver's (`clone = self.copy()`, `_result`). N is None
+    # when it may be of another class too (`Quiet | Leaf`, `_first`). The links go by C, as before; N tells which
+    # overrides a call may run (`_receiver`).
     @staticmethod
     def _plain(t):
         """The type of what is read from an object, a container or a property: no longer the method's `self`."""
-        return t[:2] if t and t[0] == "instance" else t
+        return t[:2] if t and t[0] == "instance" and t[2:] != (None,) else t
 
     @staticmethod
-    def _narrow(t) -> Class:
+    def _narrow(t) -> Class | None:
         return t[2] if len(t) > 2 else t[1]
+
+    @staticmethod
+    def _first(types: list):
+        """The first type known among those of an expression, its N None if another is an instance of another class.
+        shortcut: the sources of a variable are not compared (`if c: x = Quiet()`, `else: x = Leaf()`): the closest
+        gives its type, as it gives its link; to compare them by branch if a host's callers miss them."""
+        t = next((t for t in types if t), None)
+        if t and t[0] == "instance" and any(x and x[0] == "instance" and Reader._narrow(x) is not Reader._narrow(t)
+                                            for x in types):
+            return (*t[:2], None)
+        return t
 
     @staticmethod
     def _element(t):
@@ -580,14 +594,14 @@ class Reader:
             except SyntaxError:
                 return None
         if isinstance(a, ast.BinOp) and isinstance(a.op, ast.BitOr):
-            return self._annotation(a.left, f, m) or self._annotation(a.right, f, m)
+            return self._first([self._annotation(a.left, f, m), self._annotation(a.right, f, m)])
         if isinstance(a, ast.Subscript):
             head = self._final_name(a.value)
             args = a.slice.elts if isinstance(a.slice, ast.Tuple) else [a.slice]
             if head in ("Optional", "ClassVar", "Final", "Annotated"):
                 return self._annotation(args[0], f, m)
             if head == "Union":
-                return next((t for t in (self._annotation(x, f, m) for x in args) if t), None)
+                return self._first([self._annotation(x, f, m) for x in args])
             if head in ("list", "List", "set", "Set", "frozenset", "Sequence", "Iterable", "Iterator", "deque",
                         "Generator", "Collection", "MutableSequence"):
                 return ("container", self._annotation(args[0], f, m), None)
@@ -651,20 +665,20 @@ class Reader:
             return None
         if isinstance(e, (ast.List, ast.Set)):
             types = [self.type_of(x, f, m) for x in e.elts if not isinstance(x, ast.Starred)]
-            return ("container", next((t for t in types if t), None), None)
+            return ("container", self._first(types), None)
         if isinstance(e, ast.Tuple):
             return ("container", None, [self.type_of(x, f, m) for x in e.elts])
         if isinstance(e, ast.Dict):
             values = [self.type_of(v, f, m) for v in e.values if v is not None]
-            return ("dict", None, next((t for t in values if t), None))
+            return ("dict", None, self._first(values))
         if isinstance(e, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
             return ("container", self.type_of(e.elt, f, m), None)
         if isinstance(e, ast.DictComp):
             return ("dict", None, self.type_of(e.value, f, m))
         if isinstance(e, ast.IfExp):
-            return self.type_of(e.body, f, m) or self.type_of(e.orelse, f, m)
+            return self._first([self.type_of(e.body, f, m), self.type_of(e.orelse, f, m)])
         if isinstance(e, ast.BoolOp):
-            return next((t for t in (self.type_of(v, f, m) for v in e.values) if t and t[0] != "external"), None)
+            return self._first([t for t in (self.type_of(v, f, m) for v in e.values) if t and t[0] != "external"])
         if isinstance(e, ast.NamedExpr):
             return self.type_of(e.value, f, m)
         if isinstance(e, ast.Await):
@@ -722,6 +736,11 @@ class Reader:
             return ("external", name)
         return ("absent", c, name)
 
+    def _bearer(self, c: Class, name: str) -> Class | None:
+        """The first of the class and its bases that has a method or an attribute of that name."""
+        return next((b for b in self._mro(c) if isinstance(b, Class) and (name in b.methods or name in b.attributes)),
+                    None)
+
     def attribute(self, t, name: str):
         if t is None:
             return None
@@ -778,6 +797,8 @@ class Reader:
             t = self._return(target[1])
             if not (t and t[0] == "instance" and len(t) == 4) or isinstance(call.func, ast.Name):
                 return t
+            if not isinstance(call.func, ast.Attribute):  # `(self.a if c else self.b)()`
+                return t[:2]
             if self._is_super(call.func.value):  # `clone = super().copy()`: still the method's own `self`
                 return (*t[:2], self._enclosing_class(f), True)
             on = self.type_of(call.func.value, f, m)
@@ -914,7 +935,7 @@ class Reader:
         (isinstance, an annotation: context « type »)."""
         t = self.type_of(n, f, m)
         if t and t[0] == "function" and t[1].id != who and "property" not in t[1].decorators:
-            on = self._receiver(getattr(n, "value", None), t[1], f, m)
+            on = self._receiver(n, t[1], f, m)
             self._link(who, t[1].id, "references", m.rel, n.lineno, context=context or on)
         elif t and t[0] == "class" and t[1].id != who:
             self._link(who, t[1].id, "references", m.rel, n.lineno, context=context)
@@ -931,7 +952,7 @@ class Reader:
             if method is not None:
                 if {"property", "cached_property"} & method.decorators and method.id != who:
                     self._link(who, method.id, "calls", m.rel, n.lineno, context="property")
-                    if on := self._receiver(n.value, method, f, m):  # beside `property`: the graph keeps both contexts
+                    if on := self._receiver(n, method, f, m):  # beside `property`: the graph keeps both contexts
                         self._link(who, method.id, "calls", m.rel, n.lineno, context=on)
                 return
 
@@ -976,11 +997,11 @@ class Reader:
         name = self._final_name(func)
         site = {"rel": m.rel, "line": call.lineno, "name": name, "expr": ast.unparse(func)[:80]}
         t = self.type_of(func, f, m)
-        on = getattr(func, "value", None)
+        used = func
         if t and t[0] == "instance":  # T-0126: an instance called calls its class's `__call__`
             if isinstance(func, ast.Attribute):
                 self._property(func, who, f, m)  # `self.handler(x)`, `handler` a property: its getter runs first
-            c, on = t[1], func
+            c, used = t[1], ast.Attribute(func, "__call__")
             t = self._from_class(c, "__call__")
             # `__call__ = run` is an attribute, as before; without one, external past a library base, else absent
             # (a subclass's `__call__`, unknown: `self(x)` in a mixin).
@@ -988,7 +1009,7 @@ class Reader:
                 t = ("external", "__call__") if any(isinstance(b, tuple) for b in self._mro(c)) \
                     else ("absent", c, "__call__")
         if t and t[0] == "function":
-            self._link(who, t[1].id, "calls", m.rel, call.lineno, context=self._receiver(on, t[1], f, m))
+            self._link(who, t[1].id, "calls", m.rel, call.lineno, context=self._receiver(used, t[1], f, m))
             verdict = "ours"
         elif t and t[0] == "class":
             self._link(who, t[1].id, "uses", m.rel, call.lineno, context="instantiates")
@@ -1022,47 +1043,76 @@ class Reader:
         site["verdict"] = verdict
         self.sites.append(site)
 
-    def _receiver(self, e: ast.expr | None, method: Function, f: Function | None, m: Module) -> str:
-        """T-0191: the context of a use of `method` on `e`, if a subclass's overrides it: which of these it may run.
-        shortcut: a mixin's `self.m()` runs the `m` of a class beside it in a subclass of both, not listed (`on` the
-        mixin, no base of that class); to read the subclasses' own order if a host's callers miss them."""
-        if method.id not in self._overridden or e is None:
+    def _receiver(self, e: ast.expr, method: Function, f: Function | None, m: Module) -> str:
+        """T-0191: the context of a use of `method` by `e`, if a subclass's overrides it: which of these it may run; any
+        (`on` its own class) when the receiver is not known for sure.
+        shortcut: a subclass of several classes is not read: in one of both, a mixin's `self.m()`, or a `super().m()`,
+        runs the `m` of the class beside it, not listed; to read the subclasses' own order if a host's callers miss
+        them."""
+        if method.id not in self._overridden:
             return ""
-        if self._is_super(e) or self._built(e, f, m):
+        unsure = f"on {method.cls.id}"
+        if not isinstance(e, ast.Attribute) or e.attr != method.name:  # a bound method kept: `self.cb = x.m`
+            return unsure
+        if self._is_super(e.value):
             return "exact"
-        t = self.type_of(e, f, m)
+        t = self.type_of(e.value, f, m)
         if not t or t[0] not in ("class", "instance"):
-            return ""
-        if t[0] == "class" and self._final_name(e) == t[1].name:  # `Base.m(self)`; `cls.m` may be a subclass's
+            return unsure
+        bearer = self._bearer(t[1], method.name)
+        if bearer is None or bearer.methods.get(method.name) is not method:
+            # an attribute in a property's place (`output_field = BooleanField()`): no getter runs, an override's neither
+            return "exact" if bearer and {"property", "cached_property"} & method.decorators else unsure
+        if self._named(e.value, f, m) or self._built(e.value, f, m):  # `Base.m(self)`; `cls.m` may be a subclass's
             return "exact"
-        return f"on {self._narrow(t).id}"
+        return f"on {(self._narrow(t) or method.cls).id}"
 
-    def _built(self, e: ast.expr, f: Function | None, m: Module) -> bool:
+    def _named(self, e: ast.expr, f: Function | None, m: Module) -> bool:
+        """A class by its own name, `Base`, `pkg.Base`, `Outer.Inner`: not `cls`, nor `self.Inner`, a subclass's too."""
+        t = self.type_of(e, f, m)
+        if not t or t[0] != "class" or self._final_name(e) != t[1].name:
+            return False
+        if isinstance(e, ast.Name):
+            return True
+        holder = self.type_of(e.value, f, m)
+        return bool(holder) and holder[0] == "module" or self._named(e.value, f, m)
+
+    def _built(self, e: ast.expr, f: Function | None, m: Module, seen: frozenset = frozenset()) -> bool:
         """`Base()`, or a name or an attribute assigned that alone: an object of that very class.
-        shortcut: an attribute a subclass or another object assigns otherwise (`x.kept = Leaf()`) is not seen; to read
-        those assignments if a host's callers miss them."""
-        seen = set()
-        while isinstance(e, ast.Name) and self._scope(e.id, f) is None \
-                and m.imports.get(e.id, ("",))[0] == "symbol":  # another module's variable: `user_logged_in`
-            _, origin, name = m.imports[e.id]
-            target = self._module(origin)
-            if target is None or (origin, name) in seen:  # two modules that import it from each other
-                return False
-            seen.add((origin, name))
-            e, f, m = ast.Name(name), None, target
-        if isinstance(e, ast.Call):
-            t = self.type_of(e.func, f, m)
-            return bool(t) and t[0] == "class" and self._final_name(e.func) == t[1].name  # `cls()`: a subclass's
+        shortcut: an attribute a subclass or another object assigns otherwise (`x.kept = Leaf()`, a module's variable
+        too) is not seen; to read those assignments if a host's callers miss them."""
         sources = []
+        if isinstance(e, ast.Call):
+            return self._named(e.func, f, m) and self._bearer(self.type_of(e.func, f, m)[1], "__new__") is None
         if isinstance(e, ast.Name):
             scope = self._scope(e.id, f)
-            sources = scope.locals[e.id] if scope else m.variables.get(e.id, [])
+            if e.id in m.rebound or (m.id, e.id) in seen or scope is None and self._is_local(e.id, f) \
+                    or self._bindings(scope.node if scope else m.tree)[e.id] != 1:
+                return False
+            if scope is None and m.imports.get(e.id, ("",))[0] == "symbol":  # another module's: `user_logged_in`
+                _, origin, name = m.imports[e.id]
+                target = self._module(origin)  # `seen`: two modules that import it from each other
+                return target is not None and self._built(ast.Name(name), None, target, seen | {(m.id, e.id)})
+            sources = (scope.locals if scope else m.variables).get(e.id, [])
         elif isinstance(e, ast.Attribute) and (t := self.type_of(e.value, f, m)) and t[0] in ("class", "instance"):
-            bearer = next((b for b in self._mro(t[1]) if isinstance(b, Class) and e.attr in b.attributes), None)
-            sources, m = (bearer.attributes[e.attr], bearer.module) if bearer else ([], m)
+            bearer = self._bearer(t[1], e.attr)
+            if bearer and e.attr not in bearer.methods:
+                sources, m = bearer.attributes[e.attr], bearer.module
         if len(sources) != 1 or sources[0][1] != "value" or not isinstance(sources[0][0], ast.Call):
             return False
         return self._built(sources[0][0], sources[0][2], m)
+
+    def _bindings(self, node: ast.AST) -> Counter:
+        """How many times a function or a module binds each name, its parameters and imports included."""
+        def names():
+            for n in self._own_nodes(node):
+                if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load):
+                    yield n.id
+                elif isinstance(n, ast.arg):
+                    yield n.arg
+                elif isinstance(n, ast.alias):
+                    yield n.asname or n.name
+        return self._guard(("bindings", id(node)), lambda: Counter(names()))
 
     @staticmethod
     def _scope(name: str, f: Function | None) -> Function | None:

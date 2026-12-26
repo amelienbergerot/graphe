@@ -1361,21 +1361,23 @@ def _reached(graph: nx.DiGraph, n: str) -> list[str]:
 def _callers_of(graph: nx.DiGraph, y: str) -> list[str]:
     """What calls `y` one level up, through the declarations it overrides and its overload's group (`_reached`)."""
     reached = _reached(graph, y)
-    above = _bases(graph, y) if len(reached) > 1 else set()
+    own = {s for s in graph.predecessors(y) if "method" in graph[s][y]["relations"]} if len(reached) > 1 else set()
+    above = _bases(graph, own)
     return [s for t in reached for s in graph.predecessors(t)
-            if CALLS & set(graph[s][t]["relations"]) and (t == y or _may_run(graph[s][t]["contexts"], above))]
+            if CALLS & set(graph[s][t]["relations"]) and (t == y or _may_run(graph, graph[s][t]["contexts"], own, above))]
 
 
-def _may_run(contexts: list[str], above: set[str]) -> bool:
-    """T-0191: whether a call to an overridden method may run the override of a class, `above` it and its bases: the
-    Python reader says the classes it is sent `on`, or that it runs its target alone (`exact`: `super().m()`)."""
+def _may_run(graph: nx.DiGraph, contexts: list[str], own: set[str], above: set[str]) -> bool:
+    """T-0191: whether a call to an overridden method may run the override of a class (`own`; `above`, it and its
+    bases): the Python reader says the classes it is sent `on`, one of `above` or a subclass of `own`, or that it runs
+    its target alone (`exact`: `super().m()`)."""
     on = {c.removeprefix("on ") for c in contexts if c.startswith("on ")}
-    return bool(on & above) if on else "exact" not in contexts
+    return bool(on & above) or any(own & _bases(graph, {c}) for c in on) if on else "exact" not in contexts
 
 
-def _bases(graph: nx.DiGraph, method: str) -> set[str]:
-    """The class of a Python method and all its bases."""
-    front = [s for s in graph.predecessors(method) if "method" in graph[s][method]["relations"]]
+def _bases(graph: nx.DiGraph, classes: set[str]) -> set[str]:
+    """The classes and all their bases."""
+    front = [c for c in classes if c in graph]
     found = set(front)
     while front:
         c = front.pop()

@@ -549,8 +549,12 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   alone, 4427 functions reached, but 13 of 40 gained callers drawn could
   run the override (`RequestFactory().get()` never runs `Client.get`,
   `JSONField`'s `self` never `IntegerField`'s method). With the
-  receiver's class on each call, 39 of 40, and 4115 reached (+24%). Left:
-  the receivers' types, a class held in a value, a registry.
+  receiver's class on each call, 37 of 40, and 4118 reached (+24%); the
+  3 false: the override's class overrides the caller too (a file
+  session's `asave`). That check draws callers wrongly kept, not callers
+  wrongly left out: a review found 10 such cases, 9 fixed. Left: the
+  receivers' types, a class held in a value, a registry, `super().m()`
+  run in a subclass of several classes.
 - **A Rust name behind a cycle of globs is unknown.** (libsignal, sample
   host, 2026-12-19, T-0184) T-0184 was to detach libsignal's 12 `impl`s
   for `uuid::Uuid` from its FFI `struct Uuid`; it detached 2. The 10 of
