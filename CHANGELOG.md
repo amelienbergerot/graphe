@@ -6,6 +6,12 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
+`callers` of a Python method lists the calls that reach it through a base's (T-0191): a method `overrides` each method of its name in its class's bases, a concrete one too, and a call to an overridden method says the class it is sent on, so only the overrides it may run take it. `super().m()`, `Base.m(self)`, `Base().m()` and a sister class's `self.m()` do not. On Django, the functions of `django/` a test reaches go from 3314 to 4115 of 9559 (+24%), `calls` unchanged; of 40 (caller, override) pairs drawn among the 1962 gained and read by hand, 39 can happen (13 of 40 without the receiver's class).
+
+### Contract
+
+The Python reader's links gain the relation `overrides`, and a `calls` or `references` link to an overridden method the context `on <class id>` or `exact` (docs/contribution.md). A tool that reads `contexts` as one word meets more than one on some links; an extension that returns neither is read as before.
+
 The communities are found 2.7 times faster on guava, and are the same (T-0182): `graphe/louvain.py` runs networkx's Louvain with a node's links summed by community kept until a neighbour moves, where networkx sums them again at each of some 15 passes. On the 26 sample hosts, the communities and their names are identical, so no `graphe.json` changes. On guava, `communities()` 4.8 -> 1.8 s, its time before T-0180; the build 22.2 -> 19.2 s, still 24% longer than before T-0180 (15.5 s): the rest is the Java reader (1.7 s), the hook's index (0.8 s) and the links' sort and writing (1 s), so no gain on the communities alone would bring it within 10%. Measured and set aside, as each changes the hosts' graphs: folding the nodes of two neighbours too (0.25 s less on guava), Leiden's queue (0.7 s less), every link of weight 1 (no gain, protobuf's modularity 0.902 -> 0.880).
 
 ## 0.13.0

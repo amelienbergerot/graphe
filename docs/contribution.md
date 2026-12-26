@@ -125,10 +125,10 @@ All fields are required.
 | Field | What it is |
 |---|---|
 | `source`, `target` | The ids of both ends. |
-| `relation` | `calls`, `contains`, `imports`, `reads`, `writes`, `cites`, `sends`, `dispatches`, `overrides` (a method to the declaration it implements, T-0081), … or a relation specific to the extension. `callers` follows only the call relations (`CALLS`, in `graphe/cli.py`). |
+| `relation` | `calls`, `contains`, `imports`, `reads`, `writes`, `cites`, `sends`, `dispatches`, `overrides` (a method to the declaration it implements, T-0081, or to the base's method it redefines, Python's, T-0191), … or a relation specific to the extension. `callers` follows only the call relations (`CALLS`, in `graphe/cli.py`). |
 | `confidence` | `"EXTRACTED"` (a sure link) or `"INFERRED"` (a link made by the name alone). Between two nodes, an `EXTRACTED` link wins. |
 | `source_file`, `source_location` | The location of the link (`"L12"`). |
-| `context` | A word about the link (the alias of an import, the name of an order), or `""`. |
+| `context` | A word about the link (the alias of an import, the name of an order), or `""`. Two are read, on a call to an overridden method (T-0191): `on <class id>`, the class it is sent on, whose own and subclasses' overrides alone it may run, and `exact`, it runs no override; without either, it may run any. |
 
 Two links between the same nodes make only one, which keeps all their relations and all their locations.
 
