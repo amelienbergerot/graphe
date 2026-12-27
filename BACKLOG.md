@@ -558,7 +558,12 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Reading a glob that cycles back as bringing nothing (a name in the cycle
   is found where it is declared) would settle them, and the calls behind
   such globs too: to measure on tokio's benchmark and on bevy's globs.
-- **A module constant's readers are none of its callers.** (graphe,
+
+## Settled
+
+Settled by tickets (2026-12-27):
+
+- **A module constant's readers are none of its callers.** [T-0194] (graphe,
   2026-12-19, T-0184) Turning `rust.contribute` from a `functools.partial`
   into a function, I needed what relied on a reader being a partial. The
   hook said `SUFFIXES` (`src/graphe/readers.py`) and `Language.apart` had
@@ -568,10 +573,13 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `isinstance(.*partial)`. A read of a module-level name imported from the
   host (`from graphe.readers import SUFFIXES`), linked as a `references`
   to its definition, would have shown both readers before the edit.
-
-## Settled
-
-Settled by tickets (2026-12-27):
+  Settled by T-0194 (2026-12-27) for the constants: the core read them by the
+  bare name in their own module and by `alias.NAME`, not after `from m import
+  NAME`. The Python reader now resolves such a name and the core draws the
+  link; `explain SUFFIXES` names `assemble`. Read from the text first, 6 of 40
+  links drawn on Django were false (a parameter `connection`, `settings` in a
+  docstring); resolved, none of 40. Left: `Language.apart`, a field whose
+  reads in `generic.py` the reader does not link, `Language.unread`'s linked.
 
 - **A nested function and a top-level one whose names join alike share an id: one of them is lost.** [T-0193] (graphe, 2026-12-24)
   For T-0190, `graphe explain run_one` gave only the tests' local `run_one`, and

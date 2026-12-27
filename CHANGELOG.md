@@ -4,6 +4,10 @@ One entry per release, newest first. graphe follows [SemVer](https://semver.org)
 
 A release that changes `contribute(project)`, `Project`, the shape of the nodes and links, or another field of `graphe/graphe.json` carries a **Contract** section: what breaks, and how to adapt an extension or a tool that reads the file. Such a release is at least a minor bump in `0.x` (never a patch), a major from `1.0`.
 
+## Unreleased
+
+`explain` and `callers` of a Python constant or module variable list its readers in other modules (T-0194): `NAME` after `from m import NAME` is a `reads` link, renamed, relative or through a package's re-export too, and `m.NAME = x` a `writes`, where it was a `reads`. The Python reader resolves the name, so a parameter, a local or a string of that name is none (a few scopes are not read: its `shortcut:`). On Django, 4552 `reads` gained (40 drawn at random and read by hand, all right), 52 `writes`, 33 of them `reads` until then; 488 links by the name alone become sure, 8 the reverse, words of a string or a docstring for most; no other relation moves. The build takes 3.6% longer, 33.1 -> 34.3 s warm.
+
 ## 0.14.0
 
 `callers` of a Python method lists the calls that reach it through a base's (T-0191): a method `overrides` each method of its name in its class's bases, a concrete one too, and a call to an overridden method says the class it is sent on, so only the overrides it may run take it. `super().m()`, `Base.m(self)`, `Base().m()` and a sister class's `self.m()` do not; a receiver not known for sure may run any. On Django, the functions of `django/` a test reaches go from 3314 to 4118 of 9559 (+24%), `calls` unchanged; of 40 (caller, override) pairs drawn among the 1997 gained and read by hand, 37 can happen (13 of 40 without the receiver's class).
