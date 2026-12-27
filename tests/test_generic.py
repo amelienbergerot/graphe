@@ -11,13 +11,14 @@ import pytest
 
 from graphe import cli, generic
 from graphe.generic import C, CSHARP, JAVA, JVM, KOTLIN, PHP, RUBY, RUST, SWIFT
+from graphe.readers import READERS
 
 
 def _read(language, file: str, source: str):
     """The definitions (kind, name, line) and the uses (kind, name, line, owner's name) an agent would see."""
     definitions, uses, _ = generic.read(language, file, textwrap.dedent(source).encode())
     return ({(d.kind, d.name, d.line) for d in definitions},
-            {(u.kind, u.name, u.line, u.owner.name if u.owner else None) for u in uses})
+            {(u.kind, u.name, u.line, u.owner.name if u.owner else None) for u in uses if u.kind != "member"})
 
 
 def test_a_rust_file_with_a_lifetime_first_in_a_trait_object_is_read_for_its_valid_part():
@@ -1811,3 +1812,38 @@ def test_a_csharp_using_alias_is_the_class_it_names(tmp_path: Path):
                      ("user_g", "calls", f"{x}_areequal"), ("other_cs_other_a", "calls", "io_cs_file_exists")}
     verdicts = {s["line"]: s["verdict"] for s in contribution["sites"] if s["file"] == "User.cs"}
     assert verdicts == {10: "ours?", 11: "external", 14: "ambiguous", 15: "ours?", 16: "ours?", 17: "ambiguous"}
+
+
+def test_a_csharp_send_on_a_library_s_class_is_external(tmp_path: Path):
+    """T-0198: xUnit's `Assert.Equal(..)` beside the host's `Equal`s: `external` when no class of the host is `Assert` and
+    the send sees no such name: its class's or its outer classes' member, one of a host base's, a parameter, a local, a
+    type parameter, a `using static` host class's; a base outside the host may bring one, a library's interface not; in
+    a file whose class the grammar loses, by the name as before."""
+    csharp = """\
+        using static N.Opened;
+        using Lib = Outside.Base;
+        namespace N;
+        class E1 { void Equal() { } }
+        class E2 { void Equal() { } }
+        class Plain : IDisposable { void M() { Assert.Equal(1); E1.Equal(); x.Equal(); Assert?.Equal(); } }
+        class Property { Checker Assert { get; } void M() { Assert.Equal(1); } class In { void M() { Assert.Equal(1); } } }
+        class Heir : Property { void M() { Assert.Equal(1); } }
+        class Grand : Heir, IThing { void M() { Assert.Equal(1); } }
+        class Field { Checker Assert; void M() { Assert.Equal(1); } }
+        class Outside : FactAttribute { void M() { Assert.Equal(1); } }
+        class Aliased : Lib { void M() { Assert.Equal(1); } }
+        class Parameter { void M(Checker Assert) { Assert.Equal(1); } }
+        class Local { void M() { var Assert = f(); Assert.Equal(1); } }
+        class Query { void M() { var q = from a in b join c in d on a equals c into Rows from r in Rows.Equal() select r; } }
+        class Generic<TItem> { void M() { TItem.Equal(1); Assert.Equal(1); } }
+        class Opened { static Checker Shown; }
+        class User { void M() { Shown.Equal(1); Assert.Equal(1); } }
+        """
+    contribution = READERS["csharp"](Project(tmp_path, {"A.cs": csharp, "B.cs": "void M() { Assert.Equal(1); }\n"}))
+    assert [s["verdict"] for s in contribution["sites"] if s["file"] == "B.cs"] == ["ambiguous"]
+    verdicts = {(s["line"], s["text"]): s["verdict"] for s in contribution["sites"]
+                if s["name"] == "Equal" and s["file"] == "A.cs"}
+    outside = {key for key, verdict in verdicts.items() if verdict == "external"}
+    assert outside == {(6, "Assert.Equal"), (16, "Assert.Equal"), (18, "Assert.Equal")}
+    assert set(verdicts.values()) == {"external", "ambiguous"}
+    assert len(verdicts) == 17

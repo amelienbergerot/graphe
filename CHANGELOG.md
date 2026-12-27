@@ -14,6 +14,8 @@ A Kotlin declaration under two annotations or more keeps its node (T-0196): the 
 
 A C# `using X = A.B.C;` is followed (T-0197), `global using` for the whole host: in its file, `X.m()` is `C.m()`, `new X()` and a base `X` are `C`'s; an alias of a type outside the host makes its sends `external` and gives no reference to a namesake. On Newtonsoft.Json, `Assert.AreEqual` is `XUnitAssert.AreEqual`: 2330 `calls` gained, none lost; efcore gains 36. Four `references` to a namesake are gone.
 
+A C# send on a library's class, `Assert.Equal(..)`, is `external` when no class of the host has that name and no field, property, parameter or local the send can see does (T-0198), instead of linked, or `ambiguous`, by the method's name alone. On efcore 61028 sends settled and 3437 false `calls` gone (`Assert.NotNull` to the host's `Check.NotNull`), 29 on Newtonsoft.Json, 15 on Scrutor, 7 on protobuf.
+
 ### Contract
 
 The id of a Kotlin class nested in such a declaration takes its name (T-0196): ktor's `BundlePolicy` is `WebRtc.BundlePolicy`, 59 ids in 4 of its files.

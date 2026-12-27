@@ -364,23 +364,12 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   a message generated at build time, absent from the repository, so
   `getValue()`'s type is unread and the send still goes by name to
   `ProtoAny.unpack` (3 pairs, 8 sites, unchanged).
-- **A C# send qualified by a library's class is ambiguous among the
-  host's methods of its name.** [T-0198] (efcore, sample host, 2026-12-08, T-0146)
-  xUnit's `Assert.Equal` (36359 lines) gives 35855 `ambiguous` sites among
-  efcore's 7 `Equal` methods, though efcore declares no `Assert`: a
-  qualifier that names no class of the host does not tell the send is a
-  library's. Found by counting `unattributed` and grep. When a capitalized
-  qualifier names no host class, field or property, the site could be
-  `external`; C#'s PascalCase properties are the risk to measure.
-  Measured (2026-12-27): of efcore's 108863 sends on one capitalised name, 1660
-  name nothing the host declares; some member of the host is named `Assert`
-  (68021 sends), so the name must be looked for from the send's own class.
 - **A C# `C.M()` on a class of the host goes by `M` alone.** (T-0197's
   measure, 2026-12-27) Taking `C` as the class, as Java's and Rust's sends do
   (T-0080), gains 5060 `calls` more on efcore, 3338 on Newtonsoft.Json, 1697 on
   protobuf, and loses none; but `C` is a property at times, of another type on
   protobuf (`Value.GetHashCode()`, `pair.Value.Clone()`, among 58 such pairs).
-  To do once T-0198 reads the members a send sees.
+  T-0198 reads the members a send sees (`csharp.py`'s `seen`): to use them.
 - **A Kotlin file with a soft keyword used as a name is skipped whole.** [T-0142]
   (protobuf, sample host, 2026-11-19, T-0038) `tree-sitter-kotlin` 1.1.0
   does not read a soft keyword used as a name (`by = "foo"`, the "evil
@@ -546,6 +535,22 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 Settled by tickets (2026-12-27):
 
+- **A C# send qualified by a library's class is ambiguous among the
+  host's methods of its name.** [T-0198] (efcore, sample host, 2026-12-08, T-0146)
+  xUnit's `Assert.Equal` (36359 lines) gives 35855 `ambiguous` sites among
+  efcore's 7 `Equal` methods, though efcore declares no `Assert`: a
+  qualifier that names no class of the host does not tell the send is a
+  library's. Found by counting `unattributed` and grep. When a capitalized
+  qualifier names no host class, field or property, the site could be
+  `external`; C#'s PascalCase properties are the risk to measure.
+  Measured (2026-12-27): of efcore's 108863 sends on one capitalised name, 1660
+  name nothing the host declares; some member of the host is named `Assert`
+  (68021 sends), so the name must be looked for from the send's own class.
+  Settled by T-0198 (2026-12-27): `external` on efcore 61028 sends, 56211 of
+  them `Assert`'s, Newtonsoft.Json 1394, protobuf 3184; 40 of 40 drawn on each
+  a library's; 3488 `calls` lost over the C# hosts, all by name to a namesake.
+  Left to the name: a class with a base outside the host, a file misread (7%
+  of efcore's have an error).
 - **A C# `using` alias is not followed.** [T-0197] (Newtonsoft.Json, sample host,
   2026-12-08, T-0146) 310 of its files write `using Assert =
   Newtonsoft.Json.Tests.XUnitAssert;`: `Assert.AreEqual` (9445 sites) stays

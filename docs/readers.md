@@ -11,7 +11,7 @@ A reader turns a host's files of one language into nodes, links and coverage sit
 | `rust` | generic, `graphe/generic.py` | Rust | `.rs` |
 | `java` | dedicated, `graphe/java.py` and `graphe/kotlin.py`, over `graphe/generic.py`'s nodes | Java, Kotlin | `.java`, `.kt` |
 | `c` | generic, `graphe/generic.py` | C, C++ | `.c`, `.h`, `.cpp`, `.cc`, `.cxx`, `.hpp` |
-| `csharp` | generic, `graphe/generic.py` | C# | `.cs` |
+| `csharp` | generic, `graphe/generic.py`, a library's sends told by `graphe/csharp.py` | C# | `.cs` |
 | `ruby` | generic, `graphe/generic.py` | Ruby | `.rb` |
 | `swift` | generic, `graphe/generic.py` | Swift | `.swift` |
 | `php` | generic, `graphe/generic.py` | PHP | `.php` |
@@ -172,12 +172,15 @@ A quirk the query cannot express is a `shortcut:` in its section here. A languag
   - A file that does not parse is read all the same (`Language.tolerant`): the 2 left on protobuf (`Unsafe.AddByteOffset(ref a, i) = x;`, and `var e =` whose two erased branches then follow each other) lose no method to their class. On protobuf: skipped 44 / 0, classes 242 / 769, methods 2021 / 6422, as is / erased and tolerant; tolerant alone reads 1285 methods as functions, their class lost in the base list.
   - A property is the method `C.P` (T-0041): the calls of its `get`, `set` and `=> expr` are its own, so `callers ProtoPreconditions.CheckNotNull` lists the setters (`Person.Name:109`), 270 callers where it listed 138, 98 of them generated classes (`Person:56`). Those left on a class are an operator's or an indexer's.
   - A `using X = A.B.C;` is followed in its file, a `global using` in every file, under an `#if` too (T-0197): `X.m()`, `new X()` and a base `X` are `C`'s when the host declares `A.B.C`; else the send is `external` and there is no reference. An alias of a namespace (`pb::C`) changes nothing.
+  - A send `X.m()` whose capitalised `X` is a library's class is `external` (T-0198, `graphe/csharp.py`): `X` is no class of the host, and no field, property, event, parameter, local or type parameter of the send's class, its outer classes, their host bases or a host class opened by `using static`. A class with a base outside the host may inherit any name, a library's interface (`I[A-Z]`) none; there, and in a file with code out of any class (the grammar loses or ends early a class it misreads), the send goes by its name as before: 56211 of efcore's 68021 `Assert` sends are settled.
   - A `partial void OnConstruction();` has no body: its 364 calls in generated code are `external`. `nameof(X)` is a call, `external` (102 on protobuf).
 - **Limits**:
   - `shortcut:` an indexer, an event's accessors, a local function, an operator and a destructor are no definitions, their calls belong to the class (or the method); to capture them if a host's `explain` needs them.
   - `shortcut:` a property's name counts among the definitions of that name, so a method so named is ambiguous: `JsonToken.Name` (27 sites) and `SegmentedBufferHelper.IsAtEnd` (4) lose their link on protobuf; to keep properties out of a call's targets, the delegates' calls lost, if a host's methods suffer.
   - `shortcut:` both branches of an `#if` are read: their calls are counted twice, their definitions of one name are one; to keep one branch if a host's definitions differ between them.
   - `shortcut:` a C# file that does not parse is read, no longer named on stderr; to name it if a host's garbage shows.
+  - `shortcut:` a class is known by its bare name and a local is seen in its whole class, so a library's send is left to the name too often; to scope them if a host's sends stay `ambiguous`.
+  - `shortcut:` a library's class opened by `using static` is taken to bring no property, and a class the grammar loses is unknown to the other files, a send on it `external`; to read them if a host's `callers` miss one.
   - `shortcut:` `C.M()` is linked by `M` alone, where Java's goes to `C.M` (T-0080); but through an alias (T-0197); to link `C.M()` to `C.M` once the members a send sees are read, `C` being a property at times (BACKLOG.md).
   - `shortcut:` a `partial class` is one class per file it spans: `Any` (`Any.pb.cs`, `AnyPartial.cs`) is two classes, so a reference to it is ambiguous (125 class names in several of protobuf's `.cs` files, partials and the copied tests); to merge a partial class's files if a host's references to it matter.
 - **Sample host**: protobuf (docs/sample-hosts.md).
