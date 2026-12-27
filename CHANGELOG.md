@@ -20,6 +20,8 @@ A Rust bare call `f()` goes to a function only, never to a method, and to none o
 
 A Rust name behind a cycle of globs is found (T-0200): a module and its child that glob each other (`use super::*;`, `pub use child::*;`), and a module that re-exports its namesake by a whole path (`pub use crate::fs::read::read;`). `calls` gained and lost: bevy 2380 and 85, libsignal 149 and 10, tokio 88 and 11, flatbuffers 6 and 1, anyhow 4 and 0, the gained sure. The lost were to a namesake of the right one, but one, bevy's `Affine3::from_transpose()`. An `impl` for a library's type behind such a glob (`impl Tr for uuid::Uuid`) no longer joins the host's `Uuid`. The accuracy scores on tokio are unchanged.
 
+A Rust path `T::f()` on a type outside the host goes to the `f` of a trait of the host implemented for that very type (T-0203), instead of `external`: bevy's `Affine3::from_transpose()`, glam's type and bevy_math's trait, is linked again. The type is told by its whole path, through `use`s and re-exports, and the trait must be in scope at the call; `std::sync::Mutex::new()` still reaches no host's `Mutex`, nor `Vec::new()` a trait's `new`. An `impl` of a library's trait (`impl From<Aci> for Uuid`) gives nothing: the library has its own. `calls` gained, sure, all read by hand: libsignal 14, bevy 2, flatbuffers 2, tokio and anyhow 0; none lost. The accuracy scores on tokio are unchanged.
+
 ### Contract
 
 A Rust `fn` in a method's body is the function `f`, no longer the method `C.f` of its `impl` (T-0199): its id drops the class, `.._interest_mio_add` -> `.._mio_add` (tokio 10 nodes, libsignal 26, bevy 43, protobuf 3).

@@ -459,3 +459,81 @@ def test_a_rust_name_behind_a_cycle_of_globs_is_found_from_either_module(tmp_pat
         assert {t: v for (s, t), v in calls.items() if s == caller} == dict.fromkeys(ours, "EXTRACTED")
     assert {s["verdict"] for s in contribution["sites"] if s["name"] == "now"} == {"external"}
     assert f"src_ffi_{child}_rs_uuid" in {n["id"] for n in contribution["nodes"]}
+
+
+def test_a_rust_path_on_an_outside_type_goes_to_the_host_s_trait_for_that_very_type(tmp_path: Path):
+    """T-0203: bevy's `Affine3::from_transpose()`, glam's type and `Affine3Ext`'s method. The host's own `Mutex`, another
+    crate's, one of an unknown path, a trait out of scope, one outside the host (`From`), two `impl`s in two files, and a
+    method the type has itself (a common name, or one the `impl` calls) give nothing, the host's namesake neither."""
+    contribution = READERS["rust"](Project(tmp_path, {
+        "Cargo.toml": '[workspace]\nmembers = ["math", "app"]\n',
+        "math/Cargo.toml": CARGO.format(name="math", dependencies='glam = "1"\n'),
+        "math/src/lib.rs": """\
+            mod affine3;
+            pub use affine3::*;
+            pub use glam::prelude::*;
+            """,
+        "math/src/affine3.rs": """\
+            use glam::Affine3;
+            pub trait Affine3Ext { fn from_transpose() -> Self; fn defaulted() {} fn reserve(n: u8); fn new() -> Self;
+                fn polled(); }
+            impl Affine3Ext for Affine3 {
+                fn from_transpose() -> Self { todo!() }
+                fn polled() { Self::polled() } fn reserve(n: u8) { Affine3::reserve(n) }
+                fn new() -> Self { todo!() }
+            }
+            pub trait Other { fn from_transpose() -> Self; }
+            impl Other for Affine3 { fn from_transpose() -> Self { todo!() } }
+            pub struct Local;
+            impl From<Local> for Affine3 { fn from(l: Local) -> Self { todo!() } }
+            impl TryFrom<Local> for Affine3 { fn converted(l: Local) -> Self { todo!() } }
+            """,
+        "app/Cargo.toml": CARGO.format(name="app", dependencies='math = { path = "../math" }\nparking_lot = "1"\ntokio = "1"\n'),
+        "app/src/lib.rs": """\
+            mod of_std;
+            mod of_u16;
+            mod own;
+            mod unseen;
+            use math::{Affine3, Affine3Ext as _};
+            use own::Lock;
+            fn right() { Affine3::from_transpose(); }
+            fn default() { Affine3::defaulted(); }
+            fn primitive() { u8::locked(); }
+            fn prelude() { Vec::<u8>::locked(); }
+            fn std_s() { std::sync::Mutex::new(1); }
+            fn own_s() { own::Mutex::new(1); }
+            fn of_std() { std::sync::Mutex::locked(); }
+            fn of_core() { core::sync::Mutex::locked(); }
+            fn of_another() { parking_lot::Mutex::locked(); }
+            fn itself() { Affine3::reserve(1); Affine3::polled(); }
+            fn several() { parking_lot::Holder::<u8>::kind(); }
+            #[cfg(a)] fn raw() -> Option<i32> { None }
+            #[cfg(b)] fn raw() -> Option<u64> { None }
+            fn twins() { raw().replace(1); }
+            #[cfg(a)] use tokio::sync;
+            #[cfg(b)] use parking_lot::sync;
+            fn unknown() { sync::Lazy::locked(); }
+            fn common() { Affine3::new(); }
+            fn argument() { Affine3::from(1); Affine3::converted(1); }
+            """,
+        "app/src/unseen.rs": "use math::Affine3;\nfn unseen() { Affine3::from_transpose(); }\n",
+        "app/src/own.rs": """\
+            pub struct Mutex;
+            impl Mutex { pub fn new(n: u8) -> Self { Mutex } pub fn locked() {} }
+            pub trait Lock { fn locked(); fn kind() {} }
+            pub struct Holder;
+            impl Holder { pub fn kind() {} pub fn replace(&self, n: u8) {} }
+            impl Lock for u8 { fn locked() {} }
+            impl Lock for Vec<u8> { fn locked() {} }
+            """,
+        "app/src/of_std.rs": "use std::sync::Mutex;\nimpl crate::own::Lock for Mutex<u8> { fn locked() {} }\n"
+                             "impl crate::own::Lock for parking_lot::Holder<u8> { fn locked() {} fn kind() {} }\n",
+        "app/src/of_u16.rs": "#[cfg(a)] use std::sync;\n#[cfg(b)] use tokio::sync;\n"
+                             "impl crate::own::Lock for sync::Lazy { fn locked() {} }\n"
+                             "impl crate::own::Lock for parking_lot::Holder<u16> { fn locked() {} fn kind() {} }\n",
+    }))
+    at = {n["id"]: f"{n['source_file'].rsplit('/', 1)[-1]}:{n['source_location']}" for n in contribution["nodes"]}
+    calls = {(s.removeprefix("app_src_lib_rs_"), at[t]): v for (s, t), v in _calls(contribution).items()}
+    assert calls == {(f, to): "EXTRACTED" for f, to in {
+        "right": "affine3.rs:L5", "default": "affine3.rs:L2", "primitive": "own.rs:L6", "prelude": "own.rs:L7",
+        "own_s": "own.rs:L2", "twins": "lib.rs:L18", "of_std": "of_std.rs:L2", "of_core": "of_std.rs:L2"}.items()}
