@@ -190,9 +190,10 @@ def _arguments(node: tree_sitter.Node) -> int | None:
     return len(arguments) + lambdas
 USES = ("call", "send", "reference")
 # T-0140: a file's package and imports, uses of no owner that link nothing; T-0197: an `alias` too (C#'s `using X = Y;`),
-# and, for the C# reader (T-0198), a class opened (`static`), the name a `member` declares (with its owner), and a base
-# no class of the host's (`foreign`)
-SCOPES = ("package", "import", "alias", "static", "member", "foreign")
+# and, for the C# reader (T-0198), a class opened (`static`; with an owner, that method is static, T-0201), the name a
+# `member` declares (with its owner), a base no class of the host's (`foreign`), and a namespace opened (`using`,
+# T-0201); a `static` and a `using` for every file by their qualifier, `global`
+SCOPES = ("package", "import", "alias", "static", "using", "member", "foreign")
 # T-0092: a language's files are read over 8 processes from 4 MB, as their parse weighs more than their count. On an
 # idle machine, a host of a language's first k files, the split off then on (medians of five to seven): 8 workers
 # started from the build's process cost about 0.55 s; Go broke even between 2.94 and 4.58 MB (800 and 1200 of gitea's
@@ -368,11 +369,15 @@ CSHARP_QUERY = f"""
 (primary_constructor_base_type type: {_CS_TYPE}) @reference @base
 [(namespace_declaration name: (_) @name @package) (file_scoped_namespace_declaration name: (_) @name @package)]
 (using_directive name: (identifier) (_) @name) @alias
-(using_directive "static" (_) @name) @static
+(using_directive "global"? @qualifier "static" (_) @name) @static
+[(method_declaration (modifier "static") name: (identifier) @name @static)
+ (property_declaration (modifier "static") name: (identifier) @name @static)]
+(using_directive "global"? @qualifier !name [(identifier) (qualified_name) (alias_qualified_name)] @name) @using
 ([(variable_declarator name: (identifier) @name) (property_declaration name: (identifier) @name)
   (event_declaration name: (identifier) @name) (parameter name: (identifier) @name) (implicit_parameter) @name
   (type_parameter name: (identifier) @name) (foreach_statement left: (identifier) @name)
-  (declaration_pattern name: (identifier) @name) (declaration_expression name: (identifier) @name)
+  (declaration_pattern name: (identifier) @name) (recursive_pattern name: (identifier) @name)
+  (declaration_expression name: (identifier) @name)
   (tuple_pattern name: (identifier) @name) (catch_declaration name: (identifier) @name)
   (from_clause name: (identifier) @name) (let_clause . (identifier) @name)
   (join_clause (identifier) @name) (join_into_clause (identifier) @name) (query_expression (identifier) @name)] @member (#match? @name "^[A-Z]"))
@@ -970,7 +975,8 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
             rest = source[name_node.end_byte:end].decode("utf-8", "replace")
             alias = re.search(r"\bas\s+(\w+)", rest)
             uses.append(Use(role, "*" if "*" in rest else alias[1] if alias else name.rsplit(".", 1)[-1],
-                            line, None, re.sub(r"\s+", "", name)))
+                            line, stack[-1][1] if stack and role == "static" else None, re.sub(r"\s+", "", name),
+                            "global" if qualifier else None))
             continue
         if role in USES:
             used = source[start:name_node.end_byte + delta].decode("utf-8", "replace")
@@ -1138,8 +1144,8 @@ def _renamed(uses: list[Use], shared: dict[str, str], paths: set[str]) -> list[U
     `X::C` and `X.C` only, which their last name links.
     shortcut: a file's classes are in its first namespace, so an alias of a second one's class is taken for a
     library's, and of two aliases of one name (an `#if` and its `#else`) the last counts; to read each if a host's do.
-    shortcut: only an alias qualifies its send, any other `C.m()` going by `m` alone: `C` may be a property
-    (`Value.GetHashCode()`); to link it to `C.m` once the members a send sees are read (BACKLOG.md)."""
+    Only an alias qualifies its send: in any other `C.m()`, `C` may be a property (`Value.GetHashCode()`), which the C#
+    reader tells from a class (T-0201)."""
     aliases = shared | {u.name: u.text for u in uses if u.kind == "alias"}
     if not aliases:
         return uses

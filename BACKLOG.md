@@ -364,12 +364,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   a message generated at build time, absent from the repository, so
   `getValue()`'s type is unread and the send still goes by name to
   `ProtoAny.unpack` (3 pairs, 8 sites, unchanged).
-- **A C# `C.M()` on a class of the host goes by `M` alone.** (T-0197's
-  measure, 2026-12-27) Taking `C` as the class, as Java's and Rust's sends do
-  (T-0080), gains 5060 `calls` more on efcore, 3338 on Newtonsoft.Json, 1697 on
-  protobuf, and loses none; but `C` is a property at times, of another type on
-  protobuf (`Value.GetHashCode()`, `pair.Value.Clone()`, among 58 such pairs).
-  T-0198 reads the members a send sees (`csharp.py`'s `seen`): to use them.
 - **A Kotlin file with a soft keyword used as a name is skipped whole.** [T-0142]
   (protobuf, sample host, 2026-11-19, T-0038) `tree-sitter-kotlin` 1.1.0
   does not read a soft keyword used as a name (`by = "foo"`, the "evil
@@ -513,6 +507,19 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 Settled by tickets (2026-12-27):
 
+- **A C# `C.M()` on a class of the host goes by `M` alone.** [T-0201] (T-0197's
+  measure, 2026-12-27) Taking `C` as the class, as Java's and Rust's sends do
+  (T-0080), gains 5060 `calls` more on efcore, 3338 on Newtonsoft.Json, 1697 on
+  protobuf, and loses none; but `C` is a property at times, of another type on
+  protobuf (`Value.GetHashCode()`, `pair.Value.Clone()`, among 58 such pairs).
+  T-0198 reads the members a send sees (`csharp.py`'s `seen`): to use them.
+  Settled by T-0201 (2026-12-27): `C` is a class when no name the send sees is
+  `C`, and one class of the host, in a namespace the file sees, is. `calls`
+  gained on efcore 1973, Newtonsoft.Json 3286, protobuf 333, Scrutor 3, none
+  lost; only a static `M` is reached. Fewer than measured above, which took longer
+  receivers too (`pair.Value.Clone()`). Left to the name on efcore: 6908 sends
+  on a name a property bears (`RelationalModel`), 1552 in a class with a base
+  outside the host, 969 in a misread file.
 - **A Rust name behind a cycle of globs is unknown.** [T-0200] (libsignal, sample
   host, 2026-12-19, T-0184) T-0184 was to detach libsignal's 12 `impl`s
   for `uuid::Uuid` from its FFI `struct Uuid`; it detached 2. The 10 of
