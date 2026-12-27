@@ -279,6 +279,334 @@ def test_a_call_to_an_instance_goes_to_its_call_method(tmp_path: Path):
     assert verdicts["self.plain"] == verdicts["self"] == "absent" and verdicts["Alias()"] == "attribute"
 
 
+def test_a_receiver_held_in_an_attribute_has_the_type_of_what_fills_it(tmp_path: Path):
+    """T-0202: a property with a setter is its getter's, a clone (`self.__class__()`, `type(self)()`) its
+    original's, `self.engine` what the wrapper of the method's decorator puts there (`@setup()`, `@plain`). Unknown:
+    what a decorator sets on the function it takes, a parameter kept."""
+    sources = {"base.py": """
+        class Query:
+            def clone(self):
+                return self.__class__()
+
+            def run(self): pass
+
+
+        class Delete(Query):
+            def run(self): pass
+
+
+        class Set:
+            def __init__(self, query=None):
+                self._query = query or Query()
+
+            @property
+            def query(self):
+                return self._query
+
+            @query.setter
+            def query(self, value):
+                self._query = value
+
+            def by_class(self):
+                return self.__class__(1)
+
+            def by_type(self):
+                clone = type(self)(2)
+                return clone
+
+            def keep(self): pass
+
+
+        class SubSet(Set):
+            def keep(self): pass
+
+            def by_super(self):
+                return super().query
+
+            @Set.query.setter
+            def query(self, value): pass
+
+            def by_sub(self):
+                self.by_class().keep()
+
+
+        class Hidden(Set):
+            query = property(lambda self: None)
+
+            def by_hidden(self):
+                return self.query
+
+
+        class Other:
+            def clone(self): pass
+            def run(self): pass
+            def keep(self): pass
+
+
+        def by_property(s: Set):
+            s.query.run()
+
+
+        def by_clone(s: Set):
+            s.by_class().query.clone().run()
+            s.by_type().keep()
+
+
+        def by_built_class(s: Set):
+            Made = type("Made", (), {})
+            Made(s)().keep()
+
+
+        def name(x: Set):
+            return x.__class__.__name__
+        """, "deco.py": """
+        from functools import wraps
+        from base import Query
+
+
+        def setup(option):
+            def decorator(func):
+                func.note = Query()
+
+                @wraps(func)
+                def inner(self):
+                    self.engine = Query()
+                    func(self)
+                return inner
+            return decorator
+
+
+        def plain(func):
+            def inner(self):
+                self.motor = Query()
+                func(self)
+            return inner
+        """, "t.py": """
+        from deco import plain, setup
+
+
+        class T:
+            def __init__(self, kept):
+                self.kept = kept
+
+            @setup(1)
+            def by_factory(self):
+                self.engine.run()
+
+            @plain
+            def by_plain(self):
+                self.motor.run()
+
+            @setup(1)
+            def by_function_attribute(self):
+                self.note.run()
+
+            def by_parameter(self):
+                self.kept.run()
+        """}
+    for rel, text in sources.items():
+        (tmp_path / rel).write_text(textwrap.dedent(text), encoding="utf-8")
+    read = python.Reader([tmp_path / rel for rel in sources], root=tmp_path)
+    calls = {(e["source"], e["target"], e["context"]) for e in read.links if e["relation"] == "calls"}
+    to = {(s, t) for s, t, _ in calls}
+    assert {("base_by_property", "base_query_run", "on base_query"), ("base_by_property", "base_set_query", "property"),
+            ("base_by_clone", "base_query_clone", ""), ("base_by_clone", "base_query_run", "on base_query"),
+            ("base_by_clone", "base_set_keep", "on base_set"), ("base_subset_by_sub", "base_set_keep", "on base_subset")} <= calls
+    assert ("t_t_by_factory", "base_query_run", "on base_query") in calls
+    assert ("t_t_by_plain", "base_query_run", "on base_query") in calls
+    assert not [t for s, t in to if s in ("t_t_by_function_attribute", "t_t_by_parameter")]
+    assert {("base_set_by_class", "base_set"), ("base_set_by_type", "base_set")} <= _links(read, "uses")
+    assert ("base_name", "base_set") in _links(read, "references")  # its annotation
+    assert not [t for s, t in to if s == "base_by_built_class"]  # `Made(s)` is no `type(s)`
+    assert not [t for s, t in to if s == "base_hidden_by_hidden"]
+    assert ("base_subset_by_super", "base_set_query", "property") in calls
+    assert ("base_subset", "base_set_query") in _links(read, "references")  # `@Set.query.setter`
+    assert not [e for e in read.links if e["source"] == "base_query_clone" and e["relation"] == "references"]
+
+
+def test_an_attribute_s_type_is_given_only_when_nothing_disputes_it(tmp_path: Path):
+    """T-0202: no type when two wrappers disagree, by two decorators or in one; an attribute the class or a base sets
+    wins over a wrapper's; a decorator that marks the function sets nothing on `self`; `type` is the builtin's. A
+    property called, `self.cb(1)`, runs its getter whatever that returns; `super().p` may stop at a library's `p`. A
+    function that sets the `__class__` of what it returns gives a class that may be another; a proxy its own."""
+    (tmp_path / "a.py").write_text(textwrap.dedent("""
+        import lib
+
+
+        class Slow:
+            def run(self): pass
+
+
+        class Fast:
+            def run(self): pass
+
+
+        class Faster(Fast):
+            def run(self): pass
+
+
+        def make() -> Fast:
+            return Faster()
+
+
+        def with_slow(func):
+            def inner(self):
+                self.db = Slow()
+                func(self)
+            return inner
+
+
+        def with_fast(func):
+            def inner(self):
+                self.db = Fast()
+                self.engine = make()
+                func(self)
+            return inner
+
+
+        def either(func):
+            def inner(self):
+                if func.quick:
+                    self.one = Fast()
+                else:
+                    self.one = Slow()
+                func(self)
+            return inner
+
+
+        def tag(func=None):
+            def deco(fn):
+                fn.tags = Fast()
+                return fn
+            if func is None:
+                return deco
+            return deco(func)
+
+
+        class Two:
+            @with_slow
+            def by_slow(self):
+                self.db.run()
+
+            @with_fast
+            def by_fast(self):
+                self.db.run()
+
+            @either
+            def by_either(self):
+                self.one.run()
+
+            @tag
+            def tagged(self):
+                self.tags.run()
+
+
+        class Base:
+            def setUp(self):
+                self.engine = Slow()
+
+
+        class Sub(Base):
+            @with_fast
+            def decorated(self): pass
+
+            def undecorated(self):
+                self.engine.run()
+
+
+        class Alone:
+            @with_fast
+            def by_returned(self):
+                self.engine.run()
+
+
+        class Called:
+            def __init__(self, cb):
+                self._cb = cb
+
+            @property
+            def cb(self):
+                return self._cb
+
+            @cb.setter
+            def cb(self, value):
+                self._cb = value
+
+            def by_self(self):
+                self.cb(1)
+
+
+        def by_other(c: Called):
+            c.cb(2)
+
+
+        class Typed(lib.X):
+            def run(self): pass
+
+            def by_parameter(self, type):
+                type(self).run()
+
+            def by_method(self):
+                self.type(self).run()
+
+
+        class Only:
+            def only(self): pass
+
+
+        def reclassed(klass):
+            x = Slow()
+            x.__class__ = klass
+            return x
+
+
+        def by_reclassed():
+            reclassed(Only).only()
+            reclassed(Only).run()
+
+
+        class Proxy:
+            @property
+            def __class__(self):
+                return Slow
+
+            def run(self): pass
+
+            def by_proxy(self):
+                self.__class__().run()
+
+
+        class Quick(Fast):
+            def by_either_class(self, c):
+                (self.__class__ if c else Faster)().run()
+
+
+        class Root:
+            @property
+            def p(self):
+                return 1
+
+
+        class Leaf(lib.X, Root):
+            @property
+            def p(self):
+                return super().p
+        """), encoding="utf-8")
+    read = python.Reader([tmp_path / "a.py"], root=tmp_path)
+    calls = {(e["source"], e["target"], e["context"]) for e in read.links if e["relation"] == "calls"}
+    to = {(s, t) for s, t, _ in calls}
+    for source in ("a_two_by_slow", "a_two_by_fast", "a_two_by_either", "a_two_tagged", "a_typed_by_parameter",
+                   "a_typed_by_method"):
+        assert not [t for s, t in to if s == source], source
+    assert {t for s, t in to if s == "a_sub_undecorated"} == {"a_slow_run"}
+    assert ("a_alone_by_returned", "a_fast_run", "on a_fast") in calls  # `Faster.run` too, not `exact`
+    assert {("a_called_by_self", "a_called_cb"), ("a_by_other", "a_called_cb")} <= to
+    assert {("a_by_reclassed", "a_only_only"), ("a_by_reclassed", "a_slow_run")} <= to  # `only` by its name
+    assert ("a_proxy_by_proxy", "a_slow_run") in to and ("a_proxy_by_proxy", "a_proxy_run") not in to
+    assert ("a_quick_by_either_class", "a_fast_run", "on a_fast") in calls  # `Faster.run` too, not `on a_quick`
+    assert {c for s, _, c in calls if s == "a_leaf_p"} == {"property", "on a_root"}
+
+
 def test_import_a_dotted_module_then_call_through_it(tmp_path: Path):
     """T-0096: `import pkg.a` binds `pkg`; `pkg.a.f()` goes through the package to its submodule, at the top of a
     file and in a function, and the file imports `pkg.a` as well as `pkg`. A name the package binds itself, by a
