@@ -214,6 +214,8 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `contribute`); found by grepping once the hold passed. When a name
   held is also a string literal or a dict key of the graph, the hook could
   name `graphe search` beside `explain`.
+  Since T-0178 the hook holds no grep, so the literal is found all the same;
+  its hints cost (T-0188), so one more waits for a measure.
 
 - **Windows Defender at times rescans a host's sources: 10 to 16 s a build.**
   (Django, sample host, 2026-11-29, T-0111) In 4 of 27 timed builds, the
@@ -362,20 +364,12 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   a message generated at build time, absent from the repository, so
   `getValue()`'s type is unread and the send still goes by name to
   `ProtoAny.unpack` (3 pairs, 8 sites, unchanged).
-- **A C# send qualified by a library's class is ambiguous among the
-  host's methods of its name.** (efcore, sample host, 2026-12-08, T-0146)
-  xUnit's `Assert.Equal` (36359 lines) gives 35855 `ambiguous` sites among
-  efcore's 7 `Equal` methods, though efcore declares no `Assert`: a
-  qualifier that names no class of the host does not tell the send is a
-  library's. Found by counting `unattributed` and grep. When a capitalized
-  qualifier names no host class, field or property, the site could be
-  `external`; C#'s PascalCase properties are the risk to measure.
-- **A C# `using` alias is not followed.** (Newtonsoft.Json, sample host,
-  2026-12-08, T-0146) 310 of its files write `using Assert =
-  Newtonsoft.Json.Tests.XUnitAssert;`: `Assert.AreEqual` (9445 sites) stays
-  `ambiguous` among `XUnitAssert`, `CollectionAssert` and `StringAssert`
-  instead of `XUnitAssert.AreEqual`. Reading a file's `using X = Y;` as
-  Python's `import Y as X` is read would link them.
+- **A C# `C.M()` on a class of the host goes by `M` alone.** (T-0197's
+  measure, 2026-12-27) Taking `C` as the class, as Java's and Rust's sends do
+  (T-0080), gains 5060 `calls` more on efcore, 3338 on Newtonsoft.Json, 1697 on
+  protobuf, and loses none; but `C` is a property at times, of another type on
+  protobuf (`Value.GetHashCode()`, `pair.Value.Clone()`, among 58 such pairs).
+  T-0198 reads the members a send sees (`csharp.py`'s `seen`): to use them.
 - **A Kotlin file with a soft keyword used as a name is skipped whole.** [T-0142]
   (protobuf, sample host, 2026-11-19, T-0038) `tree-sitter-kotlin` 1.1.0
   does not read a soft keyword used as a name (`by = "foo"`, the "evil
@@ -391,32 +385,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `context(c: CodeGenContext)` before a `fun`, and its `$$"""` strings
   among them), okio 5 of 327, moshi 2 of 99 (`public sealed class
   JsonReader : Closeable`, its first error); each build names them.
-- **A Kotlin file the grammar misreads without an error loses its
-  definitions, and nothing says so.** (ktor, sample host, 2026-12-24, T-0141)
-  `WebRtc.kt` has no node but its file: `tree-sitter-kotlin` 1.1.0 reads
-  an `annotation class` without a body, a comment, then
-  `public object WebRtc { .. }` as one expression, no error node, so the
-  file is not among the skipped. Found by reading the tree of a missed
-  site's target. A file whose top level holds an expression (no script has
-  the suffix `.kt`) could be named as skipped, as one that does not parse.
-- **A Java file with an annotated varargs is skipped whole.** (guava,
-  sample host, 2026-12-08, T-0146) `tree-sitter-java` does not read a type
-  annotation before `...` (`@Nullable Object @Nullable ... args`): 13 of
-  guava's 3254 Java files are skipped and named at each build, among them
-  `Preconditions.java`, `Strings.java` and `Objects.java`. Being `tolerant`
-  would keep them; or erasing the annotation before `...`, as C's
-  attributes are (`unread`).
-- **A Rust bare call is linked to a method, which it never reaches.**
-  (libsignal and protobuf, sample hosts, 2026-12-08, T-0148) Reading the
-  links T-0148 gained: a closure parameter `context()` went to its `impl`'s
-  `context` (libsignal's `Result.with_context`), 1 of 452 sites; T-0148's
-  first version also sent std's `drop(x)` to a file's `impl Drop`'s `drop`
-  (2) and a closure `run(..)` to the file's `Event.run` (3), which a single
-  candidate still does by the name alone. Rust is not `apart` (PHP's: a
-  bare call to a function only) because a `fn` nested in a method is
-  captured as the `impl`'s method, and a bare call reaches it (17 right
-  links of the 452). Capturing a nested `fn` as `@local` (Swift's, T-0104),
-  then making Rust `apart`, would leave the methods to the sends.
 - **The skill reaches Claude Code alone, and only for the questions it names.**
   [T-0077] (graphe, the user's request, 2026-11-27) Widen when the skill is used, and
   ship it to the other agents (Codex, Cursor, Copilot, Gemini CLI): today a
@@ -540,7 +508,12 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   wrongly left out: a review found 10 such cases, 9 fixed. Left: the
   receivers' types, a class held in a value, a registry, `super().m()`
   run in a subclass of several classes.
-- **A Rust name behind a cycle of globs is unknown.** (libsignal, sample
+
+## Settled
+
+Settled by tickets (2026-12-27):
+
+- **A Rust name behind a cycle of globs is unknown.** [T-0200] (libsignal, sample
   host, 2026-12-19, T-0184) T-0184 was to detach libsignal's 12 `impl`s
   for `uuid::Uuid` from its FFI `struct Uuid`; it detached 2. The 10 of
   `rust/bridge/shared/types/src/{ffi,jni,node}/convert.rs` stay joined:
@@ -551,7 +524,82 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Reading a glob that cycles back as bringing nothing (a name in the cycle
   is found where it is declared) would settle them, and the calls behind
   such globs too: to measure on tokio's benchmark and on bevy's globs.
-- **A module constant's readers are none of its callers.** (graphe,
+  Settled by T-0200 (2026-12-27): the globs are walked, each module once, so
+  the answer is the same from any module of the cycle. The 10 `impl`s left the
+  FFI `Uuid`; `calls` gained on bevy 2380, libsignal 149, tokio 88, bevy's
+  build 4.5% longer (14.55 -> 15.2 s).
+- **A Rust bare call is linked to a method, which it never reaches.** [T-0199]
+  (libsignal and protobuf, sample hosts, 2026-12-08, T-0148) Reading the
+  links T-0148 gained: a closure parameter `context()` went to its `impl`'s
+  `context` (libsignal's `Result.with_context`), 1 of 452 sites; T-0148's
+  first version also sent std's `drop(x)` to a file's `impl Drop`'s `drop`
+  (2) and a closure `run(..)` to the file's `Event.run` (3), which a single
+  candidate still does by the name alone. Rust is not `apart` (PHP's: a
+  bare call to a function only) because a `fn` nested in a method is
+  captured as the `impl`'s method, and a bare call reaches it (17 right
+  links of the 452). Capturing a nested `fn` as `@local` (Swift's, T-0104),
+  then making Rust `apart`, would leave the methods to the sends.
+  Settled by T-0199 (2026-12-27): a nested `fn` is a function, `@local`, and a
+  bare call reaches functions only; the Rust reader tells a parameter or a
+  closure called `external`. Not `apart`: a send still reaches a function, as
+  an `impl dyn Reflect`'s methods are functions to the graph (bevy lost 200
+  right links otherwise). Each `calls` lost on the six hosts was read: a
+  closure, a parameter, `cfg!`'s `any(..)`, a library's function, but tokio's 7
+  `test!(.., set_broadcast(true))`, a send its macro writes.
+- **A C# send qualified by a library's class is ambiguous among the
+  host's methods of its name.** [T-0198] (efcore, sample host, 2026-12-08, T-0146)
+  xUnit's `Assert.Equal` (36359 lines) gives 35855 `ambiguous` sites among
+  efcore's 7 `Equal` methods, though efcore declares no `Assert`: a
+  qualifier that names no class of the host does not tell the send is a
+  library's. Found by counting `unattributed` and grep. When a capitalized
+  qualifier names no host class, field or property, the site could be
+  `external`; C#'s PascalCase properties are the risk to measure.
+  Measured (2026-12-27): of efcore's 108863 sends on one capitalised name, 1660
+  name nothing the host declares; some member of the host is named `Assert`
+  (68021 sends), so the name must be looked for from the send's own class.
+  Settled by T-0198 (2026-12-27): `external` on efcore 61028 sends, 56211 of
+  them `Assert`'s, Newtonsoft.Json 1394, protobuf 3184; 40 of 40 drawn on each
+  a library's; 3488 `calls` lost over the C# hosts, all by name to a namesake.
+  Left to the name: a class with a base outside the host, a file misread (7%
+  of efcore's have an error).
+- **A C# `using` alias is not followed.** [T-0197] (Newtonsoft.Json, sample host,
+  2026-12-08, T-0146) 310 of its files write `using Assert =
+  Newtonsoft.Json.Tests.XUnitAssert;`: `Assert.AreEqual` (9445 sites) stays
+  `ambiguous` among `XUnitAssert`, `CollectionAssert` and `StringAssert`
+  instead of `XUnitAssert.AreEqual`. Reading a file's `using X = Y;` as
+  Python's `import Y as X` is read would link them.
+  Settled by T-0197 (2026-12-27): 2330 `calls` gained on Newtonsoft.Json, all
+  to `XUnitAssert`, 36 on efcore, none lost; 4 false `references` gone.
+- **A Kotlin file the grammar misreads without an error loses its
+  definitions, and nothing says so.** [T-0196] (ktor, sample host, 2026-12-24, T-0141)
+  `WebRtc.kt` has no node but its file: `tree-sitter-kotlin` 1.1.0 reads
+  an `annotation class` without a body, a comment, then
+  `public object WebRtc { .. }` as one expression, no error node, so the
+  file is not among the skipped. Found by reading the tree of a missed
+  site's target. A file whose top level holds an expression (no script has
+  the suffix `.kt`) could be named as skipped, as one that does not parse.
+  Measured (2026-12-27): 21 files hold a declaration in such an expression (ktor
+  11, moshi 6, protobuf 3, okio 1); blanking `annotation` before `class` leaves 9.
+  Settled by T-0196 (2026-12-27): the cause is not `annotation class` but two
+  annotations or more over a top-level declaration, which the grammar takes at
+  times for an expression. No `.kt` has one there: its annotations but the last
+  are blanked and the file parsed again. All 21 files keep their definitions;
+  none of the 94 that do not parse has this cause (T-0142's grammar).
+
+- **A Java file with an annotated varargs is skipped whole.** [T-0195] (guava,
+  sample host, 2026-12-08, T-0146) `tree-sitter-java` does not read a type
+  annotation before `...` (`@Nullable Object @Nullable ... args`): 13 of
+  guava's 3254 Java files are skipped and named at each build, among them
+  `Preconditions.java`, `Strings.java` and `Objects.java`. Being `tolerant`
+  would keep them; or erasing the annotation before `...`, as C's
+  attributes are (`unread`).
+  Settled by T-0195 (2026-12-27): the annotation is blanked before the file is
+  parsed, by the generic reader and by the Java reader's own parse. No file of
+  guava is skipped; 335 nodes, 4974 `calls` more, recall 94% -> 100%, the 7
+  other Java and Kotlin hosts identical. Left: an annotation on another line
+  than its `...`, or with nested brackets.
+
+- **A module constant's readers are none of its callers.** [T-0194] (graphe,
   2026-12-19, T-0184) Turning `rust.contribute` from a `functools.partial`
   into a function, I needed what relied on a reader being a partial. The
   hook said `SUFFIXES` (`src/graphe/readers.py`) and `Language.apart` had
@@ -561,10 +609,13 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `isinstance(.*partial)`. A read of a module-level name imported from the
   host (`from graphe.readers import SUFFIXES`), linked as a `references`
   to its definition, would have shown both readers before the edit.
-
-## Settled
-
-Settled by tickets (2026-12-27):
+  Settled by T-0194 (2026-12-27) for the constants: the core read them by the
+  bare name in their own module and by `alias.NAME`, not after `from m import
+  NAME`. The Python reader now resolves such a name and the core draws the
+  link; `explain SUFFIXES` names `assemble`. Read from the text first, 6 of 40
+  links drawn on Django were false (a parameter `connection`, `settings` in a
+  docstring); resolved, none of 40. Left: `Language.apart`, a field whose
+  reads in `generic.py` the reader does not link, `Language.unread`'s linked.
 
 - **A nested function and a top-level one whose names join alike share an id: one of them is lost.** [T-0193] (graphe, 2026-12-24)
   For T-0190, `graphe explain run_one` gave only the tests' local `run_one`, and

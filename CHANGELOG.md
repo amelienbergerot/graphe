@@ -4,6 +4,28 @@ One entry per release, newest first. graphe follows [SemVer](https://semver.org)
 
 A release that changes `contribute(project)`, `Project`, the shape of the nodes and links, or another field of `graphe/graphe.json` carries a **Contract** section: what breaks, and how to adapt an extension or a tool that reads the file. Such a release is at least a minor bump in `0.x` (never a patch), a major from `1.0`.
 
+## Unreleased
+
+`explain` and `callers` of a Python constant or module variable list its readers in other modules (T-0194): `NAME` after `from m import NAME` is a `reads` link, renamed, relative or through a package's re-export too, and `m.NAME = x` a `writes`, where it was a `reads`. The Python reader resolves the name, so a parameter, a local or a string of that name is none (a few scopes are not read: its `shortcut:`). On Django, 4552 `reads` gained (40 drawn at random and read by hand, all right), 52 `writes`, 33 of them `reads` until then; 488 links by the name alone become sure, 8 the reverse, words of a string or a docstring for most; no other relation moves. The build takes 3.6% longer, 33.1 -> 34.3 s warm.
+
+A Java file with an annotated varargs, `@Nullable Object @Nullable ... args`, is read (T-0195): the grammar does not know the form, and the file was skipped whole. On guava, the 13 files so skipped, `Preconditions.java`, `Strings.java` and `EqualsTester.java` among them, bring 335 nodes and 4974 `calls`; the accuracy benchmark's recall goes from 94% to 100% (53/53), its precision stays 100%. The seven other Java and Kotlin sample hosts are identical.
+
+A Kotlin declaration under two annotations or more keeps its node (T-0196): the grammar reads some as an expression, without an error, and the file lost them silently, ktor's `WebRtc` with its 50 members among them. 21 files get theirs back on ktor, moshi, protobuf and okio. On ktor, 118 `calls`, 103 `references` and 28 `overrides` gained, 22 `calls` and 9 `references` lost; the accuracy benchmark's recall goes from 92% to 94% (49/52), its precision stays 100%.
+
+A C# `using X = A.B.C;` is followed (T-0197), `global using` for the whole host: in its file, `X.m()` is `C.m()`, `new X()` and a base `X` are `C`'s; an alias of a type outside the host makes its sends `external` and gives no reference to a namesake. On Newtonsoft.Json, `Assert.AreEqual` is `XUnitAssert.AreEqual`: 2330 `calls` gained, none lost; efcore gains 36. Four `references` to a namesake are gone.
+
+A C# send on a library's class, `Assert.Equal(..)`, is `external` when no class of the host has that name and no field, property, parameter or local the send can see does (T-0198), instead of linked, or `ambiguous`, by the method's name alone. On efcore 61028 sends settled and 3437 false `calls` gone (`Assert.NotNull` to the host's `Check.NotNull`), 29 on Newtonsoft.Json, 15 on Scrutor, 7 on protobuf.
+
+A Rust bare call `f()` goes to a function only, never to a method, and to none of the host when `f` is a parameter, a closure or a `match` arm's binding (T-0199): it is `external`. A `match` arm's guard and an `if let`'s value are read before the names they bind. Gained and lost `calls`: bevy 235 and 109, tokio 15 and 16, libsignal none and 22, anyhow and flatbuffers none and 5; the accuracy scores on tokio are unchanged (precision 100%, recall 93%). Lost too: 7 of tokio's `test!(broadcast, set_broadcast(true))`, sends its macro writes.
+
+A Rust name behind a cycle of globs is found (T-0200): a module and its child that glob each other (`use super::*;`, `pub use child::*;`), and a module that re-exports its namesake by a whole path (`pub use crate::fs::read::read;`). `calls` gained and lost: bevy 2380 and 85, libsignal 149 and 10, tokio 88 and 11, flatbuffers 6 and 1, anyhow 4 and 0, the gained sure. The lost were to a namesake of the right one, but one, bevy's `Affine3::from_transpose()`. An `impl` for a library's type behind such a glob (`impl Tr for uuid::Uuid`) no longer joins the host's `Uuid`. The accuracy scores on tokio are unchanged.
+
+### Contract
+
+A Rust `fn` in a method's body is the function `f`, no longer the method `C.f` of its `impl` (T-0199): its id drops the class, `.._interest_mio_add` -> `.._mio_add` (tokio 10 nodes, libsignal 26, bevy 43, protobuf 3).
+
+The id of a Kotlin class nested in such a declaration takes its name (T-0196): ktor's `BundlePolicy` is `WebRtc.BundlePolicy`, 59 ids in 4 of its files.
+
 ## 0.14.0
 
 `callers` of a Python method lists the calls that reach it through a base's (T-0191): a method `overrides` each method of its name in its class's bases, a concrete one too, and a call to an overridden method says the class it is sent on, so only the overrides it may run take it. `super().m()`, `Base.m(self)`, `Base().m()` and a sister class's `self.m()` do not; a receiver not known for sure may run any. On Django, the functions of `django/` a test reaches go from 3314 to 4118 of 9559 (+24%), `calls` unchanged; of 40 (caller, override) pairs drawn among the 1997 gained and read by hand, 37 can happen (13 of 40 without the receiver's class).

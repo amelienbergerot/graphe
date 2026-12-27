@@ -31,6 +31,10 @@ T-0191: a method `overrides` each method of its name in its class's bases, a
 concrete one too, so `callers` lists the calls sent to the base. The context of a
 call to an overridden method says which overrides it may run: `on C`, `C`'s and its
 subclasses', `C` the receiver's class (its id); `exact`, none (`_receiver`).
+
+T-0194: `NAME` after `from m import NAME`, and `m.NAME`, use the variable or constant
+of the host's module `m`, through the modules that re-export it (`_imported_use`). The
+core draws the variables' nodes, so it draws these links (`reads`, `writes`) too.
 """
 
 from __future__ import annotations
@@ -248,6 +252,10 @@ class Reader:
         self._memo: dict = {}
         self._in_progress: set = set()
         self._overridden: set[str] = set()  # T-0191: the methods a subclass's overrides
+        # T-0194: file -> (the file and the name of another module's variable it uses, the relation, the line), for the
+        # core, which draws the variables' nodes and takes this off the file's
+        self._imported_uses: dict[str, list[list]] = defaultdict(list)
+        self._variable_names = {name for m in self.modules.values() for name in (*m.variables, *m.imports)}
         self._emit()
 
     def _make_ids_unique(self) -> None:
@@ -863,6 +871,7 @@ class Reader:
     def _emit(self) -> None:
         for m in self.modules.values():
             self._node(m.id, Path(m.rel).name, "file", m.rel, 1, m.name)
+            self.nodes[-1]["imported_uses"] = self._imported_uses[m.rel]
             for local, imp in m.imports.items():
                 target = self._module(imp[1])
                 if imp[0] == "symbol":  # `from pkg import a`: the submodule `pkg.a`, or the package
@@ -935,6 +944,7 @@ class Reader:
                 self._types(n.annotation, who, f, m)
                 stack.extend((x, who) for x in (n.value, n.target) if x is not None)
                 continue
+            self._imported_use(n, f, m)
             if isinstance(n, ast.Call):
                 called.add(id(n.func))
                 self._call(n, who, f, m)
@@ -963,6 +973,55 @@ class Reader:
             self._link(who, t[1].id, "references", m.rel, n.lineno, context=context or on)
         elif t and t[0] == "class" and t[1].id != who:
             self._link(who, t[1].id, "references", m.rel, n.lineno, context=context)
+
+    def _imported_use(self, n: ast.AST, f: Function | None, m: Module) -> None:
+        """T-0194: `NAME`, imported from its module, or `module.NAME`: a use of the host's module variable it is.
+        shortcut: a name the function binds anywhere but by an import, a comprehension's too, is no use in all of it; a
+        class's body, and the methods of a class in a function, do not see such a binding; a name the module assigns
+        too (`except ImportError: NAME = None`) and `import *` are not followed; `NAME.append(x)` is a read. To read the
+        scopes as Python does if a host's readers suffer."""
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
+            scope = self._scope(n.id, f)
+            if scope is None and n.id in m.variables:
+                return
+            imp = scope.locals[n.id][0][0] if scope and scope.locals[n.id][0][1] == "import" else \
+                m.imports.get(n.id, ("",))
+            found = self._variable(self._module(imp[1]), imp[2]) if imp[0] == "symbol" else None
+            root = n
+        elif isinstance(n, ast.Attribute) and n.attr in self._variable_names:
+            t = self.type_of(n.value, f, m)
+            found = self._variable(t[1], n.attr) if t and t[0] == "module" else None
+            root = n.value
+            while isinstance(root, ast.Attribute):
+                root = root.value
+        else:
+            return
+        if found and not (isinstance(root, ast.Name) and self._rebinds(root.id, f)):
+            relation = "reads" if isinstance(n.ctx, ast.Load) else "writes"
+            self._imported_uses[m.rel].append([*found, relation, n.lineno])
+
+    def _rebinds(self, name: str, f: Function | None) -> bool:
+        """Whether the closest function that binds `name` does so otherwise than by an import."""
+        while f is not None:
+            sources = f.locals.get(name, ())
+            bound = self._bindings(f.node)[name]
+            if sources or bound:
+                return any(s[1] != "import" for s in sources) or bound > len(sources)
+            f = f.parent
+        return False
+
+    def _variable(self, m: Module | None, name: str) -> tuple[str, str] | None:
+        """(file, name) of the variable that `name` is in a module, through those that re-export it."""
+        seen = set()
+        while m is not None and m not in seen and name not in m.functions and name not in m.classes:
+            if name in m.variables:
+                return m.rel, name
+            seen.add(m)
+            imp = m.imports.get(name, ("",))
+            if imp[0] != "symbol":
+                return None
+            m, name = self._module(imp[1]), imp[2]
+        return None
 
     def _property(self, n: ast.Attribute, who: str, f: Function | None, m: Module) -> None:
         """Reading a property is calling its function."""
@@ -1011,6 +1070,7 @@ class Reader:
                                                    for a in ast.walk(annotation)):
                     continue
                 self._reference(n, who, f, m, context="type")
+                self._imported_use(n, f, m)
 
     def _call(self, call: ast.Call, who: str, f: Function | None, m: Module) -> None:
         func = call.func
@@ -1123,7 +1183,7 @@ class Reader:
         return self._built(sources[0][0], sources[0][2], m)
 
     def _bindings(self, node: ast.AST) -> Counter:
-        """How many times a function or a module binds each name, its parameters and imports included."""
+        """How many times a function or a module binds each name, its parameters, imports and patterns included."""
         def names():
             for n in self._own_nodes(node):
                 if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load):
@@ -1132,6 +1192,10 @@ class Reader:
                     yield n.arg
                 elif isinstance(n, ast.alias):
                     yield n.asname or n.name
+                elif isinstance(n, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and n.name:
+                    yield n.name
+                elif isinstance(n, ast.MatchMapping) and n.rest:
+                    yield n.rest
         return self._guard(("bindings", id(node)), lambda: Counter(names()))
 
     @staticmethod

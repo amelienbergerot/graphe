@@ -85,6 +85,10 @@ class Language(NamedTuple):
     # `_`s, read as itself
     renamed: re.Pattern[bytes] | None = None
     apart: bool = False  # a call is linked to a function only, a send to a method only (PHP)
+    # T-0199: a function directly in such a node (a `block`) of a function or a method is a function of its own and
+    # `@local`, no member, and a call is linked to a function only (Rust); a send to either, as an `impl dyn T`'s or an
+    # `impl Tr for f32`'s methods are functions, the type no class
+    nested: str | None = None
     folded: bool = False  # its function, method and class names are linked whatever their case (PHP, T-0145)
     # a method by `@receiver` in another file than its class is that class's member (C++'s `T::f`, Swift's
     # `extension T`; not Kotlin's `fun T.f()`), contained by it too (T-0130)
@@ -185,7 +189,10 @@ def _arguments(node: tree_sitter.Node) -> int | None:
         lambdas += sum("lambda" in c.type for c in outer.named_children)
     return len(arguments) + lambdas
 USES = ("call", "send", "reference")
-SCOPES = ("package", "import")  # T-0140: a file's package and imports, uses of no owner that link nothing
+# T-0140: a file's package and imports, uses of no owner that link nothing; T-0197: an `alias` too (C#'s `using X = Y;`),
+# and, for the C# reader (T-0198), a class opened (`static`), the name a `member` declares (with its owner), and a base
+# no class of the host's (`foreign`)
+SCOPES = ("package", "import", "alias", "static", "member", "foreign")
 # T-0092: a language's files are read over 8 processes from 4 MB, as their parse weighs more than their count. On an
 # idle machine, a host of a language's first k files, the split off then on (medians of five to seven): 8 workers
 # started from the build's process cost about 0.55 s; Go broke even between 2.94 and 4.58 MB (800 and 1200 of gitea's
@@ -254,16 +261,16 @@ RUST = Language("rust", {".rs": (tree_sitter.Language(tree_sitter_rust.language(
     "as_pin_mut", "builder", "take", "encode", "send", "is_some", "spawn", "block_on", "lock", "join", "to_vec",
     "try_from", "try_into", "parse", "split", "chain", "filter", "fold", "find", "zip", "copied", "cloned", "flatten",
     "unwrap_or", "unwrap_or_default", "unwrap_or_else", "map_err", "context", "with_context", "run", "call", "poll",
-    "checked_add", "checked_sub"}),
+    "checked_add", "checked_sub", "first", "fill"}),
     # Grammar 0.24.2 rejects a lifetime first in a trait object (`dyn 's + FnOnce(..)`): 1 of libsignal's 612 files,
     # read all the same (T-0040). shortcut: a Rust file that does not parse is not named on stderr; to name it if a
     # host's garbage shows.
     tolerant=True,
     # T-0112: a macro's arguments are parsed again as the value of a `let` (a `[..]` an array, a `{..}` a block);
-    # `quote!` and its kin hold code to generate, no call of their function. shortcut: a hand-kept list; to extend
+    # `quote!` and its kin hold code to generate, no call of their function, `cfg!` a condition (`any(unix, test)`). shortcut: a hand-kept list; to extend
     # when a host's code-generating macro gives calls that are no one's.
-    wrapped=(b"fn __graphe__() { let _ = ", b"; }"), templates=frozenset({"quote", "parse_quote", "quote_spanned"}),
-    places=frozenset({"source_file", "declaration_list"}))
+    wrapped=(b"fn __graphe__() { let _ = ", b"; }"), templates=frozenset({"quote", "parse_quote", "quote_spanned", "cfg"}),
+    places=frozenset({"source_file", "declaration_list"}), nested="block")
 
 # A method without a body, abstract or an interface's, is `@abstract` (T-0081), a native one none (its body is in C or
 # Rust, libsignal's JNI); a constructor is the method `C.C`. An anonymous class's body (T-0103) is a `@class` named by
@@ -319,7 +326,11 @@ JAVA = Language("java", {".java": (tree_sitter.Language(tree_sitter_java.languag
     "hasArray", "arrayOffset", "slice", "replace", "push", "emptySet", "empty", "loadClass", "getPackage",
     "entrySet", "values", "iterator", "charAt", "substring", "indexOf", "trim", "split", "compareTo", "getClass",
     "isPresent", "orElse", "ifPresent", "println", "print", "write", "read", "flush", "start", "join", "getMessage",
-    "intValue", "longValue", "parseInt", "asList", "sort", "copyOf", "max", "min"}))
+    "intValue", "longValue", "parseInt", "asList", "sort", "copyOf", "max", "min"}),
+    # T-0195: the grammar (0.23.5) does not read an annotation before `...` (`@Nullable Object @Nullable ... args`):
+    # guava's `Preconditions.java` and 12 others were skipped whole. shortcut: one on another line than its `...`, or
+    # with brackets in its arguments, keeps the file skipped; to widen if a host's file is.
+    erased=re.compile(rb"@[\w.]+(?:\([^()\n]*\))?(?=[ \t]*\.\.\.)"))
 
 
 # C# (T-0035): the upstream `tags.scm` captures only `x.M()`, the bare `F()` is ours. A type is named by its last name,
@@ -353,8 +364,18 @@ CSHARP_QUERY = f"""
 (invocation_expression function: (member_access_expression name: {_CS_NAME})) @send
 (invocation_expression function: (conditional_access_expression (member_binding_expression name: {_CS_NAME}))) @send
 (object_creation_expression type: {_CS_TYPE}) @reference
-(base_list {_CS_TYPE}) @reference
-(primary_constructor_base_type type: {_CS_TYPE}) @reference
+(base_list {_CS_TYPE}) @reference @base
+(primary_constructor_base_type type: {_CS_TYPE}) @reference @base
+[(namespace_declaration name: (_) @name @package) (file_scoped_namespace_declaration name: (_) @name @package)]
+(using_directive name: (identifier) (_) @name) @alias
+(using_directive "static" (_) @name) @static
+([(variable_declarator name: (identifier) @name) (property_declaration name: (identifier) @name)
+  (event_declaration name: (identifier) @name) (parameter name: (identifier) @name) (implicit_parameter) @name
+  (type_parameter name: (identifier) @name) (foreach_statement left: (identifier) @name)
+  (declaration_pattern name: (identifier) @name) (declaration_expression name: (identifier) @name)
+  (tuple_pattern name: (identifier) @name) (catch_declaration name: (identifier) @name)
+  (from_clause name: (identifier) @name) (let_clause . (identifier) @name)
+  (join_clause (identifier) @name) (join_into_clause (identifier) @name) (query_expression (identifier) @name)] @member (#match? @name "^[A-Z]"))
 """
 
 CSHARP = Language("csharp", {".cs": (tree_sitter.Language(tree_sitter_c_sharp.language()), CSHARP_QUERY)},
@@ -642,12 +663,13 @@ KOTLIN = Language("kotlin", {".kt": (tree_sitter.Language(tree_sitter_kotlin.lan
     # `ExtendableMessageExtensions.kt` and its lite twin were skipped whole (T-0109). The comma is erased, as C#'s `#if`
     # lines are; outside type arguments and parameters `,` is never followed by `>`, but in a string or a comment.
     # shortcut: a comment between the comma and `>` (`T : Any, // c`) keeps the file skipped; to skip comments in the
-    # pattern if a host's file is.
-    erased=re.compile(rb",(?=\s*>)"))
+    # pattern if a host's file is. T-0196: `annotation class A` without a body, two in a row, is read as an expression,
+    # `annotation` a name; the keyword is erased, `annotation class` a `class` like another here.
+    erased=re.compile(rb",(?=\s*>)|\bannotation(?=[ \t]+class\b)"))
 
 # Java and Kotlin are one family (T-0042), as C and C++: a Kotlin call to its host's Java is linked, and the reverse.
-# Each file keeps its grammar and query; the common names are both lists, the erasure Kotlin's (T-0109: Java has no
-# `,` before `>`, its files unchanged). Not `tolerant`, as each was. shortcut: Java's
+# Each file keeps its grammar and query; the common names are both lists, the erasures too: Java has no `,` before `>`
+# (T-0109), Kotlin no annotation before `...` (T-0195), so neither changes the other's files. Not `tolerant`, as each was. shortcut: Java's
 # `start`, `of` and `remove` silence 16 of libsignal's Kotlin sends to its own; out, Java's `List.of` would be linked to
 # Kotlin's `BadgeVisibility.of` (35 sends) and 501 of protobuf's sends made ambiguous; to give each grammar its own list
 # if a host's Kotlin loses more. Kotlin's standard types are no reference (T-0108, by its imports since T-0140; a
@@ -656,7 +678,8 @@ KOTLIN = Language("kotlin", {".kt": (tree_sitter.Language(tree_sitter_kotlin.lan
 # no longer to a Kotlin namesake; protobuf's `container.getValue().unpack()`, on a generated message, still is, T-0139).
 # Both languages have a reader of their own over this entry (`graphe/java.py`, T-0180; `graphe/kotlin.py`, T-0141),
 # which settles a call before the name decides.
-JVM = Language("java", {**JAVA.grammars, **KOTLIN.grammars}, JAVA.common | KOTLIN.common, erased=KOTLIN.erased)
+JVM = Language("java", {**JAVA.grammars, **KOTLIN.grammars}, JAVA.common | KOTLIN.common,
+               erased=re.compile(JAVA.erased.pattern + b"|" + KOTLIN.erased.pattern))
 
 
 # C and C++ (T-0034): the upstream `tags.scm` capture no call. A query pattern sees direct children only, so the
@@ -809,6 +832,28 @@ def _free(root: tree_sitter.Node, grammar: tree_sitter.Language, text: str) -> l
     return free
 
 
+def parsed(parser: tree_sitter.Parser, source: bytes) -> tuple[bytes, tree_sitter.Node]:
+    """T-0196: a file's tree and the source it is of. Kotlin's grammar (1.1.0) reads some top-level declarations under
+    two annotations or more as an expression, with no error, and the file loses them: no `.kt` has an expression there,
+    so such a one's annotations but the last are blanked, their lines kept, and the file parsed again."""
+    while True:
+        root = parser.parse(source).root_node
+        extra = []
+        for node in root.named_children:
+            annotations = []
+            while node.type == "annotated_expression":  # Kotlin's alone
+                annotations += [c for c in node.named_children if c.type == "annotation"]
+                node = node.named_children[-1]
+            # `@Suppress ("x")`: the annotation's own arguments, the declaration after it well read
+            if annotations and node.type not in ("annotation", "parenthesized_expression"):
+                extra += annotations[:-1] or annotations
+        if not extra:
+            return source, root
+        for a in extra:
+            source = source[:a.start_byte] + re.sub(rb"[^\n]", b" ", source[a.start_byte:a.end_byte]) \
+                + source[a.end_byte:]
+
+
 def read(language: Language, file: str, source: bytes) -> tuple[list[Definition], list[Use], bool]:
     """A file's definitions and uses, each use with its owner, and whether it is generated (`_generated`). Raises
     SyntaxError if the file does not parse and the language is not `tolerant`."""
@@ -819,7 +864,7 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
     if language.renamed:
         source = language.renamed.sub(lambda m: re.sub(rb"\S", b"_", m[0]), source)
     parser = tree_sitter.Parser(grammar)
-    root = parser.parse(source).root_node
+    source, root = parsed(parser, source)
     if root.has_error and language.unread:
         before, after = language.wrapped
         source = language.unread.sub(
@@ -913,6 +958,15 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
         if suite is not None:
             name = f"{suite.text.decode('utf-8', 'replace')}.{name}"
         if role in SCOPES:  # its path, and the name an import gives: its alias, its last name, or `*` (a `;` may follow)
+            if role == "alias":  # the name it gives, what it names; one for every file by its qualifier, `global`
+                given = re.fullmatch(r"\s*(global\s)?.*?(\w+)\s*=\s*", source[start:name_node.start_byte].decode(
+                    "utf-8", "replace"), re.S)
+                uses.append(Use(role, given[2], line, None, re.sub(r"\s+|^global::|<.*", "", name),
+                                "global" if given[1] else None))
+                continue
+            if role == "member":
+                uses.append(Use(role, name, line, stack[-1][1] if stack else None, name))
+                continue
             rest = source[name_node.end_byte:end].decode("utf-8", "replace")
             alias = re.search(r"\bas\s+(\w+)", rest)
             uses.append(Use(role, "*" if "*" in rest else alias[1] if alias else name.rsplit(".", 1)[-1],
@@ -940,6 +994,9 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
         # the class's own `Outer.Inner.m`; to capture the receiver's whole path if a host's `explain` needs them together.
         cls = receiver.text.decode("utf-8", "replace") if receiver is not None else \
             next((d.name for _, d in reversed(stack) if d.kind == "class"), None)
+        if language.nested and role == "function" and stack and stack[-1][1].kind != "class" \
+                and node.parent is not None and node.parent.type == language.nested:
+            cls, local = None, True
         if role in ("class", "abstract"):
             name = f"{cls}.{name}" if cls else name
         elif role != "action":  # an action is named as it is, in no class
@@ -1074,6 +1131,40 @@ def _seen(uses: list[Use], named_in: dict[str, set[str]], paths: set[str]) -> di
     return kept
 
 
+def _renamed(uses: list[Use], shared: dict[str, str], paths: set[str]) -> list[Use]:
+    """T-0197: a file's uses, what it names by an alias (C#'s `using X = A.B.C;`, `shared` the host's `global` ones)
+    named `C`: a send `X.m()`, a reference `X`. When no class of the host is `A.B.C`, or ends so (`using X = C;` in its
+    namespace), it is a library's: the send is `outside`, the reference dropped. An alias of a namespace is seen in
+    `X::C` and `X.C` only, which their last name links.
+    shortcut: a file's classes are in its first namespace, so an alias of a second one's class is taken for a
+    library's, and of two aliases of one name (an `#if` and its `#else`) the last counts; to read each if a host's do.
+    shortcut: only an alias qualifies its send, any other `C.m()` going by `m` alone: `C` may be a property
+    (`Value.GetHashCode()`); to link it to `C.m` once the members a send sees are read (BACKLOG.md)."""
+    aliases = shared | {u.name: u.text for u in uses if u.kind == "alias"}
+    if not aliases:
+        return uses
+    host = {a: any(p == path or p.endswith("." + path) for p in paths) for a, path in aliases.items()}
+    kept = []
+    for u in uses:
+        if u.kind == "reference":  # its text runs from its base list or its `new`: `:B,X`, `newX`, not `newpb::X`
+            name = None if u.text.removesuffix(u.name).endswith(("::", ".")) else u.name
+        else:
+            name = u.text.partition(".")[0]
+            name = name if u.text == f"{name}.{u.name}"[:TEXT] else None  # not `x.X.m()`, `f()`
+        if name in aliases:
+            path = aliases[name].rsplit(".", 1)[-1]
+            if u.kind == "send":
+                u = u._replace(qualifier=path) if host[name] else u._replace(kind="outside")
+            elif host[name]:
+                u = u._replace(name=path)
+            elif u.heir:
+                u = u._replace(kind="foreign", name=aliases[name])
+            else:
+                continue
+        kept.append(u)
+    return kept
+
+
 def contribute(language: Language, project, resolve=None, reader=None) -> dict:
     """The contribution of one language (docs/contribution.md): only its own definitions are linked. A host without
     its files contributes nothing, not even an empty coverage. `resolve`, a dedicated reader's (the Java reader's,
@@ -1180,6 +1271,9 @@ def contribute(language: Language, project, resolve=None, reader=None) -> dict:
             if d.kind == "class" and not d.outside:
                 named_in[package].add(d.name.rsplit(".", 1)[-1])
                 paths.add(f"{package}.{d.name}" if package else d.name)
+    shared = {u.name: u.text for *_, uses, _ in read_files for u in uses if u.kind == "alias" and u.qualifier}
+    if any(u.kind == "alias" for *_, uses, _ in read_files for u in uses):
+        read_files = [(*f[:4], _renamed(f[4], shared, paths), f[5]) for f in read_files]
     also: dict[str, list[str]] = defaultdict(list)  # a class's id -> the `file:Lline` of each extension it joined
     seen, written = {}, {}  # a file -> its uses as linked by name (`_seen`), as written
     for rel, fid, definitions, own, uses, overloaded in read_files:
@@ -1285,6 +1379,9 @@ def contribute(language: Language, project, resolve=None, reader=None) -> dict:
                 continue
             if u.kind in SCOPES:
                 continue
+            if u.kind == "outside":  # T-0197
+                sites.append({"verdict": "external", "file": rel, "line": u.line, "name": u.name, "text": u.text})
+                continue
             settled = settle(rel, u) if settle else None
             if settled is None and rel in seen and (u := seen[rel].get(u)) is None:
                 continue  # a reference to no class of the host the file sees (T-0140)
@@ -1308,6 +1405,8 @@ def contribute(language: Language, project, resolve=None, reader=None) -> dict:
             elif u.kind != "reference":
                 if language.apart:
                     ours = [t for t in ours if (t in functions) == (u.kind == "call")]
+                elif language.nested and u.kind == "call":
+                    ours = [t for t in ours if t in functions]
                 if u.kind == "send":
                     ours = [t for t in ours if t not in local_ids]
                 ours = [t for t in ours if t not in local_ids or file_of[t] == rel]  # T-0152: a local, from its file
@@ -1315,9 +1414,6 @@ def contribute(language: Language, project, resolve=None, reader=None) -> dict:
                 # T-0148: a bare call prefers its caller's class (a method's, a gtest test's suite, a class's own body),
                 # then its caller's file's functions and the methods of its class or of a class enclosing it, each when
                 # it leaves one. It runs before T-0081's tie below, so it may move a call T-0081 linked to a declaration.
-                # shortcut: its class's methods by name, a Rust `impl`'s too, though a Rust bare call reaches no
-                # method (a closure parameter `context()`); to tell the methods a bare call can reach if a host's
-                # suffer.
                 if u.kind == "call":
                     caller_cls = caller_class(u.owner)
                     ours = [t for t in ours if caller_cls and member_of.get(t) == caller_cls] or ours

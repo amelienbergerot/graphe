@@ -9,7 +9,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from graphe import generic, go, godot, js, kotlin, python, rust
+from graphe import csharp, generic, go, godot, js, kotlin, python, rust
 from graphe import root as graphe_root
 from graphe.root import ROOT
 
@@ -22,7 +22,7 @@ READERS = {"python": python.contribute, "godot": godot.contribute, "js": js.cont
            "rust": rust.contribute,
            "java": kotlin.contribute,
            "c": functools.partial(generic.contribute, generic.C),
-           "csharp": functools.partial(generic.contribute, generic.CSHARP),
+           "csharp": functools.partial(generic.contribute, generic.CSHARP, resolve=csharp.resolve),
            "ruby": functools.partial(generic.contribute, generic.RUBY),
            "swift": functools.partial(generic.contribute, generic.SWIFT),
            "php": functools.partial(generic.contribute, generic.PHP)}

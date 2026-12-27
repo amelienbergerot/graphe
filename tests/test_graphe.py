@@ -684,6 +684,101 @@ def test_an_import_alias_finds_its_module_by_its_import_name(tmp_path: Path):
     assert "autre_reglages_seuil" not in g["src_pkg_jeu_lire"]
 
 
+def test_a_constant_imported_by_its_name_is_read(tmp_path: Path):
+    """T-0194: `from m import NAME`, then `NAME`, reads m's constant: several names, in brackets over lines, renamed,
+    relative, in a function, through a package's re-export; a keyword argument, a string, a parameter or a local (an
+    `except`'s, a `case`'s) of that name is no read."""
+    import networkx as nx
+
+    sources = {"src/pkg/__init__.py": "from .reglages import SEUIL\n",
+               "src/pkg/reglages.py": "SEUIL = 1\nPLAFOND = 2\nPLANCHER = 3\nmode = 4\n",
+               "src/pkg/sub/__init__.py": "",
+               "src/pkg/sub/jeu.py": textwrap.dedent("""\
+                   from pkg import (  # the package's (its re-export)
+                       reglages,
+                       SEUIL,
+                   )
+                   from ..reglages import PLAFOND as HAUT, PLANCHER, mode
+
+
+                   def seuil():
+                       return SEUIL
+
+
+                   def haut():
+                       return HAUT
+
+
+                   def plancher():
+                       return [PLANCHER]
+
+
+                   def module():
+                       return reglages.PLANCHER
+
+
+                   def nomme():
+                       return dict(mode=1)
+
+
+                   def masque():
+                       mode = 2
+                       return mode
+
+
+                   def recu(mode):
+                       return mode, "SEUIL"
+
+
+                   def local():
+                       from pkg import SEUIL as BAS
+                       return BAS
+
+
+                   def regle():
+                       reglages.mode = 5
+
+
+                   def annote():
+                       v: reglages.PLAFOND = 1
+                       return v
+
+
+                   def rattrape():
+                       try:
+                           return 1
+                       except ValueError as SEUIL:
+                           return SEUIL
+
+
+                   def filtre(x):
+                       match x:
+                           case [SEUIL, *HAUT]:
+                               return SEUIL, HAUT
+
+
+                   def module_recu(reglages):
+                       return reglages.PLANCHER
+                   """),
+               "autre/reglages.py": "SEUIL = 2\nPLAFOND = 2\nPLANCHER = 2\n"}
+    for rel, text in sources.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    read = python.Reader([tmp_path / rel for rel in sources], root=tmp_path)
+    g = nx.DiGraph()
+    for n in read.nodes:
+        g.add_node(n["id"], **n)
+    _enrich(g, tmp_path)
+    r = "src_pkg_reglages_"
+    assert {(s.removeprefix("src_pkg_sub_jeu_"), relation, t.removeprefix(r)) for s, t, d in g.edges(data=True)
+            for relation in d["relations"] & {"reads", "writes"}} \
+        == {("seuil", "reads", "seuil"), ("haut", "reads", "plafond"), ("plancher", "reads", "plancher"),
+            ("module", "reads", "plancher"), ("local", "reads", "seuil"), ("regle", "writes", "mode"),
+            ("annote", "reads", "plafond")}
+    assert not any("imported_uses" in d for _, d in g.nodes(data=True))
+    assert all(g[s][t]["confidence"] == "EXTRACTED" for s, t in g.edges())
+
+
 def test_a_name_defined_once_is_read_from_another_file_after_a_chain(tmp_path: Path):
     """`x.NAME`, NAME a module variable defined once in the host, reads it (INFERRED), after `a.b.` too; T-0091 tries
     `elsewhere` only on the lines where a word after `x.` is such a name."""

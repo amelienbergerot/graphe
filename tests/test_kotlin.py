@@ -1304,3 +1304,58 @@ def test_a_kotlin_declaration_s_node_and_what_overrides_it(tmp_path: Path):
     assert names == {"Loader.load", "Loader.old", "Loader.handler", "Loader.strict", "Store.save"}
     assert not [n for n in kotlin["nodes"] if "hash" in n["name"]]
     assert [t for _, t in _links(kotlin, "overrides")] == ["s_store_java_abstract_store_save"]
+
+
+def test_a_declaration_under_two_annotations_is_read(tmp_path: Path):
+    """T-0196: the grammar (1.1.0) reads some declarations under two annotations or more as an expression, without an
+    error: ktor's `WebRtc.kt` (an `annotation class` first), `OidcConfig.kt`, moshi's `KotlinExtensionsTest.kt`. Their
+    definitions and calls are there, at their lines, in both readers' parses."""
+    kotlin = _read(tmp_path, {
+        "a/Rtc.kt": """\
+            package a
+
+            @RequiresOptIn(message = "x")
+            @MustBeDocumented
+            public annotation class Marker
+
+            /** The object. */
+            public object Rtc {
+                fun connect() {}
+            }
+
+            @Suppress("unused")
+            @Marker
+            public fun Rtc.start() {
+                connect()
+            }
+
+            @Marker
+            @Deprecated("x")
+            public class Config {
+                internal var size: Int = 1
+                fun check() {
+                    Rtc.start()
+                }
+            }
+            """,
+        "b/Two.kt": """\
+            package b
+
+            @Marker @Retention(RUNTIME)
+            annotation class One
+
+            @Marker @Retention(RUNTIME)
+            annotation class Two
+
+            @One
+            @Two
+            class Both {
+                fun f() {}
+            }
+            """})
+    lines = {n["name"]: n["source_location"] for n in kotlin["nodes"] if n["kind"] != "file"}
+    assert {n: lines.get(n) for n in ("Marker", "Rtc", "Rtc.connect", "Rtc.start", "Config", "Config.check", "One", "Two",
+                                      "Both", "Both.f")} \
+        == {"Marker": "L5", "Rtc": "L8", "Rtc.connect": "L9", "Rtc.start": "L14", "Config": "L20", "Config.check": "L22",
+            "One": "L4", "Two": "L7", "Both": "L11", "Both.f": "L12"}
+    assert _named(kotlin, "a/Rtc.kt") == {(15, "connect"): "ours", (23, "start"): "ours"}

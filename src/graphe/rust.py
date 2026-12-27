@@ -23,14 +23,19 @@ reader makes them (`generic.RUST`), and, before the name decides, a Rust call se
   the method (`impl Ext for Result<..>`), and so is a send of a name no method of the host bears (mockall's `.once()`
   beside a `fn once`), as a send never reaches a free function.
 
+A parameter or a local called, `f()`, a closure, is `external` (T-0199): no function of the host.
+
 Anything else (a type parameter's value, a trait object's, a closure's parameter, a method a type gets from a derive
 or `Deref`) is left to the generic reader's name, as before.
 shortcut: a type's whole path is resolved, its generic arguments read only for `Option`, `Result`, `Box`, `Arc`, `Rc`
 and `Pin`, which are known by their last name, a host's alias of them too (`io::Result<T>`); to resolve them if a
 host's own `Result` or `Arc` is no wrapper.
+shortcut: a glob whose own path goes through another glob of its cycle is unknown, and a path `T::f()` on a type
+outside the host is `external`, though a trait of the host may give it `f` (bevy's `Affine3::from_transpose()`, glam's
+type); to read them if a host's `callers` miss them.
 shortcut: a binding of a pattern other than `let x`, `let (a, b)` or a parameter (a `match` arm's, a `for`'s, an
-`if let`'s, a closure's) hides its name from where it is bound to the end of its enclosing block, its scope unread;
-to read the patterns' scopes if a host's sends after a `match` suffer.
+`if let`'s, a closure's) has no type, and an `if let`'s hides its name to the end of the enclosing block, past the
+`if`; to read its scope if a host's calls after an `if let` suffer.
 shortcut: `#[path = ".."]`, `#[cfg]` and `macro_rules!` are not read: a module so placed is unknown, two items of a
 name under exclusive `#[cfg]`s are both candidates (a tie settles nothing), an item a macro generates is no name; to
 read them if a host's calls suffer.
@@ -57,7 +62,7 @@ PARSER = tree_sitter.Parser(GRAMMAR)
 EVENTS = tree_sitter.Query(GRAMMAR, """
 [(mod_item) (impl_item) (trait_item) (function_item) (function_signature_item) (closure_expression) (block)
  (let_declaration) (use_declaration) (struct_item) (enum_item) (union_item) (type_item) (call_expression)
- (macro_invocation) (for_expression) (match_arm) (let_condition)] @node
+ (macro_invocation) (match_arm) (let_condition)] @node
 """)
 STD = frozenset({"std", "core", "alloc", "proc_macro", "test"})
 # the prelude's names, and the primitive types a path may start with (`u32::MAX`, `str::from_utf8`)
@@ -231,7 +236,7 @@ def _read(rel: str, source: bytes) -> Read:
                 return "wrap", names[-2], value(arguments[0])  # `Arc::new(x)`
             site = bare(_text(function)) if function.type == "identifier" else path(function) \
                 if function.type == "scoped_identifier" else None
-            return None if site is None or site[0] == "local" else site if site[0] == "fn" else ("call", *site[1:])
+            return None if site is None or site[0] in ("local", "value") else site if site[0] == "fn" else ("call", *site[1:])
         return None
 
     def bare(name: str) -> tuple:
@@ -240,7 +245,7 @@ def _read(rel: str, source: bytes) -> Read:
             return ("local",) if globbed() else ("path", ctx(), (name,))
         if bound[0] == "item":
             return "fn", rel, bound[1]
-        return ("path", ctx(), bound[1]) if bound[0] == "use" else ("local",)
+        return ("path", ctx(), bound[1]) if bound[0] == "use" else ("value",)
 
     def path(node) -> tuple | None:
         names = _segments(_text(node))
@@ -274,7 +279,9 @@ def _read(rel: str, source: bytes) -> Read:
             if n.type == "shorthand_field_identifier" or n.type == "identifier" and not (
                     n.parent is not None and n.parent.child_by_field_name("type") == n):
                 frames[-1][_text(n)] = ("hidden",)
-            stack.extend(c for c in n.named_children if c.type not in ("scoped_identifier", "type_identifier"))
+            # not a `match` arm's guard: `Some(e) if g(e)` binds no `g`
+            stack.extend(c for i, c in enumerate(n.children) if c.is_named and n.field_name_for_child(i) != "condition"
+                         and c.type not in ("scoped_identifier", "type_identifier"))
 
     def use_tree(node, prefix: tuple, out: list) -> None:
         t = node.type
@@ -418,6 +425,8 @@ def _read(rel: str, source: bytes) -> Read:
             frame = {}
             declare(frame, node.named_children, rows)
             frames.append(frame)
+            if node.parent is not None and node.parent.type == "for_expression":
+                hide(node.parent.child_by_field_name("pattern"))
             exits.append(frames.pop)
         elif t == "let_declaration" and frames:
             declared = node.child_by_field_name("type")
@@ -426,8 +435,12 @@ def _read(rel: str, source: bytes) -> Read:
                 else None
             pattern = node.child_by_field_name("pattern")
             exits.append(lambda: bind(pattern, e))  # once its value is read: `let x = x.f();`
-        elif t in ("for_expression", "match_arm", "let_condition"):
+        elif t == "match_arm" and frames:
+            frames.append({})
             hide(node.child_by_field_name("pattern"))
+            exits.append(frames.pop)
+        elif t == "let_condition":  # once its value is read: `if let Some(f) = f(x)`
+            exits.append(lambda: hide(node.child_by_field_name("pattern")))
         elif t == "use_declaration":
             out = []
             use_tree(node.child_by_field_name("argument"), (), out)
@@ -657,24 +670,36 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
             (globs[rel, scope].append(names) if binding == "*" else named[rel, scope][binding].append(names))
 
     resolving = set()
+    cut, unsure = [], []  # the cycles met under the outermost call, the results left unknown under one
 
     def cached(f):
-        """`f` cached, a cycle (or 200 calls deep) unknown: None. A result computed under such a cut is kept too: at
-        worst unknown, never wrong; recomputing it went exponential on libsignal's aliases and bevy's glob re-exports."""
+        """`f` cached, a cycle (or 200 calls deep) unknown: None. A result left unknown under such a cut is kept until
+        the outermost call returns, then forgotten (T-0200): asked first, it may be known. Recomputing it at once went
+        exponential on libsignal's aliases and bevy's glob re-exports."""
         known = {}
 
         def run(*key):
             if key in known:
                 return known[key]
             # shortcut: 200 lookups deep is unknown, a guard against a recursion no host met; raise it if one does
-            if key in resolving or len(resolving) > 200:
+            if (f, key) in resolving or len(resolving) > 200:
+                cut.append(None)
                 return None
-            resolving.add(key)
+            before = len(cut)
+            resolving.add((f, key))
             try:
-                known[key] = f(*key)
+                found = known[key] = f(*key)
             finally:
-                resolving.discard(key)
-            return known[key]
+                resolving.discard((f, key))
+            if resolving:
+                if found is None and len(cut) > before:
+                    unsure.append((known, key))
+            else:
+                for table, asked in unsure:
+                    table.pop(asked, None)
+                unsure.clear()
+                cut.clear()
+            return found
         return run
 
     def merge(results: list) -> tuple | str | None:
@@ -683,25 +708,72 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
         return found or (OUTSIDE if OUTSIDE in results else None if None in results else ())
 
     @cached
-    def lookup(module: tuple, name: str, first: bool):
-        """A name in a module: its items and `use`s, its child module, its globs, then (first in a path) a crate, the
-        prelude: a tuple of items, OUTSIDE, () (none, the module read whole) or None (unknown)."""
+    def explicit(module: tuple, name: str):
+        """A name a module gives itself: its items, its `use`s, its child module. As `lookup`'s."""
         rel, scope = module
-        explicit = [tuple(items[module].get(name, ()))] + [walk(module, names, None) for names in named[module].get(
-            name, ())]
-        if not scope and (c := child(rel, name)) and not any(i[0] == "module" for i in explicit[0]):
-            explicit.append((("module", (c, ())),))
-        if (found := merge(explicit)) != ():
-            return found
-        through = []
-        for names in globs[module]:  # a glob of an enum's variants, or of a crate outside, may bring it: unknown
-            if names[0] == name:  # `use tokio_test::*` brings no `tokio_test`
-                continue
-            r = walk(module, names, None)
-            through.append(lookup(r[0][1], name, False) if isinstance(r, tuple) and len(r) == 1 and
-                           r[0][0] == "module" else () if r == () else None)
-        if (found := merge(through)) != () or not first:
-            return found
+        given = tuple(items[module].get(name, ()))
+        if not scope and (c := child(rel, name)) and not any(i[0] == "module" for i in given):
+            given += (("module", (c, ())),)
+        return merge([given] + [walk(module, names, None, (module, name, given)) for names in named[module].get(
+            name, ())])
+
+    @cached
+    def globbed(module: tuple) -> list:
+        """What each glob of a module names, `(its path's first name, what walk gives)`. A path's first name is the
+        module's own, else one a glob so found brings, else a crate's: two globs never wait for each other."""
+        found, left = [], []
+        for names in globs[module]:
+            if names[0] in ("crate", "self", "super", "Self", ""):
+                found.append((names[0], walk(module, names, None)))
+            elif (own := explicit(module, names[0])) != ():
+                found.append((names[0], follow(own, names[1:])))
+            else:
+                left.append(names)
+        for names in left:
+            brought = through(module, names[0], found[:len(globs[module]) - len(left)])
+            found.append((names[0], follow(or_crate(module, names[0], brought), names[1:])))
+        return found
+
+    def through(module: tuple, name: str, targets: list | None):
+        """A name a module's globs bring, `targets`, from the modules they name and those these glob in turn, each read
+        once: a cycle of globs (T-0200) brings nothing more. As `lookup`'s."""
+        found, seen, todo = [], {module}, [targets]
+        while todo:
+            targets = todo.pop()
+            for first, r in [("", None)] if targets is None else targets:
+                if first == name or r == ():  # `use tokio_test::*` brings no `tokio_test`
+                    continue
+                if not (isinstance(r, tuple) and len(r) == 1 and r[0][0] == "module"):
+                    found.append(None)  # a glob of an enum's variants, or of a crate outside, may bring it: unknown
+                elif r[0][1] not in seen:
+                    seen.add(r[0][1])
+                    if (own := explicit(r[0][1], name)) != ():
+                        found.append(own)
+                    elif globs[r[0][1]]:
+                        todo.append(globbed(r[0][1]))
+        return merge(found)
+
+    @cached
+    def lookup(module: tuple, name: str, first: bool):
+        """A name in a module: its own, its globs', then (first in a path) a crate, the prelude: a tuple of items,
+        OUTSIDE, () (none, the module read whole) or None (unknown)."""
+        found = explicit(module, name)
+        return found if found != () else beyond(module, name, first)
+
+    def beyond(module: tuple, name: str, first: bool = True):
+        """A name a module does not give itself."""
+        found = through(module, name, globbed(module)) if globs[module] else ()
+        return or_crate(module, name, found) if first else found
+
+    def or_crate(module: tuple, name: str, found):
+        """A path's first name, `found` by the globs: a crate's if they bring none, or, when a library's glob may bring
+        any (`use neon::prelude::*`), if `Cargo.toml` names that crate."""
+        crate = crate_of(module[0])
+        known = crate is not None and (name in crate.paths or name in crate.outside)
+        return crated(module[0], name) if found == () or found is None and known else found
+
+    def crated(rel: str, name: str):
+        """A crate's name, or the prelude's, as a file sees it."""
         crate = crate_of(rel)
         if crate is not None and name in crate.paths:  # a dependency on a crate of the host, renamed or not
             found = library_at.get(crate.paths[name])
@@ -714,8 +786,9 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
             return OUTSIDE
         return None
 
-    def walk(module: tuple, names: tuple, impl: tuple | None):
-        """A path from a module: a tuple of items, OUTSIDE or None. `impl` (rel, index) gives `Self`."""
+    def walk(module: tuple, names: tuple, impl: tuple | None, own: tuple = (None, None, ())):
+        """A path from a module: a tuple of items, OUTSIDE or None. `impl` (rel, index) gives `Self`. `own`, for a `use`,
+        is its module, the name it gives and what that is without it: `mod sleep; pub use sleep::sleep;`."""
         first, *rest = names
         if first == "crate":
             found = ((("module", r),) if (r := crate_root(module)) else None)
@@ -730,7 +803,11 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
             first, *rest = rest
             found = lookup((module[0], ("\0",)), first, True)
         else:
-            found = lookup(module, first, True)
+            found = own[2] or beyond(module, first) if first == own[1] else lookup(module, first, True)
+        return follow(found, rest, own)
+
+    def follow(found, rest, own: tuple = (None, None, ())) -> tuple | str | None:
+        """The rest of a path, from what its first name is."""
         for name in rest:
             if not isinstance(found, tuple):
                 return found
@@ -738,6 +815,7 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
             for kind, what, *_ in found:  # a function's ("fn", rel, line) has no member
                 if kind == "module":
                     step.append(parent(what) and (("module", parent(what)),) if name == "super" else
+                                own[2] or beyond(what, name, False) if (what, name) == own[:2] else
                                 lookup(what, name, False))
                 elif kind == "alias":
                     t = evaluate(what)
@@ -929,6 +1007,8 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
         site = reads[rel].sites.get((u.line, u.name, u.text)) if rel in reads and u.kind != "reference" else None
         if site is None or site[0] == "local":
             return None
+        if site[0] == "value":  # T-0199: a parameter or a local called, a closure: no function of the host
+            return [], "external"
         if site[0] == "fn":
             lines = [(site[1], site[2])]
         elif site[0] == "path":
@@ -962,8 +1042,7 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
         return settle
 
     # T-0184: a file's class of a name, when each of its `impl`s of that name is of a type outside the host
-    # (`impl Tr for uuid::Uuid`, `use uuid::Uuid;`). shortcut: one the reader cannot place still joins the host's, as
-    # before (libsignal's 10 in `convert.rs`s behind a cycle of globs, BACKLOG.md); to read such a cycle if joins suffer
+    # (`impl Tr for uuid::Uuid`, `use uuid::Uuid;`). One the reader cannot place still joins the host's.
     extended: dict[tuple[str, str], list[bool]] = defaultdict(list)
     for rel, r in reads.items():
         for index, (*_, written) in enumerate(r.impls):  # by the name written, as the generic reader's class

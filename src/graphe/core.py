@@ -20,8 +20,9 @@ And:
   functions that read it (`reads`) or write it (`writes`) - in its file by
   the name, elsewhere by `X.NAME` when that name exists only once;
 - a class and its fields have their end and their comment;
-- Python: `alias.CONSTANT`, where `alias` is a module imported under that
-  name, reads that module's constant (EXTRACTED);
+- Python: `module.CONSTANT`, and `CONSTANT` imported from its module, read
+  that module's constant (EXTRACTED), and `module.CONSTANT = x` writes it, as
+  the Python reader resolves them (T-0194);
 - a node per document (T-0010): each Markdown file of the host, restricted
   by `[documents] patterns` (graphe.toml). A document whose name starts with
   an identifier (`[documents] identifier`, `T-` and four digits by default)
@@ -51,15 +52,13 @@ from pathlib import Path
 
 import networkx as nx
 
-from graphe import godot, issues, python
+from graphe import godot, issues
 from graphe import root as graphe_root  # `root` is the host's path in this module's signatures
 
 # A declaration (`abstract`, T-0081) has no body, but a line, a comment and tickets it cites, as a body.
 BODIES = {"function", "method", "command", "action", "class", "abstract", "overload"}
 # An extent and a comment, without being a body that owns its lines.
 EXTENDED = BODIES | {"field"}
-PY_ALIAS = re.compile(r"^\s*(?:from\s+([\w.]+)\s+import\s+(\w+)(?:\s+as\s+(\w+))?|import\s+([\w.]+)\s+as\s+(\w+))\s*(?:#.*)?$")
-PY_QUALIFIED = re.compile(r"\b([a-z_]\w*)\.(\w+)\b")
 # T-0010: a document's default identifier (`[documents] identifier`), that of tickets.
 IDENTIFIER = r"\bT-\d{4}\b"
 NAMED = re.compile(r"`([A-Za-z_][\w.]*?)(?:\([^`]*\))?`")  # `f`, `f()`, and `f(a, b)` (T-0024)
@@ -369,17 +368,16 @@ def enrich(graph: nx.DiGraph, root: Path, listed: set[str] | None = None) -> Non
     write = r"\s*(?:[-+*/]?=(?!=)|\.(?:append|extend|clear|pop|update|insert|remove|add|discard|erase)\()"
     uses: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
     strings: dict[str, set[str]] = defaultdict(set)  # body -> its string literals (T-0113)
-    # T-0096: by import name, T-0100: then by path, None when two files bear it; named from the files the reader reads, those that do not
-    # parse included, so that both name a module alike
-    py_files = [p.relative_to(root).as_posix() for p in graphe_root.files(".py", root, listed)]
-    py_modules = python.import_keys(python.import_names(py_files))
+    # T-0194: before the reads by the name alone, a link keeping its first confidence
+    for d in list(graph.nodes.values()):
+        for file, name, relation, i in d.pop("imported_uses", ()):
+            if (n := owners[d["source_file"]].get(i)) and (vid := variables.get(file, {}).get(name)):
+                _add_link(graph, n, vid, relation, f"{d['source_file']}:{i}", "EXTRACTED")
     for rel, lines in file_lines.items():
         local = variables.get(rel, {})
         # GDScript: `Script.CONSTANT`, where Script preloads a script (res://: godot/, godot.GODOT).
         alias = {name: godot.res(target) for name, target in PRELOAD.findall("\n".join(lines))} \
             if rel.endswith(".gd") else {}
-        # Python: `alias.CONSTANT`, alias a module imported under that name.
-        py_alias = _python_aliases(lines, py_modules) if rel.endswith(".py") else {}
         here = re.compile(r"(?<![\w.])(" + "|".join(sorted(map(re.escape, local), key=len, reverse=True)) + r")\b") \
             if local else None
         for i, n in owners.get(rel, {}).items():
@@ -396,20 +394,15 @@ def enrich(graph: nx.DiGraph, root: Path, listed: set[str] | None = None) -> Non
                     vid = variables.get(alias.get(head, ""), {}).get(name)
                     if vid:
                         _add_link(graph, n, vid, "reads", location, "EXTRACTED")
-            elif (py_alias or elsewhere is not None) and "." in line:
-                sure = set()
-                for head, name in set(PY_QUALIFIED.findall(line)) if py_alias else ():
-                    vid = variables.get(py_alias.get(head, ""), {}).get(name)
-                    if vid:
-                        _add_link(graph, n, vid, "reads", location, "EXTRACTED")
-                        sure.add(name)
+            elif elsewhere is not None and "." in line:
                 # T-0091: `elsewhere` tried only where a word after `x.` is one of its names, its alternation slow.
                 found = set(elsewhere.findall(line)) if not unique.keys().isdisjoint(AFTER_DOT.findall(line)) else set()
-                for name in found - sure:
+                for name in found:
                     vid = unique[name]
                     # `examen.graine` in Python does not read a GDScript variable.
                     other = graph.nodes[vid]["source_file"]
-                    if other != rel and Path(other).suffix == Path(rel).suffix:
+                    if other != rel and Path(other).suffix == Path(rel).suffix \
+                            and location not in graph.get_edge_data(n, vid, {}).get("locations", ()):  # T-0194's
                         _add_link(graph, n, vid, "reads", location, "INFERRED")
             # T-0354: values written in one language and read in the other.
             if '"' in line and rel.endswith((".py", ".gd")):
@@ -494,22 +487,6 @@ def _link_values(graph: nx.DiGraph, uses: dict[str, list[tuple[str, str, str]]])
                        name=f'"{v}"', end=int(line))
         for n, location, _ in us:
             _add_link(graph, n, vid, "value", location, "EXTRACTED")
-
-
-def _python_aliases(lines: list[str], modules: dict[str, str | None]) -> dict[str, str]:
-    """The modules imported under a name: name -> file, a module found by its import name (`modules`)."""
-    alias = {}
-    for line in lines:
-        m = PY_ALIAS.match(line)
-        if not m:
-            continue
-        if m.group(1):
-            module, name = f"{m.group(1)}.{m.group(2)}", m.group(3) or m.group(2)
-        else:
-            module, name = m.group(4), m.group(5)
-        if modules.get(module):
-            alias[name] = modules[module]
-    return alias
 
 
 def _documents(root: Path) -> tuple[re.Pattern, list[str] | None]:
