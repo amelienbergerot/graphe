@@ -1847,3 +1847,134 @@ def test_a_csharp_send_on_a_library_s_class_is_external(tmp_path: Path):
     assert outside == {(6, "Assert.Equal"), (16, "Assert.Equal"), (18, "Assert.Equal")}
     assert set(verdicts.values()) == {"external", "ambiguous"}
     assert len(verdicts) == 17
+
+
+def test_a_csharp_send_on_a_class_of_the_host_is_that_class_s_method(tmp_path: Path):
+    """T-0201: `C.M()`, `C` the one class of the host so named and no name the send sees, is `C`'s `M`, a common name
+    too, or the one of its nearest host base; left to the name when `C` is a property (of its type or another), when
+    several classes are `C`, when the send's class has a base outside the host, when `C` has no `M`, and when the send
+    does not reach `C` (a namespace the file does not open, a nested class of another), a library's then."""
+    contribution = READERS["csharp"](Project(tmp_path, {
+        "Lib.cs": """\
+            namespace N;
+            class Tool : ToolBase { public static void Run() { Tool.Run(); Tool.Up(); } public static void Add() { } }
+            class ToolBase : IUp { public static void Up() { } }
+            interface IUp { static void Only() { } }
+            class Heir : Library { public static void Run() { } }
+            class Other { void Run() { } void Up() { } void Only() { } void Add() { } void Split() { } }
+            class Twin { public static void Run() { } }
+            partial class Part { public static void Run() { } }
+            """,
+        "Part.cs": "namespace N;\npartial class Part { public static void Split() { } }\n",
+        "Twin.cs": "namespace O;\nclass Twin { public static void Up() { } }\n",
+        "User.cs": """\
+            namespace N;
+            class User
+            {
+                void A() { Tool.Run(); }
+                void B() { Tool.Add(); }
+                void C() { Tool.Up(); }
+                void D() { Part.Split(); }
+                void E() { Heir.Run(); }
+                void F() { Heir.Up(); }
+                void G() { Tool.Only(); }
+                void H() { Twin.Up(); }
+                void I() { x.Tool.Run(); }
+            }
+            class Colour { Tool Tool { get; } void A() { Tool.Run(); } }
+            class Named { Other Tool { get; } void A() { Tool.Run(); } }
+            class Outside : Library { void A() { Tool.Run(); } }
+            """,
+        "Bridge.cs": "namespace N.Bridge;\nclass Linq { public static void Run() { } class In { public static void Up() { } } "
+                     "void A() { In.Up(); } }\nclass Below { void A() { Tool.Run(); } }\n",
+        "Away.cs": """\
+            using System.Linq;
+            namespace N;
+            class Away { void A() { Linq.Run(); } void B() { In.Up(); } void C() { Shared.Run(); Built.Run(); } }
+            """,
+        "Near.cs": "using N.Bridge;\nnamespace N;\nclass Near { void A() { Linq.Run(); } }\n",
+        "Global.cs": "global using G;\n",
+        "Shared.cs": "namespace G;\nclass Shared { public static void Run() { } }\n",
+        "Built.cs": "namespace B;\nclass Built { public static void Run() { } }\n",
+        "Host.csproj": '<Project><ItemGroup><Using Include="B" /></ItemGroup></Project>\n'}))
+    links = {(e["source"], e["target"]) for e in contribution["links"] if e["relation"] == "calls"}
+    assert links == {("lib_cs_tool_run", "lib_cs_toolbase_up"), ("user_cs_user_a", "lib_cs_tool_run"),
+                     ("user_cs_user_b", "lib_cs_tool_add"), ("user_cs_user_c", "lib_cs_toolbase_up"),
+                     ("user_cs_user_d", "part_cs_part_split"), ("user_cs_user_e", "lib_cs_heir_run"),
+                     ("bridge_cs_linq_a", "bridge_cs_linq_in_up"), ("bridge_cs_below_a", "lib_cs_tool_run"),
+                     ("near_cs_near_a", "bridge_cs_linq_run"), ("away_cs_away_c", "shared_cs_shared_run"),
+                     ("away_cs_away_c", "built_cs_built_run")}
+    left = {s["line"]: s["verdict"] for s in contribution["sites"] if s["file"] == "User.cs" and s["line"] > 8}
+    assert left == dict.fromkeys((9, 10, 11, 12, 14, 15, 16), "ambiguous")
+
+
+def test_a_csharp_send_on_a_class_reaches_a_static_method_by_bases_and_names_its_file_sees(tmp_path: Path):
+    """T-0201: `C.M()` reaches a static `M` only (`Tool.Equals(a, b)` is `object`'s, not the `Equals(object)` `Tool`
+    overrides), a base's where `C`'s own is an instance's; a base is the host's class only where its file sees that
+    class; `global using static` and a project's `Static` `<Using>` open a class to every file, an `Alias` one no
+    namespace; a library's namespace opened inside the file's own hides the classes of the namespaces around it."""
+    contribution = READERS["csharp"](Project(tmp_path, {
+        "Tool.cs": """\
+            namespace N;
+            class Tool : ToolBase
+            {
+                public static void Run() { }
+                public override bool Equals(object o) { return true; }
+                public void Make() { }
+                public static bool Mixed(int a) { return true; }
+                public bool Mixed() { return true; }
+                public static System.Action Act { get; } = null;
+            }
+            class ToolBase { public static void Make(int a) { } }
+            class Seen { public static void Run() { } }
+            class Also { public static void Run() { } }
+            """,
+        "Page.cs": "namespace O;\nclass Page { public static void Run() { } }\n",
+        "Heirs.cs": """\
+            using Lib;
+            namespace N;
+            class Mine : Page { }
+            class Whole : O.Page { }
+            class Other : Lib.Tool { }
+            """,
+        "User.cs": """\
+            namespace N;
+            class User
+            {
+                void A() { Tool.Equals(x, y); }
+                void B() { Tool.Make(1); }
+                void C() { Tool.Mixed(1); }
+                void D() { Tool.Act(); }
+                void E() { Mine.Run(); }
+                void F() { Whole.Run(); }
+                void G() { Other.Run(); }
+                void H() { Seen.Run(); }
+                void I() { Also.Run(); }
+                void J() { Aliased.Run(); }
+            }
+            class Heir : Page { void A() { Tool.Run(); } }
+            """,
+        "Opened.cs": "namespace K;\nclass Opened { static Page Seen; }\nclass Shown { static Page Also; }\n",
+        "Global.cs": "global using static K.Opened;\n",
+        "Aliased.cs": "namespace B;\nclass Aliased { public static void Run() { } }\n",
+        "Inner.cs": """\
+            namespace N.X
+            {
+                using System.Linq;
+                class Inner { void A() { Tool.Run(); } void B() { Near.Run(); } }
+                class Near { public static void Run() { } }
+            }
+            """,
+        "Child.cs": "namespace N.Y\n{\n    using Sub;\n    class Child { void A() { Tool.Run(); Kid.Run(); } }\n}\n",
+        "Kid.cs": "namespace N.Sub;\nclass Kid { public static void Run() { } }\n",
+        "Host.csproj": """\
+            <Project><ItemGroup>
+              <Using Include="K.Shown" Static="true" />
+              <Using Include='B' Alias='Q' />
+            </ItemGroup></Project>
+            """}))
+    links = {(e["source"], e["target"]) for e in contribution["links"] if e["relation"] == "calls"}
+    assert links == {("user_cs_user_b", "tool_cs_toolbase_make"), ("user_cs_user_c", "tool_cs_overload_tool_mixed"),
+                     ("user_cs_user_d", "tool_cs_tool_act"), ("user_cs_user_f", "page_cs_page_run"),
+                     ("inner_cs_inner_b", "inner_cs_near_run"), ("child_cs_child_a", "tool_cs_tool_run"),
+                     ("child_cs_child_a", "kid_cs_kid_run")}
