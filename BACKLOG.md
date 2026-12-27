@@ -508,6 +508,20 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   wrongly left out: a review found 10 such cases, 9 fixed. Left: the
   receivers' types, a class held in a value, a registry, `super().m()`
   run in a subclass of several classes.
+  T-0202 (2026-12-27): sorted on Django, 16425 sends on an attribute of no
+  type bear one of our names: 13954 on an attribute its class does not have
+  (a manager, `_meta`, a descriptor: a framework's link), 1435 through a
+  parameter with no annotation, 324 a subscript (`connections[alias]`), 240
+  an element or an unpacking, 23 a property whose setter hid its getter.
+  Some 1000 more were wrongly `external`: 980 on `self.engine`, set by a
+  decorator's wrapper, 38 on a clone (`self.__class__()`). Read since: the
+  setter, the clone, the wrapper; 1412 `calls` gained, recall 62% to 64%.
+  Left: the parameters (their callers' arguments would tell), the
+  subscripts, `x = property(get_x)` (168 getters read, no receiver typed),
+  `None` first and a class after (`x = None`, then `self.x = C()`; 9 calls),
+  `obj.__class__ = C` (tried: some 20 links, but wrong under an `if`, on an
+  imported object and in a closure), an attribute another object sets
+  (`t.db = F()`, against a wrapper's), star imports.
 
 ## Settled
 

@@ -35,6 +35,9 @@ subclasses', `C` the receiver's class (its id); `exact`, none (`_receiver`).
 T-0194: `NAME` after `from m import NAME`, and `m.NAME`, use the variable or constant
 of the host's module `m`, through the modules that re-export it (`_imported_use`). The
 core draws the variables' nodes, so it draws these links (`reads`, `writes`) too.
+
+T-0202: a property with a setter has its getter's type; `x.__class__()` and `type(x)()` build an object of `x`'s class;
+what the wrapper of a method's decorator sets on `self` is an attribute of the method's class (`_wrapped`).
 """
 
 from __future__ import annotations
@@ -78,6 +81,8 @@ class Function:
     parent: Function | None
     node: ast.FunctionDef | ast.AsyncFunctionDef
     locals: dict[str, list] = field(default_factory=lambda: defaultdict(list))
+    # T-0202: what the wrappers a decorator returns set on their first parameter, as a class's attributes
+    wrapped: dict[str, list] = field(default_factory=lambda: defaultdict(list))
 
     @property
     def decorators(self) -> set[str]:
@@ -255,6 +260,7 @@ class Reader:
         # T-0194: file -> (the file and the name of another module's variable it uses, the relation, the line), for the
         # core, which draws the variables' nodes and takes this off the file's
         self._imported_uses: dict[str, list[list]] = defaultdict(list)
+        self._properties = {f.name for f in self.functions if {"property", "cached_property"} & f.decorators}
         self._variable_names = {name for m in self.modules.values() for name in (*m.variables, *m.imports)}
         self._emit()
 
@@ -347,7 +353,11 @@ class Reader:
                     function.locals[node.name].append((f, "def", function, (node.lineno, None)))
                 if function is None:
                     if cls is not None:
-                        cls.methods[node.name] = f
+                        # T-0202: a property is its getter, not the setter that follows under the same name.
+                        # shortcut: a subclass's `@Base.x.setter` alone still hides `Base.x`'s getter: `x` has no type
+                        # there; to follow it to the base if a host writes many.
+                        if not (node.name in cls.methods and {"setter", "deleter"} & f.decorators):
+                            cls.methods[node.name] = f
                     else:
                         m.functions[node.name] = f
                 self._read_locals(f)
@@ -432,21 +442,27 @@ class Reader:
 
     def _note_attribute(self, f: Function, target: ast.expr, node: ast.stmt) -> None:
         """`self.x = ...` or `self.x: T = ...` in a method: an attribute of
-        the class."""
+        the class; in a wrapper a decorator returns, kept for `_wrapped`."""
         if not (isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name)):
             return
-        method = f
+        method, returned = f, f.parent is not None
         while method.parent is not None:
+            # each function returns the next by its name and nothing else: `tag(func=None)`, which returns `deco` or
+            # `deco(func)`, may hand `deco` the function it marks, not an object
+            values = [n.value for n in self._own_nodes(method.parent.node) if isinstance(n, ast.Return)]
+            returned &= bool(values) and all(isinstance(v, ast.Name) and v.id == method.name for v in values)
             method = method.parent
-        if method.cls is None:
+        if method.cls is None and not returned:
             return
-        first = (method.node.args.posonlyargs + method.node.args.args)[:1]
+        args = (method if method.cls else f).node.args  # `def inner(self): self.x = ..; func(self)` in a decorator
+        first = (args.posonlyargs + args.args)[:1]
         if not first or first[0].arg != target.value.id:
             return
+        attributes = method.cls.attributes if method.cls else method.wrapped
         if isinstance(node, ast.AnnAssign):
-            method.cls.attributes[target.attr].append((node.annotation, "annotation", f))
+            attributes[target.attr].append((node.annotation, "annotation", f))
         else:
-            method.cls.attributes[target.attr].append((node.value, "value", f))
+            attributes[target.attr].append((node.value, "value", f))
 
     @staticmethod
     def _note_iteration(f: Function, target: ast.expr, iterable: ast.expr, location: tuple) -> None:
@@ -587,11 +603,12 @@ class Reader:
     # T-0191: an instance of C known to be of N, a subclass of C, is ("instance", C, N), and ("instance", C, N, True)
     # when it is `self`: a method that returns it returns its receiver's (`clone = self.copy()`, `_result`). N is None
     # when it may be of another class too (`Quiet | Leaf`, `_first`). The links go by C, as before; N tells which
-    # overrides a call may run (`_receiver`).
+    # overrides a call may run (`_receiver`). T-0202: `x.__class__` is ("class", ..) of the same, and called gives the
+    # instance back.
     @staticmethod
     def _plain(t):
         """The type of what is read from an object, a container or a property: no longer the method's `self`."""
-        return t[:2] if t and t[0] == "instance" and t[2:] != (None,) else t
+        return t[:2] if t and t[0] in ("instance", "class") and t[2:] != (None,) else t
 
     @staticmethod
     def _narrow(t) -> Class | None:
@@ -603,8 +620,8 @@ class Reader:
         shortcut: the sources of a variable are not compared (`if c: x = Quiet()`, `else: x = Leaf()`): the closest
         gives its type, as it gives its link; to compare them by branch if a host's callers miss them."""
         t = next((t for t in types if t), None)
-        if t and t[0] == "instance" and any(x and x[0] == "instance" and Reader._narrow(x) is not Reader._narrow(t)
-                                            for x in types):
+        if t and t[0] in ("instance", "class") and any(x and x[0] == t[0] and Reader._narrow(x) is not Reader._narrow(t)
+                                                       for x in types):
             return (*t[:2], None)
         return t
 
@@ -764,9 +781,27 @@ class Reader:
                 t = self._guard(("attribute", bearer.id, name),
                                 lambda p=bearer: self._from_sources(p.attributes[name], None, p.module))
                 return self._plain(t) if t is not None else ("attribute", bearer, name)
+        if instance and not skip and (t := self._guard(("wrapped", c.id, name), lambda: self._wrapped(c, name))):
+            return t
         if external or name.startswith("__"):
             return ("external", name)
         return ("absent", c, name)
+
+    def _wrapped(self, c: Class, name: str):
+        """T-0202: the type of an attribute that no method of a class or of its bases sets, but the decorators of these
+        methods: `self.engine = Engine()` in the wrapper `setup` returns, for `@setup(..)`. None unless all give it one
+        class. `@setup(..)` runs what `setup` returns, so its wrapper is one function deeper than `@setup`'s.
+        shortcut: only a wrapper returned by its name is read, not `return wraps(func)(inner)`, nor a decorator that is a
+        class; to read them if a host's tests are set up so."""
+        types = []
+        for d, m in [(d, b.module) for b in self._mro(c) if isinstance(b, Class) for f in b.methods.values()
+                     if "staticmethod" not in f.decorators for d in f.node.decorator_list]:
+            called = isinstance(d, ast.Call)
+            t = self.type_of(d.func if called else d, None, m)
+            if t and t[0] == "function":
+                types += [self._plain(self._source(source, kind, f, f.module)) for source, kind, f in
+                          t[1].wrapped.get(name, ()) if (f.parent.parent if called else f.parent) is t[1]]
+        return types[0] if types and types[0] and types[0][0] == "instance" and len(set(types)) == 1 else None
 
     def _bearer(self, c: Class, name: str) -> Class | None:
         """The first of the class and its bases that has a method or an attribute of that name."""
@@ -783,8 +818,11 @@ class Reader:
             if sub := self._submodule(t[1], name):  # T-0096: `pkg.a.f()` after `import pkg.a`
                 return ("module", sub)
             return self._from_module(t[1], name) or ("absent", t[1], name)
+        if kind == "instance" and name == "__class__" and not self._bearer(t[1], name):  # a proxy defines its own
+            return ("class", *t[1:])
         if kind in ("instance", "class"):
-            return self._from_class(t[1], name, instance=kind == "instance")
+            found = self._from_class(t[1], name, instance=kind == "instance")
+            return None if found and found[0] == "absent" and self._narrow(t) is None else found
         if kind == "dict":
             if name in TO_ELEMENT:
                 return ("returns", t[2])
@@ -807,9 +845,14 @@ class Reader:
         def compute():
             if f.node.returns is not None:
                 return self._annotation(f.node.returns, f, f.module)
+            # T-0202: `obj = Empty(); obj.__class__ = klass; return obj` may return another class's: N is None
+            reclassed = {ast.unparse(n.value) for n in self._own_nodes(f.node) if isinstance(n, ast.Attribute)
+                         and n.attr == "__class__" and isinstance(n.ctx, ast.Store)}
             for n in self._own_nodes(f.node):
                 if isinstance(n, ast.Return) and n.value is not None:
                     t = self.type_of(n.value, f, f.module)
+                    if t and t[0] == "instance" and reclassed and ast.unparse(n.value) in reclassed:
+                        t = (*t[:2], None)
                     if t is not None:
                         return t
             return None
@@ -822,12 +865,12 @@ class Reader:
         if target is None:
             return None
         if target[0] == "class":
-            return ("instance", target[1])
+            return ("instance", *target[1:])
         if target[0] == "function":
             if target[1].name == "__new__" or target[1].name == "__init__":
                 return None
             t = self._return(target[1])
-            if not (t and t[0] == "instance" and len(t) == 4) or isinstance(call.func, ast.Name):
+            if not (t and t[0] in ("instance", "class") and len(t) == 4) or isinstance(call.func, ast.Name):
                 return t
             if not isinstance(call.func, ast.Attribute):  # `(self.a if c else self.b)()`
                 return t[:2]
@@ -851,6 +894,11 @@ class Reader:
                                                           for a in call.args]), None)
             if target[1] in ("min", "max", "next") and call.args:
                 return self._element(self.type_of(call.args[0], f, m))
+            # the builtin: not what `type("C", ..)` returns, a method nor a parameter of that name
+            if isinstance(call.func, ast.Name) and call.func.id == "type" and len(call.args) == 1 \
+                    and not self._is_local("type", f) and "type" not in m.variables and "type" not in m.imports:
+                t = self.type_of(call.args[0], f, m)
+                return ("class", *t[1:]) if t and t[0] == "instance" else ("external", "type")
             if target[1] in ("cast",) and call.args:
                 return self._annotation(call.args[0], f, m)
             return ("external", target[1])
@@ -968,10 +1016,11 @@ class Reader:
         pool task), or one of our classes named without being called
         (isinstance, an annotation: context « type »)."""
         t = self.type_of(n, f, m)
-        if t and t[0] == "function" and t[1].id != who and "property" not in t[1].decorators:
+        if t and t[0] == "function" and t[1].id != who and (
+                "property" not in t[1].decorators or isinstance(n, ast.Attribute) and self._named(n.value, f, m)):
             on = self._receiver(n, t[1], f, m)
             self._link(who, t[1].id, "references", m.rel, n.lineno, context=context or on)
-        elif t and t[0] == "class" and t[1].id != who:
+        elif t and t[0] == "class" and t[1].id != who and self._final_name(n) != "__class__":  # it names no class
             self._link(who, t[1].id, "references", m.rel, n.lineno, context=context)
 
     def _imported_use(self, n: ast.AST, f: Function | None, m: Module) -> None:
@@ -1025,18 +1074,28 @@ class Reader:
 
     def _property(self, n: ast.Attribute, who: str, f: Function | None, m: Module) -> None:
         """Reading a property is calling its function."""
-        receiver = self.type_of(n.value, f, m)
-        if not receiver or receiver[0] != "instance":
+        if n.attr not in self._properties:
             return
-        for bearer in self._mro(receiver[1]):
+        library = False  # past a base outside the repository, whose own property may run
+        if self._is_super(n.value):
+            bearers = self._mro(cls)[1:] if (cls := self._enclosing_class(f)) else []
+        else:
+            receiver = self.type_of(n.value, f, m)
+            bearers = self._mro(receiver[1]) if receiver and receiver[0] == "instance" else []
+        for bearer in bearers:
             if isinstance(bearer, tuple):
+                library = True
                 continue
             method = bearer.methods.get(n.attr)
             if method is not None:
                 if {"property", "cached_property"} & method.decorators and method.id != who:
                     self._link(who, method.id, "calls", m.rel, n.lineno, context="property")
                     if on := self._receiver(n, method, f, m):  # beside `property`: the graph keeps both contexts
+                        on = f"on {method.cls.id}" if library and self._is_super(n.value) else on
                         self._link(who, method.id, "calls", m.rel, n.lineno, context=on)
+                return
+            if any(isinstance(s[0], ast.Call) and self._final_name(s[0].func) == "property"
+                   for s in bearer.attributes.get(n.attr, ())):  # `x = property(get_x)`: not the getter of a base's `x`
                 return
 
     def _field(self, n: ast.Attribute, who: str, f: Function | None, m: Module, relation: str) -> None:
@@ -1078,9 +1137,9 @@ class Reader:
         site = {"rel": m.rel, "line": call.lineno, "name": name, "expr": ast.unparse(func)[:80]}
         t = self.type_of(func, f, m)
         used = func
+        if isinstance(func, ast.Attribute):
+            self._property(func, who, f, m)  # `self.handler(x)`, `handler` a property: its getter runs first
         if t and t[0] == "instance":  # T-0126: an instance called calls its class's `__call__`
-            if isinstance(func, ast.Attribute):
-                self._property(func, who, f, m)  # `self.handler(x)`, `handler` a property: its getter runs first
             c, used = t[1], ast.Attribute(func, "__call__")
             t = self._from_class(c, "__call__")
             # `__call__ = run` is an attribute, as before; without one, external past a library base, else absent
