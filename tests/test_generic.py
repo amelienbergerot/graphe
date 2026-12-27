@@ -18,7 +18,7 @@ def _read(language, file: str, source: str):
     """The definitions (kind, name, line) and the uses (kind, name, line, owner's name) an agent would see."""
     definitions, uses, _ = generic.read(language, file, textwrap.dedent(source).encode())
     return ({(d.kind, d.name, d.line) for d in definitions},
-            {(u.kind, u.name, u.line, u.owner.name if u.owner else None) for u in uses if u.kind != "member"})
+            {(u.kind, u.name, u.line, u.owner.name if u.owner else None) for u in uses if u.kind not in ("member", "header")})
 
 
 def test_a_rust_file_with_a_lifetime_first_in_a_trait_object_is_read_for_its_valid_part():
@@ -1978,3 +1978,184 @@ def test_a_csharp_send_on_a_class_reaches_a_static_method_by_bases_and_names_its
                      ("user_cs_user_d", "tool_cs_tool_act"), ("user_cs_user_f", "page_cs_page_run"),
                      ("inner_cs_inner_b", "inner_cs_near_run"), ("child_cs_child_a", "tool_cs_tool_run"),
                      ("child_cs_child_a", "kid_cs_kid_run")}
+
+
+def test_a_csharp_base_this_or_bare_call_goes_to_the_nearest_method_of_its_class(tmp_path: Path):
+    """T-0205: `base.M()` goes to the nearest host base's `M`, never to the class's own nor to a sibling's; `this.M()` and
+    a bare `M()` to the class's own first, a bare one then to an outer class's; a partial class is all its files; sure
+    when every base is one class of the host. Left to the name: past a base outside the host, a delegate's or a local
+    function's name, an interface's method, a base's private one, an abstract one."""
+    contribution = READERS["csharp"](Project(tmp_path, {
+        "Top.cs": """\
+            namespace N;
+            public abstract class Top<T> : ITop
+            {
+                public virtual void Run() { }
+                protected void Up(int a) { }
+                protected abstract void Todo();
+                private void Mine() { }
+                protected Action Act { get; }
+                public void Far() { }
+            }
+            public interface ITop { void Only() { } }
+            """,
+        "Mid.cs": "namespace N;\npublic partial class Mid : Top<int>\n{\n    void A() { Part(); this.Part(); }\n}\n",
+        "Mid2.cs": "namespace N;\npartial class Mid { protected void Part() { } protected void Near() { } }\n",
+        "Low.cs": """\
+            namespace N;
+            class Low(int x) : Mid(x)
+            {
+                public override void Run() { base.Run(); }
+                void B() { Run(); }
+                void C() { this.Up(1); }
+                void D() { base.Part(); }
+                void E() { Todo(); }
+                void F() { Mine(); }
+                void G() { Act(); }
+                void H() { this.Only(); }
+                void I(Action Near) { Near(); }
+                void J() { void Near() { } Near(); }
+                void K() { Up(); }
+                class In
+                {
+                    void Own() { }
+                    void L() { Far(); }
+                    void M() { Own(); }
+                    void N() { this.Far(); }
+                }
+            }
+            class Sibling : Mid { public override void Run() { base.Run(); } public void Part() { } void Mine() { } }
+            """,
+        "Out.cs": """\
+            namespace N;
+            class Out : Library
+            {
+                void Own() { }
+                void A() { base.Run(); }
+                void B() { Far(); }
+                void C() { Own(); }
+                class In { void D() { Far(); } }
+            }
+            class Under : Out { void A() { base.Own(); } void B() { Part(); } }
+            class Other { void Todo() { } void Mine() { } void Only() { } void Near() { } void Up() { } void Far() { } }
+            class More { void Todo() { } void Mine() { } void Only() { } void Near() { } }
+            """}))
+    names = {n["id"]: f"{n['source_file'][:-3]}:{n['name']}" for n in contribution["nodes"]}
+    links = {(names[e["source"]], names[e["target"]], e["confidence"]) for e in contribution["links"]
+             if e["relation"] == "calls"}
+    sure = {(s, t) for s, t, c in links if c == "EXTRACTED"}
+    assert sure == {("Mid:Mid.A", "Mid2:Mid.Part"), ("Low:Low.Run", "Top:Top.Run"), ("Low:Low.B", "Low:Low.Run"),
+                    ("Low:Low.C", "Top:Top.Up"), ("Low:Low.D", "Mid2:Mid.Part"), ("Low:Low.In.L", "Top:Top.Far"),
+                    ("Low:Low.In.M", "Low:Low.In.Own"), ("Low:Sibling.Run", "Top:Top.Run")}
+    # by name: a base outside the host may bring an overload; the property's own delegate
+    assert {(s, t) for s, t, c in links if c == "INFERRED"} == {("Out:Out.C", "Out:Out.Own"), ("Low:Low.G", "Top:Top.Act")}
+    verdicts = {s["line"]: s["verdict"] for s in contribution["sites"] if s["file"] == "Low.cs"}
+    assert {line for line, v in verdicts.items() if v == "ambiguous"} == {8, 9, 11, 12, 13, 14, 20}
+
+
+def test_a_csharp_inherited_method_is_told_from_a_namesake_an_overload_and_an_interface_s(tmp_path: Path):
+    """T-0205: what the walk up the bases takes for the call's: not another class's of the base's name (`Foo<T>`, a nested
+    one, one of a namespace not seen, a library's by an alias), not an overload of another count, nor one of two bases'
+    same count, not an explicit implementation, `void I.Run()`, nor a base's private method."""
+    contribution = READERS["csharp"](Project(tmp_path, {
+        "Foo.cs": "namespace N;\nclass Foo { public virtual void Run() { } }\n",
+        "Foo1.cs": "namespace N;\nclass Foo<T> : Foo { public override void Run() { base.Run(); } void A() { Run(); } }\n",
+        "Same.cs": """\
+            namespace N;
+            class Same { protected void Up() { } }
+            class Same<T> : Same
+            {
+                void A() { Up(); }
+            }
+            """,
+        "Two.cs": """\
+            namespace N;
+            class Base { public void Go(int a) { } public void Only(int a) { } private void Hid() { } public void Two(int a) { } }
+            class Heir : Base, I
+            {
+                void Go() { }
+                void I.Only(int a) { Only(a); }
+                void Two(string a) { }
+                void A() { Go(1); }
+                void B() { Go(); }
+                void C() { Hid(); }
+                void D() { Two(1); }
+            }
+            class Holder : Library { class Base { public void Go(int a) { } } class In : Base { void A() { Go(1); } } }
+            class Holder2 { static void Hid() { } class In : Base { void A() { Hid(); } } }
+            class Heir2(int x) : Base2(x, 1), I { void A() { Go(1); } }
+            class Base2(int a, int b) { protected void Go(int a) { } }
+            """,
+        "Alias.cs": "using pb = Lib;\nnamespace N;\nclass Alias : pb::Foo { void A() { Run(); } }\n",
+        "Apart.cs": "using Lib;\nnamespace M { class Apart : Seen { void A() { Run(); } } }\n"
+                    "namespace O { class Seen { public void Run() { } } }\n"}))
+    names = {n["id"]: f"{n['source_file'][:-3]}:{n['name']}" for n in contribution["nodes"]}
+    links = {(names[e["source"]], names[e["target"]], e["confidence"][:3]) for e in contribution["links"]
+             if e["relation"] == "calls"}
+    assert links == {("Foo1:Foo.Run", "Foo:Foo.Run", "EXT"), ("Foo1:Foo.A", "Foo1:Foo.Run", "EXT"),
+                     ("Same:Same.A", "Same:Same.Up", "EXT"), ("Two:Heir.Only", "Two:Base.Only", "EXT"),
+                     ("Two:Heir.A", "Two:Base.Go", "EXT"), ("Two:Heir.B", "Two:Heir.Go", "EXT"),
+                     ("Two:Heir.D", "Two:Heir.Two", "INF"),  # by its name, its class's first, as before
+                     ("Two:Holder.In.A", "Two:Holder.Base.Go", "EXT"), ("Two:Holder2.In.A", "Two:Holder2.Hid", "EXT"),
+                     ("Two:Heir2.A", "Two:Base2.Go", "EXT")}
+
+
+def test_a_csharp_base_is_told_from_a_namesake_and_object_s_methods_are_every_class_s(tmp_path: Path):
+    """T-0205: `Equals(a, b)` may be `object`'s; a base has its type arguments' count, is looked for in the classes
+    around by where they are, not by their names, and through a `using X =`; each part of a partial class has its base,
+    and a base that an `#if` chooses is not told, but where it only adds an interface."""
+    run = "public void Run() { }"
+    contribution = READERS["csharp"](Project(tmp_path, {
+        "Object.cs": """\
+            namespace N;
+            class Key { public bool Equals(string a, string b) => true; bool A(object a) => Equals(a, a); }
+            class Text { public override string ToString() => ""; public bool Equals(Text a) => true; }
+            class Long : Text { string A() => base.ToString(); bool B(object a) => base.Equals(a); }
+            record Pair(int A) { string B() => ToString(); }
+            class Outer { string ToString() => ""; class In { string A() => ToString(); } }
+            """,
+        "Rank.cs": f"namespace N;\nclass Repo {{ {run} }}\nclass Rank : Repo<int> {{ void A() {{ Run(); }} }}\n",
+        "Near.cs": f"namespace N;\nclass Both<T> {{ {run} }}\n",
+        "Far.cs": f"namespace M;\npublic class Both {{ {run} }}\n",
+        "Open.cs": "using M;\nnamespace N;\nclass Open : Both { void A() { Run(); } }\n",
+        "One.cs": f"namespace N1;\nclass Base {{ {run} }}\nclass Test {{ class X : Base {{ void A() {{ Run(); }} }} }}\n",
+        "Two.cs": f"namespace N2;\nclass Test {{ class Base {{ {run} }} }}\n",
+        "Part.cs": f"""\
+            namespace N3;
+            class Root {{ {run} }}
+            partial class Part : IFoo {{ void A() {{ Run(); }} void Go() {{ }} }}
+            partial class Part : Root {{ }}
+            """,
+        "Split.cs": f"namespace N4 {{ class Root {{ {run} }} partial class Split : Root {{ void A() {{ Run(); }} }} }}\n"
+                    "namespace N5 { class Other { } }\n",
+        "Split2.cs": f"namespace N4;\npartial class Split {{ {run} }}\n",
+        "If.cs": f"""\
+            namespace N6;
+            class Base1 {{ {run} }}
+            class Base2 {{ {run} }}
+            #if A
+            class If : Base1
+            #else
+            class If : Base2
+            #endif
+            {{
+                void A() {{ Run(); }}
+            }}
+            class Add : Base1
+            #if A
+                , IAsync
+            #endif
+            {{
+                void A() {{ Run(); }}
+            }}
+            """,
+        "Path.cs": f"class Zero<T> {{ public class Root {{ {run} }} }}\nclass Root {{ {run} }}\n"
+                   "class Path : Zero<int>.Root { void A() { Run(); } }\n",
+        "Alias.cs": "using N;\nusing Repo = Lib.Repo;\nnamespace N7;\nclass Alias : Repo { void A() { Run(); } }\n",
+        "Alias2.cs": "using N;\nusing Repo = M.Both;\nnamespace N8;\nclass Alias2 : Repo { void A() { Run(); } }\n"}))
+    names = {n["id"]: f"{n['source_file'][:-3]}:{n['name']}" for n in contribution["nodes"]}
+    sure = {(names[e["source"]], names[e["target"]]) for e in contribution["links"]
+            if e["relation"] == "calls" and e["confidence"] == "EXTRACTED"}
+    assert sure == {("Object:Long.A", "Object:Text.ToString"), ("Open:Open.A", "Far:Both.Run"),
+                    ("One:Test.X.A", "One:Base.Run"), ("Part:Part.A", "Part:Root.Run"), ("If:Add.A", "If:Base1.Run"),
+                    ("Alias2:Alias2.A", "Far:Both.Run")}
