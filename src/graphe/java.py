@@ -262,6 +262,7 @@ def _read(rel: str, source: bytes) -> Read:
                 if d is not None:
                     scopes[-1][_text(d.child_by_field_name("name"))] = ("outside",)  # an array
 
+    source = generic.JAVA.erased.sub(lambda m: b" " * len(m[0]), source)
     found = tree_sitter.QueryCursor(EVENTS).captures(PARSER.parse(source).root_node).get("node", [])
     pending = []  # the exits of the nodes entered: (their end, an exit), the innermost last
     for node in sorted(found, key=lambda n: (n.start_byte, -n.end_byte)):  # an outer node before an inner one
@@ -386,8 +387,8 @@ def tables(project, files: list) -> Tables:
             if u.kind == "reference" and u.heir and (m := re.match(r"extends|implements", u.text)):
                 written = re.search(r"[\w$.]*$", u.text[m.end():].rsplit(",", 1)[-1])[0]
                 bases.setdefault((rel, u.heir), []).append((written, m[0] == "extends"))
-    # the host's class names, no outside class's: a file's that does not parse too (guava's `Preconditions.java`), and
-    # a Kotlin file's class renamed by `@file:JvmName` (moshi's `MoshiTesting`), its `FooKt` aside (`type_of`)
+    # the host's class names, no outside class's: a file's that does not parse too (guava's `Preconditions.java`, until
+    # T-0195), and a Kotlin file's class renamed by `@file:JvmName` (moshi's `MoshiTesting`), its `FooKt` aside (`type_of`)
     named = {c.whole.rsplit(".", 1)[-1] for c in classes.values() if not c.anonymous} | \
         {p.stem for p in project.files(".java")} | \
         {m[1].decode() for rel, *_ in files if rel.endswith(".kt")

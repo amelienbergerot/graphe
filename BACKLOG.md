@@ -406,13 +406,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   the suffix `.kt`) could be named as skipped, as one that does not parse.
   Measured (2026-12-27): 21 files hold a declaration in such an expression (ktor
   11, moshi 6, protobuf 3, okio 1); blanking `annotation` before `class` leaves 9.
-- **A Java file with an annotated varargs is skipped whole.** [T-0195] (guava,
-  sample host, 2026-12-08, T-0146) `tree-sitter-java` does not read a type
-  annotation before `...` (`@Nullable Object @Nullable ... args`): 13 of
-  guava's 3254 Java files are skipped and named at each build, among them
-  `Preconditions.java`, `Strings.java` and `Objects.java`. Being `tolerant`
-  would keep them; or erasing the annotation before `...`, as C's
-  attributes are (`unread`).
 - **A Rust bare call is linked to a method, which it never reaches.** [T-0199]
   (libsignal and protobuf, sample hosts, 2026-12-08, T-0148) Reading the
   links T-0148 gained: a closure parameter `context()` went to its `impl`'s
@@ -562,6 +555,19 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 ## Settled
 
 Settled by tickets (2026-12-27):
+
+- **A Java file with an annotated varargs is skipped whole.** [T-0195] (guava,
+  sample host, 2026-12-08, T-0146) `tree-sitter-java` does not read a type
+  annotation before `...` (`@Nullable Object @Nullable ... args`): 13 of
+  guava's 3254 Java files are skipped and named at each build, among them
+  `Preconditions.java`, `Strings.java` and `Objects.java`. Being `tolerant`
+  would keep them; or erasing the annotation before `...`, as C's
+  attributes are (`unread`).
+  Settled by T-0195 (2026-12-27): the annotation is blanked before the file is
+  parsed, by the generic reader and by the Java reader's own parse. No file of
+  guava is skipped; 335 nodes, 4974 `calls` more, recall 94% -> 100%, the 7
+  other Java and Kotlin hosts identical. Left: an annotation on another line
+  than its `...`, or with nested brackets.
 
 - **A module constant's readers are none of its callers.** [T-0194] (graphe,
   2026-12-19, T-0184) Turning `rust.contribute` from a `functools.partial`

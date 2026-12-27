@@ -229,14 +229,14 @@ def test_the_java_reader_s_nodes_are_the_generic_reader_s_and_kotlin_reaches_jav
 
 
 def test_a_class_whose_file_does_not_parse_is_no_outside_one(tmp_path: Path):
-    """guava's `Preconditions.java` (an annotated varargs, BACKLOG.md): `Preconditions.check()` from its package is
-    left to the name, as before, never `external`."""
+    """guava's `Preconditions.java` until T-0195 (here an annotated varargs still not read, its `shortcut:`):
+    `Preconditions.check()` from its package is left to the name, never `external`."""
     project = Project(tmp_path, {
         "p/Preconditions.java": """\
             package p;
 
             public class Preconditions {
-                public static void check(@Nullable Object @Nullable ... args) {}
+                public static void check(Object @Size((3)) ... args) {}
             }
             """,
         "p/User.java": """\
@@ -583,3 +583,35 @@ def test_java_s_own_scoping_shadows_what_an_outer_class_or_the_package_declares(
     assert calls.get(("c_child_java_child_t", "c_gone_java_gone_f")) != "EXTRACTED"
     assert ("c_child_java_child_inner_i", "c_child_java_child_tostring") not in calls
     assert _verdicts(java)["c/Child.java:13"] == "external"
+
+
+def test_a_file_with_an_annotated_varargs_is_read(tmp_path: Path):
+    """T-0195: guava's `Preconditions`: the grammar (0.23.5) reads no annotation before `...`; it is blanked, so the
+    file's methods are there, and the types its calls go by (the Java reader's own parse)."""
+    project = Project(tmp_path, {
+        "a/Checks.java": """\
+            package a;
+
+            public class Checks {
+                static String format(String t, @Nullable Object @Nullable ... args) { return t; }
+                static Checks of(Object @a.Size(max = 3) [] x, int @NonNull... rest) { return new Checks(); }
+                Checks and() { return this; }
+            }
+            """,
+        "b/User.java": """\
+            package b;
+
+            import a.Checks;
+
+            class User {
+                void t() {
+                    Checks.format("x");
+                    Checks.of(null).and();
+                }
+            }
+            """})
+    contribution = READERS["java"](project)
+    assert contribution["skipped"] == {}
+    calls = _calls(contribution)
+    assert {t: c for (s, t), c in calls.items() if s == "b_user_java_user_t"} \
+        == {f"a_checks_java_checks_{m}": "EXTRACTED" for m in ("format", "of", "and")}

@@ -319,7 +319,11 @@ JAVA = Language("java", {".java": (tree_sitter.Language(tree_sitter_java.languag
     "hasArray", "arrayOffset", "slice", "replace", "push", "emptySet", "empty", "loadClass", "getPackage",
     "entrySet", "values", "iterator", "charAt", "substring", "indexOf", "trim", "split", "compareTo", "getClass",
     "isPresent", "orElse", "ifPresent", "println", "print", "write", "read", "flush", "start", "join", "getMessage",
-    "intValue", "longValue", "parseInt", "asList", "sort", "copyOf", "max", "min"}))
+    "intValue", "longValue", "parseInt", "asList", "sort", "copyOf", "max", "min"}),
+    # T-0195: the grammar (0.23.5) does not read an annotation before `...` (`@Nullable Object @Nullable ... args`):
+    # guava's `Preconditions.java` and 12 others were skipped whole. shortcut: one on another line than its `...`, or
+    # with brackets in its arguments, keeps the file skipped; to widen if a host's file is.
+    erased=re.compile(rb"@[\w.]+(?:\([^()\n]*\))?(?=[ \t]*\.\.\.)"))
 
 
 # C# (T-0035): the upstream `tags.scm` captures only `x.M()`, the bare `F()` is ours. A type is named by its last name,
@@ -646,8 +650,8 @@ KOTLIN = Language("kotlin", {".kt": (tree_sitter.Language(tree_sitter_kotlin.lan
     erased=re.compile(rb",(?=\s*>)"))
 
 # Java and Kotlin are one family (T-0042), as C and C++: a Kotlin call to its host's Java is linked, and the reverse.
-# Each file keeps its grammar and query; the common names are both lists, the erasure Kotlin's (T-0109: Java has no
-# `,` before `>`, its files unchanged). Not `tolerant`, as each was. shortcut: Java's
+# Each file keeps its grammar and query; the common names are both lists, the erasures too: Java has no `,` before `>`
+# (T-0109), Kotlin no annotation before `...` (T-0195), so neither changes the other's files. Not `tolerant`, as each was. shortcut: Java's
 # `start`, `of` and `remove` silence 16 of libsignal's Kotlin sends to its own; out, Java's `List.of` would be linked to
 # Kotlin's `BadgeVisibility.of` (35 sends) and 501 of protobuf's sends made ambiguous; to give each grammar its own list
 # if a host's Kotlin loses more. Kotlin's standard types are no reference (T-0108, by its imports since T-0140; a
@@ -656,7 +660,8 @@ KOTLIN = Language("kotlin", {".kt": (tree_sitter.Language(tree_sitter_kotlin.lan
 # no longer to a Kotlin namesake; protobuf's `container.getValue().unpack()`, on a generated message, still is, T-0139).
 # Both languages have a reader of their own over this entry (`graphe/java.py`, T-0180; `graphe/kotlin.py`, T-0141),
 # which settles a call before the name decides.
-JVM = Language("java", {**JAVA.grammars, **KOTLIN.grammars}, JAVA.common | KOTLIN.common, erased=KOTLIN.erased)
+JVM = Language("java", {**JAVA.grammars, **KOTLIN.grammars}, JAVA.common | KOTLIN.common,
+               erased=re.compile(JAVA.erased.pattern + b"|" + KOTLIN.erased.pattern))
 
 
 # C and C++ (T-0034): the upstream `tags.scm` capture no call. A query pattern sees direct children only, so the
