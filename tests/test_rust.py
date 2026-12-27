@@ -376,3 +376,50 @@ def test_a_rust_impl_for_another_crates_type_joins_no_host_type(tmp_path: Path):
     assert {s for s, t in contains if t.endswith("_from")} == {"src_a_rs_uuid", "src_b_rs_uuid"}
     assert ("src_ffi_rs_uuid", "src_c_rs_uuid_own") in contains and ("src_ffi_rs_uuid", "src_d_rs_uuid_unplaced") in contains
     assert ("src_ffi_rs_raw", "src_e_rs_raw_inner") in contains
+
+
+def test_a_rust_bare_call_goes_to_a_function_never_a_method_nor_a_closure_s_namesake(tmp_path: Path):
+    """T-0199: tokio's `mio_add`, a `fn` in a method, is a function of its own, `mio_add`, reached from its file only;
+    std's `catch_unwind(..)`, a glob's, is not the method `AtomicWaker.catch_unwind`; a parameter or a closure called is
+    not the host's one function of its name; a `cfg!`'s `any(..)` is no call. A send still reaches an `impl dyn T`'s."""
+    contribution = READERS["rust"](Project(tmp_path, {
+        "Cargo.toml": CARGO.format(name="t", dependencies=""),
+        "src/lib.rs": """\
+            mod other;
+            pub struct Interest;
+            impl Interest {
+                pub fn add(&self) -> u8 {
+                    if true {
+                        fn mio_add() -> u8 { helper() }
+                        return mio_add();
+                    }
+                    0
+                }
+                pub fn catch_unwind(&self) {}
+            }
+            fn helper() -> u8 { 0 }
+            pub trait Tr {}
+            impl dyn Tr { pub fn downcast(&self) {} }
+            """,
+        "src/other.rs": """\
+            use std::panic::*;
+            fn a() { catch_unwind(1); }
+            fn b<T>(x: T) { x.downcast(); }
+            fn c() { mio_add(); }
+            fn d(helper: fn()) { let x = helper(); x.downcast(); }
+            fn e() { let helper = || 1; assert_eq!(helper(), 1); }
+            fn f() -> bool { cfg!(any(unix, test)) }
+            fn any() {}
+            fn g() { match 1 { any => 0, n if any(n) => 1 } }
+            fn h() { for any in any() { any(); } }
+            fn i() { if let Some(any) = any() { any(); } }
+            """}))
+    nodes = {n["id"]: (n["kind"], n["name"]) for n in contribution["nodes"]}
+    assert nodes["src_lib_rs_mio_add"] == ("function", "mio_add")
+    assert "src_lib_rs_interest_mio_add" not in nodes
+    assert set(_calls(contribution)) == {
+        ("src_lib_rs_interest_add", "src_lib_rs_mio_add"), ("src_lib_rs_mio_add", "src_lib_rs_helper"),
+        ("src_other_rs_b", "src_lib_rs_downcast"), ("src_other_rs_d", "src_lib_rs_downcast"),
+        *((f"src_other_rs_{f}", "src_other_rs_any") for f in "ghi")}
+    verdicts = _verdicts(contribution)
+    assert {line for line, v in verdicts.items() if v == "external"} == {f"src/other.rs:{n}" for n in (2, 4, 6)}

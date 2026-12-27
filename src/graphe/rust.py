@@ -23,14 +23,16 @@ reader makes them (`generic.RUST`), and, before the name decides, a Rust call se
   the method (`impl Ext for Result<..>`), and so is a send of a name no method of the host bears (mockall's `.once()`
   beside a `fn once`), as a send never reaches a free function.
 
+A parameter or a local called, `f()`, a closure, is `external` (T-0199): no function of the host.
+
 Anything else (a type parameter's value, a trait object's, a closure's parameter, a method a type gets from a derive
 or `Deref`) is left to the generic reader's name, as before.
 shortcut: a type's whole path is resolved, its generic arguments read only for `Option`, `Result`, `Box`, `Arc`, `Rc`
 and `Pin`, which are known by their last name, a host's alias of them too (`io::Result<T>`); to resolve them if a
 host's own `Result` or `Arc` is no wrapper.
 shortcut: a binding of a pattern other than `let x`, `let (a, b)` or a parameter (a `match` arm's, a `for`'s, an
-`if let`'s, a closure's) hides its name from where it is bound to the end of its enclosing block, its scope unread;
-to read the patterns' scopes if a host's sends after a `match` suffer.
+`if let`'s, a closure's) has no type, and an `if let`'s hides its name to the end of the enclosing block, past the
+`if`; to read its scope if a host's calls after an `if let` suffer.
 shortcut: `#[path = ".."]`, `#[cfg]` and `macro_rules!` are not read: a module so placed is unknown, two items of a
 name under exclusive `#[cfg]`s are both candidates (a tie settles nothing), an item a macro generates is no name; to
 read them if a host's calls suffer.
@@ -57,7 +59,7 @@ PARSER = tree_sitter.Parser(GRAMMAR)
 EVENTS = tree_sitter.Query(GRAMMAR, """
 [(mod_item) (impl_item) (trait_item) (function_item) (function_signature_item) (closure_expression) (block)
  (let_declaration) (use_declaration) (struct_item) (enum_item) (union_item) (type_item) (call_expression)
- (macro_invocation) (for_expression) (match_arm) (let_condition)] @node
+ (macro_invocation) (match_arm) (let_condition)] @node
 """)
 STD = frozenset({"std", "core", "alloc", "proc_macro", "test"})
 # the prelude's names, and the primitive types a path may start with (`u32::MAX`, `str::from_utf8`)
@@ -231,7 +233,7 @@ def _read(rel: str, source: bytes) -> Read:
                 return "wrap", names[-2], value(arguments[0])  # `Arc::new(x)`
             site = bare(_text(function)) if function.type == "identifier" else path(function) \
                 if function.type == "scoped_identifier" else None
-            return None if site is None or site[0] == "local" else site if site[0] == "fn" else ("call", *site[1:])
+            return None if site is None or site[0] in ("local", "value") else site if site[0] == "fn" else ("call", *site[1:])
         return None
 
     def bare(name: str) -> tuple:
@@ -240,7 +242,7 @@ def _read(rel: str, source: bytes) -> Read:
             return ("local",) if globbed() else ("path", ctx(), (name,))
         if bound[0] == "item":
             return "fn", rel, bound[1]
-        return ("path", ctx(), bound[1]) if bound[0] == "use" else ("local",)
+        return ("path", ctx(), bound[1]) if bound[0] == "use" else ("value",)
 
     def path(node) -> tuple | None:
         names = _segments(_text(node))
@@ -274,7 +276,9 @@ def _read(rel: str, source: bytes) -> Read:
             if n.type == "shorthand_field_identifier" or n.type == "identifier" and not (
                     n.parent is not None and n.parent.child_by_field_name("type") == n):
                 frames[-1][_text(n)] = ("hidden",)
-            stack.extend(c for c in n.named_children if c.type not in ("scoped_identifier", "type_identifier"))
+            # not a `match` arm's guard: `Some(e) if g(e)` binds no `g`
+            stack.extend(c for i, c in enumerate(n.children) if c.is_named and n.field_name_for_child(i) != "condition"
+                         and c.type not in ("scoped_identifier", "type_identifier"))
 
     def use_tree(node, prefix: tuple, out: list) -> None:
         t = node.type
@@ -418,6 +422,8 @@ def _read(rel: str, source: bytes) -> Read:
             frame = {}
             declare(frame, node.named_children, rows)
             frames.append(frame)
+            if node.parent is not None and node.parent.type == "for_expression":
+                hide(node.parent.child_by_field_name("pattern"))
             exits.append(frames.pop)
         elif t == "let_declaration" and frames:
             declared = node.child_by_field_name("type")
@@ -426,8 +432,12 @@ def _read(rel: str, source: bytes) -> Read:
                 else None
             pattern = node.child_by_field_name("pattern")
             exits.append(lambda: bind(pattern, e))  # once its value is read: `let x = x.f();`
-        elif t in ("for_expression", "match_arm", "let_condition"):
+        elif t == "match_arm" and frames:
+            frames.append({})
             hide(node.child_by_field_name("pattern"))
+            exits.append(frames.pop)
+        elif t == "let_condition":  # once its value is read: `if let Some(f) = f(x)`
+            exits.append(lambda: hide(node.child_by_field_name("pattern")))
         elif t == "use_declaration":
             out = []
             use_tree(node.child_by_field_name("argument"), (), out)
@@ -929,6 +939,8 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
         site = reads[rel].sites.get((u.line, u.name, u.text)) if rel in reads and u.kind != "reference" else None
         if site is None or site[0] == "local":
             return None
+        if site[0] == "value":  # T-0199: a parameter or a local called, a closure: no function of the host
+            return [], "external"
         if site[0] == "fn":
             lines = [(site[1], site[2])]
         elif site[0] == "path":

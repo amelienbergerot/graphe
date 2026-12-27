@@ -385,17 +385,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `context(c: CodeGenContext)` before a `fun`, and its `$$"""` strings
   among them), okio 5 of 327, moshi 2 of 99 (`public sealed class
   JsonReader : Closeable`, its first error); each build names them.
-- **A Rust bare call is linked to a method, which it never reaches.** [T-0199]
-  (libsignal and protobuf, sample hosts, 2026-12-08, T-0148) Reading the
-  links T-0148 gained: a closure parameter `context()` went to its `impl`'s
-  `context` (libsignal's `Result.with_context`), 1 of 452 sites; T-0148's
-  first version also sent std's `drop(x)` to a file's `impl Drop`'s `drop`
-  (2) and a closure `run(..)` to the file's `Event.run` (3), which a single
-  candidate still does by the name alone. Rust is not `apart` (PHP's: a
-  bare call to a function only) because a `fn` nested in a method is
-  captured as the `impl`'s method, and a bare call reaches it (17 right
-  links of the 452). Capturing a nested `fn` as `@local` (Swift's, T-0104),
-  then making Rust `apart`, would leave the methods to the sends.
 - **The skill reaches Claude Code alone, and only for the questions it names.**
   [T-0077] (graphe, the user's request, 2026-11-27) Widen when the skill is used, and
   ship it to the other agents (Codex, Cursor, Copilot, Gemini CLI): today a
@@ -535,6 +524,24 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 Settled by tickets (2026-12-27):
 
+- **A Rust bare call is linked to a method, which it never reaches.** [T-0199]
+  (libsignal and protobuf, sample hosts, 2026-12-08, T-0148) Reading the
+  links T-0148 gained: a closure parameter `context()` went to its `impl`'s
+  `context` (libsignal's `Result.with_context`), 1 of 452 sites; T-0148's
+  first version also sent std's `drop(x)` to a file's `impl Drop`'s `drop`
+  (2) and a closure `run(..)` to the file's `Event.run` (3), which a single
+  candidate still does by the name alone. Rust is not `apart` (PHP's: a
+  bare call to a function only) because a `fn` nested in a method is
+  captured as the `impl`'s method, and a bare call reaches it (17 right
+  links of the 452). Capturing a nested `fn` as `@local` (Swift's, T-0104),
+  then making Rust `apart`, would leave the methods to the sends.
+  Settled by T-0199 (2026-12-27): a nested `fn` is a function, `@local`, and a
+  bare call reaches functions only; the Rust reader tells a parameter or a
+  closure called `external`. Not `apart`: a send still reaches a function, as
+  an `impl dyn Reflect`'s methods are functions to the graph (bevy lost 200
+  right links otherwise). Each `calls` lost on the six hosts was read: a
+  closure, a parameter, `cfg!`'s `any(..)`, a library's function, but tokio's 7
+  `test!(.., set_broadcast(true))`, a send its macro writes.
 - **A C# send qualified by a library's class is ambiguous among the
   host's methods of its name.** [T-0198] (efcore, sample host, 2026-12-08, T-0146)
   xUnit's `Assert.Equal` (36359 lines) gives 35855 `ambiguous` sites among

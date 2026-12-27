@@ -16,7 +16,11 @@ A C# `using X = A.B.C;` is followed (T-0197), `global using` for the whole host:
 
 A C# send on a library's class, `Assert.Equal(..)`, is `external` when no class of the host has that name and no field, property, parameter or local the send can see does (T-0198), instead of linked, or `ambiguous`, by the method's name alone. On efcore 61028 sends settled and 3437 false `calls` gone (`Assert.NotNull` to the host's `Check.NotNull`), 29 on Newtonsoft.Json, 15 on Scrutor, 7 on protobuf.
 
+A Rust bare call `f()` goes to a function only, never to a method, and to none of the host when `f` is a parameter, a closure or a `match` arm's binding (T-0199): it is `external`. A `match` arm's guard and an `if let`'s value are read before the names they bind. Gained and lost `calls`: bevy 235 and 109, tokio 15 and 16, libsignal none and 22, anyhow and flatbuffers none and 5; the accuracy scores on tokio are unchanged (precision 100%, recall 93%). Lost too: 7 of tokio's `test!(broadcast, set_broadcast(true))`, sends its macro writes.
+
 ### Contract
+
+A Rust `fn` in a method's body is the function `f`, no longer the method `C.f` of its `impl` (T-0199): its id drops the class, `.._interest_mio_add` -> `.._mio_add` (tokio 10 nodes, libsignal 26, bevy 43, protobuf 3).
 
 The id of a Kotlin class nested in such a declaration takes its name (T-0196): ktor's `BundlePolicy` is `WebRtc.BundlePolicy`, 59 ids in 4 of its files.
 

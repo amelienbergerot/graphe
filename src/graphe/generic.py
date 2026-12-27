@@ -85,6 +85,10 @@ class Language(NamedTuple):
     # `_`s, read as itself
     renamed: re.Pattern[bytes] | None = None
     apart: bool = False  # a call is linked to a function only, a send to a method only (PHP)
+    # T-0199: a function directly in such a node (a `block`) of a function or a method is a function of its own and
+    # `@local`, no member, and a call is linked to a function only (Rust); a send to either, as an `impl dyn T`'s or an
+    # `impl Tr for f32`'s methods are functions, the type no class
+    nested: str | None = None
     folded: bool = False  # its function, method and class names are linked whatever their case (PHP, T-0145)
     # a method by `@receiver` in another file than its class is that class's member (C++'s `T::f`, Swift's
     # `extension T`; not Kotlin's `fun T.f()`), contained by it too (T-0130)
@@ -257,16 +261,16 @@ RUST = Language("rust", {".rs": (tree_sitter.Language(tree_sitter_rust.language(
     "as_pin_mut", "builder", "take", "encode", "send", "is_some", "spawn", "block_on", "lock", "join", "to_vec",
     "try_from", "try_into", "parse", "split", "chain", "filter", "fold", "find", "zip", "copied", "cloned", "flatten",
     "unwrap_or", "unwrap_or_default", "unwrap_or_else", "map_err", "context", "with_context", "run", "call", "poll",
-    "checked_add", "checked_sub"}),
+    "checked_add", "checked_sub", "first", "fill"}),
     # Grammar 0.24.2 rejects a lifetime first in a trait object (`dyn 's + FnOnce(..)`): 1 of libsignal's 612 files,
     # read all the same (T-0040). shortcut: a Rust file that does not parse is not named on stderr; to name it if a
     # host's garbage shows.
     tolerant=True,
     # T-0112: a macro's arguments are parsed again as the value of a `let` (a `[..]` an array, a `{..}` a block);
-    # `quote!` and its kin hold code to generate, no call of their function. shortcut: a hand-kept list; to extend
+    # `quote!` and its kin hold code to generate, no call of their function, `cfg!` a condition (`any(unix, test)`). shortcut: a hand-kept list; to extend
     # when a host's code-generating macro gives calls that are no one's.
-    wrapped=(b"fn __graphe__() { let _ = ", b"; }"), templates=frozenset({"quote", "parse_quote", "quote_spanned"}),
-    places=frozenset({"source_file", "declaration_list"}))
+    wrapped=(b"fn __graphe__() { let _ = ", b"; }"), templates=frozenset({"quote", "parse_quote", "quote_spanned", "cfg"}),
+    places=frozenset({"source_file", "declaration_list"}), nested="block")
 
 # A method without a body, abstract or an interface's, is `@abstract` (T-0081), a native one none (its body is in C or
 # Rust, libsignal's JNI); a constructor is the method `C.C`. An anonymous class's body (T-0103) is a `@class` named by
@@ -990,6 +994,9 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
         # the class's own `Outer.Inner.m`; to capture the receiver's whole path if a host's `explain` needs them together.
         cls = receiver.text.decode("utf-8", "replace") if receiver is not None else \
             next((d.name for _, d in reversed(stack) if d.kind == "class"), None)
+        if language.nested and role == "function" and stack and stack[-1][1].kind != "class" \
+                and node.parent is not None and node.parent.type == language.nested:
+            cls, local = None, True
         if role in ("class", "abstract"):
             name = f"{cls}.{name}" if cls else name
         elif role != "action":  # an action is named as it is, in no class
@@ -1398,6 +1405,8 @@ def contribute(language: Language, project, resolve=None, reader=None) -> dict:
             elif u.kind != "reference":
                 if language.apart:
                     ours = [t for t in ours if (t in functions) == (u.kind == "call")]
+                elif language.nested and u.kind == "call":
+                    ours = [t for t in ours if t in functions]
                 if u.kind == "send":
                     ours = [t for t in ours if t not in local_ids]
                 ours = [t for t in ours if t not in local_ids or file_of[t] == rel]  # T-0152: a local, from its file
@@ -1405,9 +1414,6 @@ def contribute(language: Language, project, resolve=None, reader=None) -> dict:
                 # T-0148: a bare call prefers its caller's class (a method's, a gtest test's suite, a class's own body),
                 # then its caller's file's functions and the methods of its class or of a class enclosing it, each when
                 # it leaves one. It runs before T-0081's tie below, so it may move a call T-0081 linked to a declaration.
-                # shortcut: its class's methods by name, a Rust `impl`'s too, though a Rust bare call reaches no
-                # method (a closure parameter `context()`); to tell the methods a bare call can reach if a host's
-                # suffer.
                 if u.kind == "call":
                     caller_cls = caller_class(u.owner)
                     ours = [t for t in ours if caller_cls and member_of.get(t) == caller_cls] or ours
