@@ -10,7 +10,11 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 A query takes a name as the code writes it, `module.name` (T-0192): `graphe explain generic.contribute` answers for `src/graphe/generic.py::contribute`, `django.urls.path` for `django/urls/conf.py`'s, `issues.GetIssueByID` for gitea's `models/issues`. The module is a file or a folder, by the end of its path, and is tried last: a name that found a node finds the same one.
 
+Two Python definitions whose ids join alike are two nodes (T-0193): by case, Django's class `Atomic` and function `atomic`, or by nesting, `run_one` and `run`'s nested `one`. One was lost and its links fell on the other. 14 nodes come back on Django, 5 on graphe itself; Grid Zero and the 10 other sample hosts with Python files are identical. Django's build takes the same time (40.4 s cold, 33 to 34 s warm; the pass 18 ms).
+
 ### Contract
+
+Of two Python definitions that shared an id, the second's now ends in `_2` (T-0193): a function keeps the id before a class, else the first in the file (`django_db_transaction_atomic` stays `atomic`, `Atomic` is `django_db_transaction_atomic_2`). No other id moves. Such an id may now designate the other definition: the function where a tool kept it for the class, and of two functions the first, where the graph showed the last (`django_utils_dateformat_dateformat_d` was `DateFormat.D`, and is `DateFormat.d`).
 
 The Python reader's links gain the relation `overrides`, and a `calls` or `references` link to an overridden method the context `on <class id>` or `exact` (docs/contribution.md). A tool that reads `contexts` as one word meets more than one on some links; an extension that returns neither is read as before.
 

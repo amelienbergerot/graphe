@@ -236,6 +236,8 @@ class Reader:
             if f.parent is None:
                 self.by_name[f.name].append(f)
         self.class_names = {c.name for c in self.classes}
+        self._field_ids: dict[tuple[str, str], str] = {}
+        self._make_ids_unique()
         # T-0026: what holds a nested class, a table rather than a scan of every class per class (Django: 1.7 s)
         self._holders: dict[tuple, str] = {}
         for holder in [*self.classes, *self.functions]:
@@ -247,6 +249,28 @@ class Reader:
         self._in_progress: set = set()
         self._overridden: set[str] = set()  # T-0191: the methods a subclass's overrides
         self._emit()
+
+    def _make_ids_unique(self) -> None:
+        """T-0193: `Atomic` and `atomic`, `run_one` and `run`'s nested `one` have one id, which would merge them: the
+        second takes a number, as in the generic reader. The functions first: they kept the id until then. A name
+        defined again (an `if`, a property's setter) stays one node."""
+        taken: dict[str, tuple[str, str]] = {}
+
+        def unique(base: str, rel: str, qualname: str) -> str:
+            id_, n = base, 2
+            while taken.setdefault(id_, (rel, qualname)) != (rel, qualname):
+                id_, n = f"{base}_{n}", n + 1
+            return id_
+
+        for m in self.modules.values():
+            m.id = unique(m.id, m.rel, "")
+        for f in self.functions:
+            f.id = unique(f.id, f.module.rel, f.qualname)
+        for c in self.classes:
+            joined, c.id = c.id, unique(c.id, c.module.rel, c.qualname)
+            for name in c.fields:  # from the id as joined, as the methods': a class that takes a number moves alone
+                base = f"{joined}_{_id(name)}" + ("_field" if name in c.methods or name in self.class_names else "")
+                self._field_ids[c.id, name] = unique(base, c.module.rel, f"{c.qualname}.{name}")
 
     # ---------- reading the definitions
 
@@ -859,9 +883,9 @@ class Reader:
                 if t and t[0] == "class":
                     self._link(c.id, t[1].id, "inherits", c.module.rel, c.node.lineno)
             for name, line in c.fields.items():
-                self._node(self.field_id(c, name), f"{c.name}.{name}", "field", c.module.rel, line,
+                self._node(self._field_ids[c.id, name], f"{c.name}.{name}", "field", c.module.rel, line,
                            f"{c.qualname}.{name}")
-                self._link(c.id, self.field_id(c, name), "contains", c.module.rel, line)
+                self._link(c.id, self._field_ids[c.id, name], "contains", c.module.rel, line)
         for f in self.functions:
             label = f"{'.' if f.cls else ''}{f.name}()"
             self._node(f.id, label, "method" if f.cls else "function", f.module.rel, f.node.lineno, f.qualname)
@@ -956,10 +980,6 @@ class Reader:
                         self._link(who, method.id, "calls", m.rel, n.lineno, context=on)
                 return
 
-    def field_id(self, c: Class, name: str) -> str:
-        id_ = f"{c.id}_{_id(name)}"
-        return id_ + "_field" if name in c.methods or name in self.class_names else id_
-
     def _field(self, n: ast.Attribute, who: str, f: Function | None, m: Module, relation: str) -> None:
         """`etat.demande`: reading or writing a field of one of our classes,
         when the receiver's type is known - the first bearer in the order of
@@ -971,7 +991,7 @@ class Reader:
             if isinstance(bearer, tuple):
                 return
             if n.attr in bearer.fields:
-                self._link(who, self.field_id(bearer, n.attr), relation, m.rel, n.lineno)
+                self._link(who, self._field_ids[bearer.id, n.attr], relation, m.rel, n.lineno)
                 return
             if n.attr in bearer.methods:
                 return

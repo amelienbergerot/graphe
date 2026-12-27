@@ -329,6 +329,43 @@ def test_an_object_outside_the_repository_does_not_take_our_names(reader):
     assert site["verdict"] == "external"
 
 
+def test_two_definitions_whose_ids_join_alike_are_two_nodes(tmp_path):
+    """T-0193: by case (Django's `Atomic` and `atomic`), by nesting (`run`'s `one` and `run_one`), by a file's name
+    (`_util.py` and `.util.py`): each its node and its own callers. A name defined again stays one node."""
+    (tmp_path / "a.py").write_bytes(textwrap.dedent("""\
+        class Atomic:
+            using: str
+            def enter(self): return self.using
+        def atomic(): return Atomic()
+        def run():
+            def one(): pass
+            one()
+        def run_one(): pass
+        def begin(): atomic()
+        def lone(): run_one()
+        if begin:
+            def twice(): pass
+        else:
+            def twice(): pass
+        """).encode("utf-8"))
+    for name in ("_util.py", ".util.py"):
+        (tmp_path / name).write_bytes(b"def f(): pass\n")
+    # read, then from the cache
+    for _ in range(2):
+        read = python.Reader([tmp_path / name for name in ("a.py", "_util.py", ".util.py")], root=tmp_path,
+                             cache=tmp_path / "cache")
+        ids = {(n["source_file"], n["name"]): n["id"] for n in read.nodes}
+        assert len(set(ids.values())) == len(ids) == 15
+        assert ids["a.py", "atomic"] == "a_atomic" and ids["a.py", "Atomic"] == "a_atomic_2"
+        assert ids["a.py", "Atomic.using"] == "a_atomic_using"
+        links = {(e["source"], e["target"], e["relation"]) for e in read.links}
+        assert {(ids["a.py", s], ids["a.py", t], r) for s, t, r in (
+            ("begin", "atomic", "calls"), ("atomic", "Atomic", "uses"), ("Atomic", "Atomic.enter", "method"),
+            ("Atomic.enter", "Atomic.using", "reads"), ("run", "run.one", "calls"), ("lone", "run_one", "calls"),
+        )} <= links
+        assert (ids["a.py", "lone"], ids["a.py", "run.one"], "calls") not in links
+
+
 def test_find_a_node_by_its_name(reader, monkeypatch):
     import networkx as nx
     g = nx.DiGraph()

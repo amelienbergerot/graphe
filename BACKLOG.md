@@ -10,19 +10,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 ## Open
 
-- **A nested function and a top-level one whose names join alike share an id: one of them is lost.** [T-0193] (graphe, 2026-12-24)
-  For T-0190, `graphe explain run_one` gave only the tests' local `run_one`, and
-  `graphe explain scripts/agent_gain.py::run_one` "no node": `run`'s nested `one`
-  has the id `scripts_agent_gain_run_one`, the one the top-level `run_one`
-  would have, and the graph keeps one node; read by hand with sed instead.
-  An id that keeps the nesting apart from the name (or a suffix on a collision)
-  would have answered.
-  Counted (2026-12-27): case loses more than nesting. Django loses 12
-  definitions of 44187, all by case (`Atomic` under `atomic`, `Task` under
-  `task`), graphe 2 (`Tables` under `tables`, and `run_one`), Grid Zero and
-  protobuf none. The Python reader alone: the generic and Go readers make a
-  taken id unique.
-
 - **Whether the graph makes an agent's work better is not measured.** [T-0156, T-0175]
   (graphe, a review the user passed on, 2026-12-08) README compares one `explain` with
   one grep; `scripts/agent_usage.py` (T-0123) counts how agents consult
@@ -577,7 +564,29 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 ## Settled
 
-Settled by a ticket (2026-12-27):
+Settled by tickets (2026-12-27):
+
+- **A nested function and a top-level one whose names join alike share an id: one of them is lost.** [T-0193] (graphe, 2026-12-24)
+  For T-0190, `graphe explain run_one` gave only the tests' local `run_one`, and
+  `graphe explain scripts/agent_gain.py::run_one` "no node": `run`'s nested `one`
+  has the id `scripts_agent_gain_run_one`, the one the top-level `run_one`
+  would have, and the graph keeps one node; read by hand with sed instead.
+  An id that keeps the nesting apart from the name (or a suffix on a collision)
+  would have answered.
+  Counted (2026-12-27): case loses more than nesting. Django loses 12
+  definitions of 44187, all by case (`Atomic` under `atomic`, `Task` under
+  `task`), graphe 2 (`Tables` under `tables`, and `run_one`), Grid Zero and
+  protobuf none. The Python reader alone: the generic and Go readers make a
+  taken id unique.
+  Settled by T-0193 (2026-12-27): of two definitions the reader joins
+  alike, the second takes a number, as in the generic reader; the
+  functions first. The reader's own nodes tell more than the `ast` did:
+  14 nodes come back on Django (12 definitions, and the files `_util.py`
+  and `~util.py` under `.util.py`), 5 on graphe; Grid Zero and the 10
+  other sample hosts with Python files identical, whole graphs built
+  before and after. `Atomic` has its 3 links, 18 of `task`'s 44 were
+  `Task`'s. Django's communities move as much as when 20 random links
+  are dropped, the modularity the same (0.713).
 
 - **A name written as the code writes it, `module.function`, finds no node.** [T-0192] (graphe, 2026-12-17)
   For T-0181, `graphe explain generic.contribute` answered "no node", and
