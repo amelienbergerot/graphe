@@ -14,7 +14,8 @@ reader makes them (`generic.RUST`), and, before the name decides, a Rust call se
 - a path `a::b::f()` from its first name (`crate`, `self`, `super`, `Self`), a turbofish `f::<T>()` as `f()`, a type's
   associated function `T::f()` by its `impl`s, `f` of an `impl` of `T` (an inherent one first), else the default of a
   trait `T` implements, else of a trait a blanket `impl<T: Bound> Tr for T` gives it (`AsyncReadExt` for an
-  `AsyncRead`);
+  `AsyncRead`); on a type outside the host, `f` of a host's trait in scope there and implemented for that very type, by
+  its whole path (T-0203: `Affine3::from_transpose()`, glam's type), else `external`;
 - a send `x.f()` by the type of `x`: `self` (its `impl`'s type), a parameter's or a local's declared type, a local's
   value (`T::new()`, `T { .. }`, a function's or a method's declared return type, `?`, `.unwrap()`, `.expect()`,
   `.await` of an `async fn`, a tuple's element `let (a, b) = ..`, `Arc::new(x)`, an `Option`'s `.take()`), a struct's
@@ -30,9 +31,15 @@ or `Deref`) is left to the generic reader's name, as before.
 shortcut: a type's whole path is resolved, its generic arguments read only for `Option`, `Result`, `Box`, `Arc`, `Rc`
 and `Pin`, which are known by their last name, a host's alias of them too (`io::Result<T>`); to resolve them if a
 host's own `Result` or `Arc` is no wrapper.
-shortcut: a glob whose own path goes through another glob of its cycle is unknown, and a path `T::f()` on a type
-outside the host is `external`, though a trait of the host may give it `f` (bevy's `Affine3::from_transpose()`, glam's
-type); to read them if a host's `callers` miss them.
+shortcut: a glob whose own path goes through another glob of its cycle is unknown; to read it if a host's `callers`
+miss it.
+shortcut: a path `T::f()` on a type outside the host is `external` when the host's `impl` is of a trait outside too
+(`Uuid::from(aci)`: the type's crate has its own `From`s, only the argument tells), a blanket one, or names the type by
+another path (`Vec`, `std::vec::Vec`, a host's alias), or is one of several in several files; when the trait is a
+block's `use`; and when `f` is a common name, or the `impl`'s own `f` calls the `f` of a type of that path, taken for
+the type's own though its generic arguments, unread, may make it another `impl`'s (libsignal's
+`Option::<String>::convert_from`). A type's own `f` neither tells is taken for the trait's, and two packages two
+`Cargo.toml`s rename alike are one; to read the arguments' types if a host's `callers` miss them.
 shortcut: a binding of a pattern other than `let x`, `let (a, b)` or a parameter (a `match` arm's, a `for`'s, an
 `if let`'s, a closure's) has no type, and an `if let`'s hides its name to the end of the enclosing block, past the
 `if`; to read its scope if a host's calls after an `if let` suffer.
@@ -55,6 +62,8 @@ import tree_sitter
 
 from graphe import generic
 
+# what is outside the host is a str: its path (`glam::Affine3`, `u32`, `std` for `core` and `alloc`), OUTSIDE if
+# unknown; a type evaluated (`type_of`) is OUTSIDE whatever its path
 OUTSIDE = "outside"
 GRAMMAR = generic.RUST.grammars[".rs"][0]
 PARSER = tree_sitter.Parser(GRAMMAR)
@@ -110,9 +119,9 @@ class Read(NamedTuple):
     """What a Rust file tells: its items, `use`s, `impl`s, methods, return types, fields, and each call's site (keyed
     as a generic `Use`: line, name, text). A scope is the inline modules' names from the file; a context `ctx` is
     (rel, scope, impl), `impl` an index in `impls` or None. A type (`Ty`) is ("path", names, arguments), ("self",),
-    ("tuple", types), OUTSIDE or None (unknown); an expression (`Expr`) is ("type", ctx, Ty), ("self", rel, impl),
-    ("outside",), ("call", ctx, names), ("fn", rel, line), ("method", e, name), ("field", e, name), ("index", e, i),
-    ("unwrap", e), ("await", e) or None."""
+    ("tuple", types), a str (outside) or None (unknown); an expression (`Expr`) is ("type", ctx, Ty),
+    ("self", rel, impl), ("outside",), ("call", ctx, names), ("fn", rel, line), ("method", e, name),
+    ("field", e, name), ("index", e, i), ("unwrap", e), ("await", e) or None."""
     items: list  # (scope, kind, name, line, alias Expr): kind fn, type, trait, alias, mod
     uses: list  # (scope, names, the name it binds or "*")
     impls: list  # (scope, self Expr, trait names or None, its type's last name as written)
@@ -150,7 +159,9 @@ def _read(rel: str, source: bytes) -> Read:
         t = node.type
         if t == "reference_type":
             return typed(node.child_by_field_name("type"))
-        if t in ("primitive_type", "array_type", "pointer_type", "unit_type"):
+        if t == "primitive_type":
+            return _text(node)
+        if t in ("array_type", "pointer_type", "unit_type"):
             return OUTSIDE
         if t == "tuple_type":
             return "tuple", tuple(typed(c) for c in node.named_children)
@@ -288,7 +299,7 @@ def _read(rel: str, source: bytes) -> Read:
         if t == "use_as_clause":
             names = _segments(_text(node.child_by_field_name("path")))
             alias = _text(node.child_by_field_name("alias"))
-            if names and alias != "_":
+            if names:
                 out.append((prefix + names, alias))
         elif t == "use_wildcard":
             inner = next((c for c in node.named_children), None)
@@ -703,9 +714,12 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
         return run
 
     def merge(results: list) -> tuple | str | None:
-        """Several lookups' results: their items, else OUTSIDE if one is, else None if one is unknown, else ()."""
+        """Several lookups' results: their items, else the outside one's path, else None if one is unknown, else ()."""
         found = tuple(dict.fromkeys(i for r in results if isinstance(r, tuple) for i in r))
-        return found or (OUTSIDE if OUTSIDE in results else None if None in results else ())
+        if found:
+            return found
+        away = {r for r in results if isinstance(r, str)}
+        return away.pop() if len(away) == 1 else OUTSIDE if away else None if None in results else ()
 
     @cached
     def explicit(module: tuple, name: str):
@@ -756,7 +770,7 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
     @cached
     def lookup(module: tuple, name: str, first: bool):
         """A name in a module: its own, its globs', then (first in a path) a crate, the prelude: a tuple of items,
-        OUTSIDE, () (none, the module read whole) or None (unknown)."""
+        a str (outside), () (none, the module read whole) or None (unknown)."""
         found = explicit(module, name)
         return found if found != () else beyond(module, name, first)
 
@@ -779,16 +793,16 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
             found = library_at.get(crate.paths[name])
             return (("module", (found, ())),) if found else None
         if crate is not None and name in crate.outside - STD:  # `foo = "1"`, the registry's, though the host has a `foo`
-            return OUTSIDE
+            return name
         if name in libraries:
             return (("module", (libraries[name], ())),)
         if name in PRELUDE or name in (crate.outside if crate is not None else STD):
-            return OUTSIDE
+            return "std" if name in ("core", "alloc") else name
         return None
 
     def walk(module: tuple, names: tuple, impl: tuple | None, own: tuple = (None, None, ())):
-        """A path from a module: a tuple of items, OUTSIDE or None. `impl` (rel, index) gives `Self`. `own`, for a `use`,
-        is its module, the name it gives and what that is without it: `mod sleep; pub use sleep::sleep;`."""
+        """A path from a module: a tuple of items, a str (outside) or None. `impl` (rel, index) gives `Self`. `own`, for
+        a `use`, is its module, the name it gives and what that is without it: `mod sleep; pub use sleep::sleep;`."""
         first, *rest = names
         if first == "crate":
             found = ((("module", r),) if (r := crate_root(module)) else None)
@@ -808,9 +822,11 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
 
     def follow(found, rest, own: tuple = (None, None, ())) -> tuple | str | None:
         """The rest of a path, from what its first name is."""
-        for name in rest:
-            if not isinstance(found, tuple):
+        for i, name in enumerate(rest):
+            if found is None or found == OUTSIDE:
                 return found
+            if isinstance(found, str):
+                return "::".join((found, *rest[i:]))
             step = []
             for kind, what, *_ in found:  # a function's ("fn", rel, line) has no member
                 if kind == "module":
@@ -851,8 +867,8 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
     def type_of(rel: str, scope: tuple, impl: int | None, ty):
         """A written type's: ("type", key), ("trait", key), ("opt", t), ("pointer", name, t), ("future", t),
         ("tuple", ts), OUTSIDE or None."""
-        if ty is None or ty == OUTSIDE:
-            return ty
+        if ty is None or isinstance(ty, str):
+            return ty and OUTSIDE
         if ty == ("self",):
             return self_type(rel, impl)
         if ty[0] == "tuple":
@@ -865,7 +881,7 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
             return "pointer", last, type_of(rel, scope, impl, arguments[0])
         found = walk((rel, scope), names, (rel, impl) if impl is not None else None)
         if not isinstance(found, tuple):
-            return found
+            return found and OUTSIDE
         kinds = [(k, w) for k, w, *_ in found if k in ("type", "trait")] + \
             [t for k, w, *_ in found if k == "alias" and isinstance(t := evaluate(w), tuple)]
         return kinds[0] if len(set(kinds)) == 1 else None
@@ -971,10 +987,31 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
         if not names:
             return None
         tr = walk(module, names, None)
-        if tr == OUTSIDE:
+        if isinstance(tr, str):
             return OUTSIDE, names[-1]
         kinds = [w for k, w, *_ in tr if k == "trait"] if isinstance(tr, tuple) else []
         return kinds[0] if len(kinds) == 1 else None
+
+    lent: dict[tuple[str, str], list] = defaultdict(list)  # (an outside type's path, f) -> [(a host trait, f's line)]
+    borrower: dict[tuple[str, int], str] = {}  # such an `impl`'s outside type
+
+    def lend(rel: str, index: int, tr: tuple, own: list) -> None:
+        """T-0203: what the host's `impl Tr for T` gives an outside `T`: its methods, else `Tr`'s defaults."""
+        scope, (_, _, ty), *_ = reads[rel].impls[index]
+        on = walk((rel, scope), ty[1], None) if isinstance(ty, tuple) and ty[0] == "path" else ty
+        if not isinstance(on, str) or on == OUTSIDE:
+            return
+        borrower[rel, index] = on
+        for name, line in own:
+            if name not in generic.RUST.common:
+                lent[on, name].append((tr, (rel, line)))
+        for name in defaults[tr].keys() - {name for name, _ in own} - generic.RUST.common:
+            lent[on, name] += [(tr, line) for line in defaults[tr][name]]
+
+    def in_scope(module: tuple, tr: tuple) -> bool:
+        """A trait's methods are seen where the trait is: by its name, another a `use` gives it, or `_`."""
+        seen = merge([lookup(module, name, False) for name in (tr[2], "_", *named[module])])
+        return isinstance(seen, tuple) and ("trait", tr) in seen
 
     implemented: dict[tuple, set] = defaultdict(set)  # a type's traits, as `identity` gives them
     blanket = []  # (a host trait, its bounds' identities)
@@ -989,10 +1026,12 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
             t = self_type(rel, index)
             if not isinstance(t, tuple) or t[0] != "type":
                 if trait:  # `impl Ext for Result<T, E>`, `impl<T> Ext for T`: a std type's send may be one of these
-                    foreign.update(name for name, _ in own_methods[rel].get(index, []))
+                    own = own_methods[rel].get(index, [])
+                    foreign.update(name for name, _ in own)
                     tr = identity((rel, scope), trait)
                     if isinstance(tr, tuple) and tr[0] != OUTSIDE:
                         foreign.update(defaults[tr])
+                        lend(rel, index, tr, own)
                 continue
             if trait:
                 tr = identity((rel, scope), trait)
@@ -1002,6 +1041,18 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
                     traits_of[t[1]].add(tr)
             for name, line in own_methods[rel].get(index, []):
                 by_type[t[1]][name].append(((rel, line), trait is None))
+
+    # a type's own `f` wins over a trait's (`Vec::new`), and only its crate tells it has one: taken so for a common name
+    # (`lend`), or when the `impl`'s `f` calls it (`fn reserve(..) { Vec::reserve(self, ..) }`)
+    for rel in dict.fromkeys(rel for rel, _ in borrower):
+        for (n, name, _), site in reads[rel].sites.items():
+            at_self = site and site[0] == "send" and site[1] and site[1][0] == "self"
+            index = site[1][2] if at_self or site and site[0] == "path" and len(site[2]) > 1 else None
+            on = borrower.get((rel, index))
+            if (on, name) in lent and (at_self or site[2][0] == "Self" or walk(site[1][:2], site[2][:-1], None) == on):
+                starts = [at for _, at in own_methods[rel][index] if at[0] <= n]
+                if starts and (max(starts)[0], name) in starts:  # the call's method, one of its line's
+                    del lent[on, name]
 
     def settle(rel: str, u: generic.Use) -> tuple[list[str], str] | None:
         site = reads[rel].sites.get((u.line, u.name, u.text)) if rel in reads and u.kind != "reference" else None
@@ -1014,8 +1065,10 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
         elif site[0] == "path":
             (rel, scope, impl), names = site[1], site[2]
             found = walk((rel, scope), names, (rel, impl) if impl is not None else None)
-            if found == OUTSIDE:
-                return [], "external"
+            if isinstance(found, str):
+                on, _, name = found.rpartition("::")
+                to = {ids.get(line) for tr, line in lent.get((on, name), ()) if in_scope((rel, scope), tr)}
+                return (list(to), "ours") if len(to) == 1 and None not in to else ([], "external")
             fns = [(i[1], i[2]) for i in found if i[0] == "fn"] if isinstance(found, tuple) else []
             if not fns:
                 return None
