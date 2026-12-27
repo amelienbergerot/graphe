@@ -716,8 +716,8 @@ for _ignored in ("line_comment", "block_comment", "multiline_comment", "label", 
 
 
 def _read(source: bytes) -> File:
-    source = generic.KOTLIN.erased.sub(lambda m: b" " * len(m[0]), source)
-    return _Reader(source).file(PARSER.parse(source).root_node)
+    source, root = generic.parsed(PARSER, generic.KOTLIN.erased.sub(lambda m: b" " * len(m[0]), source))
+    return _Reader(source).file(root)
 
 
 DEEP = 20_000  # the recursion limit: a body's expressions are read, then run, one in another

@@ -646,8 +646,9 @@ KOTLIN = Language("kotlin", {".kt": (tree_sitter.Language(tree_sitter_kotlin.lan
     # `ExtendableMessageExtensions.kt` and its lite twin were skipped whole (T-0109). The comma is erased, as C#'s `#if`
     # lines are; outside type arguments and parameters `,` is never followed by `>`, but in a string or a comment.
     # shortcut: a comment between the comma and `>` (`T : Any, // c`) keeps the file skipped; to skip comments in the
-    # pattern if a host's file is.
-    erased=re.compile(rb",(?=\s*>)"))
+    # pattern if a host's file is. T-0196: `annotation class A` without a body, two in a row, is read as an expression,
+    # `annotation` a name; the keyword is erased, `annotation class` a `class` like another here.
+    erased=re.compile(rb",(?=\s*>)|\bannotation(?=[ \t]+class\b)"))
 
 # Java and Kotlin are one family (T-0042), as C and C++: a Kotlin call to its host's Java is linked, and the reverse.
 # Each file keeps its grammar and query; the common names are both lists, the erasures too: Java has no `,` before `>`
@@ -814,6 +815,28 @@ def _free(root: tree_sitter.Node, grammar: tree_sitter.Language, text: str) -> l
     return free
 
 
+def parsed(parser: tree_sitter.Parser, source: bytes) -> tuple[bytes, tree_sitter.Node]:
+    """T-0196: a file's tree and the source it is of. Kotlin's grammar (1.1.0) reads some top-level declarations under
+    two annotations or more as an expression, with no error, and the file loses them: no `.kt` has an expression there,
+    so such a one's annotations but the last are blanked, their lines kept, and the file parsed again."""
+    while True:
+        root = parser.parse(source).root_node
+        extra = []
+        for node in root.named_children:
+            annotations = []
+            while node.type == "annotated_expression":  # Kotlin's alone
+                annotations += [c for c in node.named_children if c.type == "annotation"]
+                node = node.named_children[-1]
+            # `@Suppress ("x")`: the annotation's own arguments, the declaration after it well read
+            if annotations and node.type not in ("annotation", "parenthesized_expression"):
+                extra += annotations[:-1] or annotations
+        if not extra:
+            return source, root
+        for a in extra:
+            source = source[:a.start_byte] + re.sub(rb"[^\n]", b" ", source[a.start_byte:a.end_byte]) \
+                + source[a.end_byte:]
+
+
 def read(language: Language, file: str, source: bytes) -> tuple[list[Definition], list[Use], bool]:
     """A file's definitions and uses, each use with its owner, and whether it is generated (`_generated`). Raises
     SyntaxError if the file does not parse and the language is not `tolerant`."""
@@ -824,7 +847,7 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
     if language.renamed:
         source = language.renamed.sub(lambda m: re.sub(rb"\S", b"_", m[0]), source)
     parser = tree_sitter.Parser(grammar)
-    root = parser.parse(source).root_node
+    source, root = parsed(parser, source)
     if root.has_error and language.unread:
         before, after = language.wrapped
         source = language.unread.sub(

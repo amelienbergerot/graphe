@@ -396,16 +396,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `context(c: CodeGenContext)` before a `fun`, and its `$$"""` strings
   among them), okio 5 of 327, moshi 2 of 99 (`public sealed class
   JsonReader : Closeable`, its first error); each build names them.
-- **A Kotlin file the grammar misreads without an error loses its
-  definitions, and nothing says so.** [T-0196] (ktor, sample host, 2026-12-24, T-0141)
-  `WebRtc.kt` has no node but its file: `tree-sitter-kotlin` 1.1.0 reads
-  an `annotation class` without a body, a comment, then
-  `public object WebRtc { .. }` as one expression, no error node, so the
-  file is not among the skipped. Found by reading the tree of a missed
-  site's target. A file whose top level holds an expression (no script has
-  the suffix `.kt`) could be named as skipped, as one that does not parse.
-  Measured (2026-12-27): 21 files hold a declaration in such an expression (ktor
-  11, moshi 6, protobuf 3, okio 1); blanking `annotation` before `class` leaves 9.
 - **A Rust bare call is linked to a method, which it never reaches.** [T-0199]
   (libsignal and protobuf, sample hosts, 2026-12-08, T-0148) Reading the
   links T-0148 gained: a closure parameter `context()` went to its `impl`'s
@@ -555,6 +545,22 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 ## Settled
 
 Settled by tickets (2026-12-27):
+
+- **A Kotlin file the grammar misreads without an error loses its
+  definitions, and nothing says so.** [T-0196] (ktor, sample host, 2026-12-24, T-0141)
+  `WebRtc.kt` has no node but its file: `tree-sitter-kotlin` 1.1.0 reads
+  an `annotation class` without a body, a comment, then
+  `public object WebRtc { .. }` as one expression, no error node, so the
+  file is not among the skipped. Found by reading the tree of a missed
+  site's target. A file whose top level holds an expression (no script has
+  the suffix `.kt`) could be named as skipped, as one that does not parse.
+  Measured (2026-12-27): 21 files hold a declaration in such an expression (ktor
+  11, moshi 6, protobuf 3, okio 1); blanking `annotation` before `class` leaves 9.
+  Settled by T-0196 (2026-12-27): the cause is not `annotation class` but two
+  annotations or more over a top-level declaration, which the grammar takes at
+  times for an expression. No `.kt` has one there: its annotations but the last
+  are blanked and the file parsed again. All 21 files keep their definitions;
+  none of the 94 that do not parse has this cause (T-0142's grammar).
 
 - **A Java file with an annotated varargs is skipped whole.** [T-0195] (guava,
   sample host, 2026-12-08, T-0146) `tree-sitter-java` does not read a type

@@ -10,6 +10,12 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 A Java file with an annotated varargs, `@Nullable Object @Nullable ... args`, is read (T-0195): the grammar does not know the form, and the file was skipped whole. On guava, the 13 files so skipped, `Preconditions.java`, `Strings.java` and `EqualsTester.java` among them, bring 335 nodes and 4974 `calls`; the accuracy benchmark's recall goes from 94% to 100% (53/53), its precision stays 100%. The seven other Java and Kotlin sample hosts are identical.
 
+A Kotlin declaration under two annotations or more keeps its node (T-0196): the grammar reads some as an expression, without an error, and the file lost them silently, ktor's `WebRtc` with its 50 members among them. 21 files get theirs back on ktor, moshi, protobuf and okio. On ktor, 118 `calls`, 103 `references` and 28 `overrides` gained, 22 `calls` and 9 `references` lost; the accuracy benchmark's recall goes from 92% to 94% (49/52), its precision stays 100%.
+
+### Contract
+
+The id of a Kotlin class nested in such a declaration takes its name (T-0196): ktor's `BundlePolicy` is `WebRtc.BundlePolicy`, 59 ids in 4 of its files.
+
 ## 0.14.0
 
 `callers` of a Python method lists the calls that reach it through a base's (T-0191): a method `overrides` each method of its name in its class's bases, a concrete one too, and a call to an overridden method says the class it is sent on, so only the overrides it may run take it. `super().m()`, `Base.m(self)`, `Base().m()` and a sister class's `self.m()` do not; a receiver not known for sure may run any. On Django, the functions of `django/` a test reaches go from 3314 to 4118 of 9559 (+24%), `calls` unchanged; of 40 (caller, override) pairs drawn among the 1997 gained and read by hand, 37 can happen (13 of 40 without the receiver's class).
