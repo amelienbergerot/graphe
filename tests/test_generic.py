@@ -469,7 +469,7 @@ def test_a_csharp_class_its_members_and_both_kinds_of_call():
     assert definitions == {("class", "C", 2), ("method", "C.C", 3), ("method", "C.M", 4), ("method", "C.L", 5),
                            ("class", "I", 8), ("method", "I.Y", 8), ("class", "S", 9), ("class", "K", 10),
                            ("class", "R", 11)}
-    assert uses == {("reference", "IMessage", 2, "C"), ("reference", "IEquatable", 2, "C"), ("reference", "B", 2, "C"),
+    assert uses == {("package", "M", 1, None), ("reference", "IMessage", 2, "C"), ("reference", "IEquatable", 2, "C"), ("reference", "B", 2, "C"),
                     ("call", "Init", 3, "C.C"), ("send", "Add", 4, "C.M"), ("reference", "D", 4, "C.M"),
                     ("send", "N", 4, "C.M"), ("send", "O", 4, "C.M"), ("call", "F", 4, "C.M"),
                     ("reference", "E", 5, "C.L"), ("send", "P", 5, "C.L"),
@@ -491,7 +491,7 @@ def test_a_csharp_nested_class_is_outer_dot_inner():
         """)
     assert definitions == {("class", "Person", 2), ("class", "Person.Types", 3), ("class", "Person.Types.PhoneType", 4),
                            ("class", "Person.Types.PhoneNumber", 5), ("method", "Person.Types.PhoneNumber.M", 6)}
-    assert uses == {("call", "F", 6, "Person.Types.PhoneNumber.M")}
+    assert uses == {("package", "N", 1, None), ("call", "F", 6, "Person.Types.PhoneNumber.M")}
 
 
 def test_a_csharp_property_is_the_method_c_dot_p_owning_its_accessors_calls():
@@ -1757,3 +1757,57 @@ def test_a_file_is_generated_when_its_leading_comments_carry_a_known_marker():
     assert generated(RUST, "monster_generated.rs", b"// " + flatc + b"\n// @generated\nfn f() {}\n")
     assert generated(SWIFT, "monster_generated.swift", b"// " + flatc + b"\n// swiftlint:disable all\nstruct M {}\n")
     assert not generated(JVM, "A.java", b"package a;\n// " + flatc + b"class A {}\n")
+
+
+def test_a_csharp_using_alias_is_the_class_it_names(tmp_path: Path):
+    """T-0197: Newtonsoft.Json's `using Assert = Newtonsoft.Json.Tests.XUnitAssert;`: in that file, under an `#if` too,
+    `Assert.M()`, `new Assert()` and a base `Assert` are `XUnitAssert`'s; an alias to a type outside the host is
+    `external`, its last name a host's class or not; one to a namespace changes nothing; a `global using` is every
+    file's, a file's own first."""
+    contribution = generic.contribute(CSHARP, Project(tmp_path, {
+        "XUnit.cs": """\
+            namespace N.Tests
+            {
+                public class XUnitAssert { public static void AreEqual(int a) { } }
+                public class StringAssert { public static void AreEqual(int a) { } }
+            }
+            """,
+        "Io.cs": """\
+            namespace N.Io;
+            public class File { public static bool Exists(string p) { return true; } }
+            """,
+        "Global.cs": "global using Shared = N.Tests.StringAssert;\nglobal using Own = N.Tests.StringAssert;\n",
+        "User.cs": """\
+            #if X
+            using Assert = N.Tests.XUnitAssert;
+            #endif
+            using File = System.IO.File;
+            using pb = global::N.Tests;
+            using Own = global::N.Tests.XUnitAssert;
+
+            class User : Assert
+            {
+                void A() { Assert.AreEqual(1); }
+                void B() { File.Exists("x"); }
+                void C() { new Assert(); }
+                void D() { new File(); }
+                void E() { pb::StringAssert.AreEqual(1); }
+                void F() { Shared.AreEqual(1); }
+                void G() { Own.AreEqual(1); }
+                void H(User Assert2) { Assert2.AreEqual(1); }
+            }
+            """,
+        "Other.cs": """\
+            class Other
+            {
+                void A() { File.Exists("x"); }
+            }
+            """}))
+    links = {(e["source"].removeprefix("user_cs_"), e["relation"], e["target"]) for e in contribution["links"]
+             if e["relation"] != "contains"}
+    x, s = "xunit_cs_xunitassert", "xunit_cs_stringassert"
+    assert links == {("user", "references", x), ("user_a", "calls", f"{x}_areequal"), ("user_c", "references", x),
+                     ("user_f", "calls", f"{s}_areequal"),
+                     ("user_g", "calls", f"{x}_areequal"), ("other_cs_other_a", "calls", "io_cs_file_exists")}
+    verdicts = {s["line"]: s["verdict"] for s in contribution["sites"] if s["file"] == "User.cs"}
+    assert verdicts == {10: "ours?", 11: "external", 14: "ambiguous", 15: "ours?", 16: "ours?", 17: "ambiguous"}

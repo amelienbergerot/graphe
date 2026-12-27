@@ -12,6 +12,8 @@ A Java file with an annotated varargs, `@Nullable Object @Nullable ... args`, is
 
 A Kotlin declaration under two annotations or more keeps its node (T-0196): the grammar reads some as an expression, without an error, and the file lost them silently, ktor's `WebRtc` with its 50 members among them. 21 files get theirs back on ktor, moshi, protobuf and okio. On ktor, 118 `calls`, 103 `references` and 28 `overrides` gained, 22 `calls` and 9 `references` lost; the accuracy benchmark's recall goes from 92% to 94% (49/52), its precision stays 100%.
 
+A C# `using X = A.B.C;` is followed (T-0197), `global using` for the whole host: in its file, `X.m()` is `C.m()`, `new X()` and a base `X` are `C`'s; an alias of a type outside the host makes its sends `external` and gives no reference to a namesake. On Newtonsoft.Json, `Assert.AreEqual` is `XUnitAssert.AreEqual`: 2330 `calls` gained, none lost; efcore gains 36. Four `references` to a namesake are gone.
+
 ### Contract
 
 The id of a Kotlin class nested in such a declaration takes its name (T-0196): ktor's `BundlePolicy` is `WebRtc.BundlePolicy`, 59 ids in 4 of its files.

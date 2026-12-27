@@ -185,7 +185,8 @@ def _arguments(node: tree_sitter.Node) -> int | None:
         lambdas += sum("lambda" in c.type for c in outer.named_children)
     return len(arguments) + lambdas
 USES = ("call", "send", "reference")
-SCOPES = ("package", "import")  # T-0140: a file's package and imports, uses of no owner that link nothing
+# T-0140: a file's package and imports, uses of no owner that link nothing; T-0197: an `alias` too (C#'s `using X = Y;`)
+SCOPES = ("package", "import", "alias")
 # T-0092: a language's files are read over 8 processes from 4 MB, as their parse weighs more than their count. On an
 # idle machine, a host of a language's first k files, the split off then on (medians of five to seven): 8 workers
 # started from the build's process cost about 0.55 s; Go broke even between 2.94 and 4.58 MB (800 and 1200 of gitea's
@@ -359,6 +360,8 @@ CSHARP_QUERY = f"""
 (object_creation_expression type: {_CS_TYPE}) @reference
 (base_list {_CS_TYPE}) @reference
 (primary_constructor_base_type type: {_CS_TYPE}) @reference
+[(namespace_declaration name: (_) @name @package) (file_scoped_namespace_declaration name: (_) @name @package)]
+(using_directive name: (identifier) (_) @name) @alias
 """
 
 CSHARP = Language("csharp", {".cs": (tree_sitter.Language(tree_sitter_c_sharp.language()), CSHARP_QUERY)},
@@ -941,6 +944,12 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
         if suite is not None:
             name = f"{suite.text.decode('utf-8', 'replace')}.{name}"
         if role in SCOPES:  # its path, and the name an import gives: its alias, its last name, or `*` (a `;` may follow)
+            if role == "alias":  # the name it gives, what it names; one for every file by its qualifier, `global`
+                given = re.fullmatch(r"\s*(global\s)?.*?(\w+)\s*=\s*", source[start:name_node.start_byte].decode(
+                    "utf-8", "replace"), re.S)
+                uses.append(Use(role, given[2], line, None, re.sub(r"\s+|^global::|<.*", "", name),
+                                "global" if given[1] else None))
+                continue
             rest = source[name_node.end_byte:end].decode("utf-8", "replace")
             alias = re.search(r"\bas\s+(\w+)", rest)
             uses.append(Use(role, "*" if "*" in rest else alias[1] if alias else name.rsplit(".", 1)[-1],
@@ -1102,6 +1111,38 @@ def _seen(uses: list[Use], named_in: dict[str, set[str]], paths: set[str]) -> di
     return kept
 
 
+def _renamed(uses: list[Use], shared: dict[str, str], paths: set[str]) -> list[Use]:
+    """T-0197: a file's uses, what it names by an alias (C#'s `using X = A.B.C;`, `shared` the host's `global` ones)
+    named `C`: a send `X.m()`, a reference `X`. When no class of the host is `A.B.C`, or ends so (`using X = C;` in its
+    namespace), it is a library's: the send is `outside`, the reference dropped. An alias of a namespace is seen in
+    `X::C` and `X.C` only, which their last name links.
+    shortcut: a file's classes are in its first namespace, so an alias of a second one's class is taken for a
+    library's, and of two aliases of one name (an `#if` and its `#else`) the last counts; to read each if a host's do.
+    shortcut: only an alias qualifies its send, any other `C.m()` going by `m` alone: `C` may be a property
+    (`Value.GetHashCode()`); to link it to `C.m` once the members a send sees are read (BACKLOG.md)."""
+    aliases = shared | {u.name: u.text for u in uses if u.kind == "alias"}
+    if not aliases:
+        return uses
+    host = {a: any(p == path or p.endswith("." + path) for p in paths) for a, path in aliases.items()}
+    kept = []
+    for u in uses:
+        if u.kind == "reference":  # its text runs from its base list or its `new`: `:B,X`, `newX`, not `newpb::X`
+            name = None if u.text.removesuffix(u.name).endswith(("::", ".")) else u.name
+        else:
+            name = u.text.partition(".")[0]
+            name = name if u.text == f"{name}.{u.name}"[:TEXT] else None  # not `x.X.m()`, `f()`
+        if name in aliases:
+            path = aliases[name].rsplit(".", 1)[-1]
+            if u.kind == "send":
+                u = u._replace(qualifier=path) if host[name] else u._replace(kind="outside")
+            elif host[name]:
+                u = u._replace(name=path)
+            else:
+                continue
+        kept.append(u)
+    return kept
+
+
 def contribute(language: Language, project, resolve=None, reader=None) -> dict:
     """The contribution of one language (docs/contribution.md): only its own definitions are linked. A host without
     its files contributes nothing, not even an empty coverage. `resolve`, a dedicated reader's (the Java reader's,
@@ -1208,6 +1249,9 @@ def contribute(language: Language, project, resolve=None, reader=None) -> dict:
             if d.kind == "class" and not d.outside:
                 named_in[package].add(d.name.rsplit(".", 1)[-1])
                 paths.add(f"{package}.{d.name}" if package else d.name)
+    shared = {u.name: u.text for *_, uses, _ in read_files for u in uses if u.kind == "alias" and u.qualifier}
+    if any(u.kind == "alias" for *_, uses, _ in read_files for u in uses):
+        read_files = [(*f[:4], _renamed(f[4], shared, paths), f[5]) for f in read_files]
     also: dict[str, list[str]] = defaultdict(list)  # a class's id -> the `file:Lline` of each extension it joined
     seen, written = {}, {}  # a file -> its uses as linked by name (`_seen`), as written
     for rel, fid, definitions, own, uses, overloaded in read_files:
@@ -1312,6 +1356,9 @@ def contribute(language: Language, project, resolve=None, reader=None) -> dict:
                 link(owner, actions[u.name], "dispatches", rel, u.line)
                 continue
             if u.kind in SCOPES:
+                continue
+            if u.kind == "outside":  # T-0197
+                sites.append({"verdict": "external", "file": rel, "line": u.line, "name": u.name, "text": u.text})
                 continue
             settled = settle(rel, u) if settle else None
             if settled is None and rel in seen and (u := seen[rel].get(u)) is None:

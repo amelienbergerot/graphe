@@ -375,12 +375,12 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Measured (2026-12-27): of efcore's 108863 sends on one capitalised name, 1660
   name nothing the host declares; some member of the host is named `Assert`
   (68021 sends), so the name must be looked for from the send's own class.
-- **A C# `using` alias is not followed.** [T-0197] (Newtonsoft.Json, sample host,
-  2026-12-08, T-0146) 310 of its files write `using Assert =
-  Newtonsoft.Json.Tests.XUnitAssert;`: `Assert.AreEqual` (9445 sites) stays
-  `ambiguous` among `XUnitAssert`, `CollectionAssert` and `StringAssert`
-  instead of `XUnitAssert.AreEqual`. Reading a file's `using X = Y;` as
-  Python's `import Y as X` is read would link them.
+- **A C# `C.M()` on a class of the host goes by `M` alone.** (T-0197's
+  measure, 2026-12-27) Taking `C` as the class, as Java's and Rust's sends do
+  (T-0080), gains 5060 `calls` more on efcore, 3338 on Newtonsoft.Json, 1697 on
+  protobuf, and loses none; but `C` is a property at times, of another type on
+  protobuf (`Value.GetHashCode()`, `pair.Value.Clone()`, among 58 such pairs).
+  To do once T-0198 reads the members a send sees.
 - **A Kotlin file with a soft keyword used as a name is skipped whole.** [T-0142]
   (protobuf, sample host, 2026-11-19, T-0038) `tree-sitter-kotlin` 1.1.0
   does not read a soft keyword used as a name (`by = "foo"`, the "evil
@@ -546,6 +546,14 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 Settled by tickets (2026-12-27):
 
+- **A C# `using` alias is not followed.** [T-0197] (Newtonsoft.Json, sample host,
+  2026-12-08, T-0146) 310 of its files write `using Assert =
+  Newtonsoft.Json.Tests.XUnitAssert;`: `Assert.AreEqual` (9445 sites) stays
+  `ambiguous` among `XUnitAssert`, `CollectionAssert` and `StringAssert`
+  instead of `XUnitAssert.AreEqual`. Reading a file's `using X = Y;` as
+  Python's `import Y as X` is read would link them.
+  Settled by T-0197 (2026-12-27): 2330 `calls` gained on Newtonsoft.Json, all
+  to `XUnitAssert`, 36 on efcore, none lost; 4 false `references` gone.
 - **A Kotlin file the grammar misreads without an error loses its
   definitions, and nothing says so.** [T-0196] (ktor, sample host, 2026-12-24, T-0141)
   `WebRtc.kt` has no node but its file: `tree-sitter-kotlin` 1.1.0 reads
