@@ -339,6 +339,14 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   (`appending` 3610 over three path types): the receiver's type. T-0138
   closed `wontfix` (2026-12-08): its rest is libsignal's 8 `toOpaque` and
   the host's choice of a test file.
+  T-0206 (2026-12-27): the receiver's type is read (`graphe/swift.py`):
+  `self`, `super`, a type, and a property, a parameter or a local with a
+  written type or built by `X(..)`. `ambiguous` 21159 -> 15327 on swift-nio,
+  25081 -> 20227 on swift-package-manager. Left to the name: what a call
+  returns (`let x = f()`, `a.b().m()`, about 2900 `ambiguous` sites on
+  swift-nio by the chained form alone), a closure's parameter, `if let x`,
+  an implicit member `.m()`, a bare call, an alias's type, and a send whose
+  type has an unseen superclass or an outside protocol the host extends.
 - **A Java send to a library is linked to a Kotlin definition of its
   name.** [T-0139] (protobuf, sample host, 2026-11-19, T-0042) Since Java and Kotlin
   are one entry, protobuf's Java `any.unpack(X.class)`, its generated

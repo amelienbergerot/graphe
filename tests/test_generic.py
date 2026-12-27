@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import posixpath
 import re
 import textwrap
+from collections import defaultdict
 from pathlib import Path
 
 import networkx as nx
 import pytest
 
-from graphe import cli, generic
+from graphe import cli, generic, swift
 from graphe.generic import C, CSHARP, JAVA, JVM, KOTLIN, PHP, RUBY, RUST, SWIFT
 from graphe.readers import READERS
 
@@ -18,7 +20,8 @@ def _read(language, file: str, source: str):
     """The definitions (kind, name, line) and the uses (kind, name, line, owner's name) an agent would see."""
     definitions, uses, _ = generic.read(language, file, textwrap.dedent(source).encode())
     return ({(d.kind, d.name, d.line) for d in definitions},
-            {(u.kind, u.name, u.line, u.owner.name if u.owner else None) for u in uses if u.kind not in ("member", "header")})
+            {(u.kind, u.name, u.line, u.owner.name if u.owner else None) for u in uses
+             if u.kind not in ("member", "header", "parameter", "modifier")})
 
 
 def test_a_rust_file_with_a_lifetime_first_in_a_trait_object_is_read_for_its_valid_part():
@@ -735,7 +738,8 @@ def test_a_swift_type_its_methods_and_its_calls():
                     ("send", "c", 3, "C.init"), ("send", "f", 3, "C.init"), ("send", "z", 3, "C.init"),
                     ("reference", "Bar", 3, "C.init"), ("send", "make", 4, "C.m"), ("send", "s", 5, "C.s"),
                     ("call", "g", 6, "C.p"), ("reference", "C", 8, "S.t"), ("send", "m", 8, "S.t"),
-                    ("reference", "Base", 8, "S"), ("reference", "Array", 8, "S.t"), ("send", "map", 10, "top"), ("send", "u", 10, "top")}
+                    ("reference", "Base", 8, "S"), ("reference", "Array", 8, "S.t"), ("send", "map", 10, "top"), ("send", "u", 10, "top"),
+                    ("using", "Foundation", 1, None)}
 
 
 def test_a_swift_extension_is_no_class_its_methods_are_its_types():
@@ -1488,7 +1492,7 @@ def test_an_abstract_method_an_interfaces_and_a_protocols_requirement_are_declar
     # libsignal's `extension OpaquePointer?: SignalMutPointer`: still a reference, its methods no type's
     _, uses, _ = generic.read(SWIFT, "Sources/p.swift",
                               b"protocol P: Q {}\nstruct A: P {}\nextension B: P, R {}\nextension O?: P {}\n")
-    assert {(u.name, u.line, u.heir) for u in uses} == {("Q", 1, "P"), ("P", 2, "A"), ("P", 3, "B"), ("R", 3, "B"),
+    assert {(u.name, u.line, u.heir) for u in uses if u.kind == "reference"} == {("Q", 1, "P"), ("P", 2, "A"), ("P", 3, "B"), ("R", 3, "B"),
                                                         ("P", 4, None)}
 
 
@@ -2159,3 +2163,242 @@ def test_a_csharp_base_is_told_from_a_namesake_and_object_s_methods_are_every_cl
     assert sure == {("Object:Long.A", "Object:Text.ToString"), ("Open:Open.A", "Far:Both.Run"),
                     ("One:Test.X.A", "One:Base.Run"), ("Part:Part.A", "Part:Root.Run"), ("If:Add.A", "If:Base1.Run"),
                     ("Alias2:Alias2.A", "Far:Both.Run")}
+
+
+def _swift_calls(tmp_path: Path, files: dict[str, str]) -> dict[str, set[str]]:
+    """What each Swift function calls, by its name: `file::name` of its targets, an overload with its line."""
+    contribution = generic.contribute(SWIFT, Project(tmp_path, files), resolve=swift.resolve)
+    named = {n["id"]: n["name"] + (n["source_location"] if n["kind"] == "overload" else "") for n in contribution["nodes"]}
+    where = {n["id"]: posixpath.basename(n["source_file"]) for n in contribution["nodes"]}
+    calls = defaultdict(set)
+    for e in contribution["links"]:
+        if e["relation"] == "calls":
+            assert e["confidence"] == "INFERRED"
+            calls[named[e["source"]]].add(f"{where[e['target']]}::{named[e['target']]}")
+    return calls
+
+
+# Two types so that no `m` nor `s` is alone in the host: a send the reader leaves to the name links nothing
+_SWIFT_TWO = """\
+class Foo {
+  func m() {}
+  static func s() {}
+}
+class Bar {
+  func m() {}
+  static func s() {}
+}
+"""
+
+
+def test_a_swift_send_goes_to_the_method_of_its_receivers_type(tmp_path: Path):
+    """T-0206: `self.m()`, `super.m()`, `X.m()`, and `x.m()`, `self.x.m()`, `x` a property, a parameter or a local whose
+    type is written, or built by `X(..)`."""
+    calls = _swift_calls(tmp_path, {
+        "Sources/M/two.swift": _SWIFT_TWO,
+        "Sources/M/a.swift": """\
+            class Sub: Foo, Sendable {
+              let x: Bar
+              var y: Bar?
+              func onSelf() { self.m() }
+              func onWeak() { later { [weak self] in self?.m() } }
+              override func m() { super.m() }
+              static func onType() { Bar.s() }
+              func onSelfType() { Self.s() }
+              func onProperty() { x.m() }
+              func onSelfProperty() { self.x.m() }
+              func onOptional() { y?.m() }
+              func onPath(z: Sub) { z.x.m() }
+            }
+            func parameter(x: Bar) { x.m() }
+            func existential(_ x: any Foo) { x.m() }
+            func local() {
+              let x = Bar()
+              x.m()
+            }
+            func written() {
+              let x: Foo = make()
+              x.m()
+            }
+            """})
+    assert calls == {
+        "Sub.onSelf": {"a.swift::Sub.m"}, "Sub.onWeak": {"a.swift::Sub.m"}, "Sub.m": {"two.swift::Foo.m"},
+        "Sub.onType": {"two.swift::Bar.s"}, "Sub.onSelfType": {"two.swift::Foo.s"},
+        "Sub.onProperty": {"two.swift::Bar.m"}, "Sub.onSelfProperty": {"two.swift::Bar.m"},
+        "Sub.onOptional": {"two.swift::Bar.m"}, "Sub.onPath": {"two.swift::Bar.m"},
+        "parameter": {"two.swift::Bar.m"}, "existential": {"two.swift::Foo.m"}, "local": {"two.swift::Bar.m"},
+        "written": {"two.swift::Foo.m"}}
+
+
+def test_a_swift_receiver_another_name_hides_is_unknown(tmp_path: Path):
+    """T-0206: a local, a closure's parameter, a pattern, a type parameter, a nested namesake or a base outside the host
+    may be what a receiver names: its send is left to the name."""
+    calls = _swift_calls(tmp_path, {
+        "Sources/M/two.swift": _SWIFT_TWO,
+        "Sources/M/a.swift": """\
+            class C {
+              let x: Foo
+              func rebound(y: Bar?) { if let x = y { x.m() } }
+              func looped(ys: [Bar]) { for x in ys { x.m() } }
+              func closed(ys: [Bar]) { ys.forEach { x in x.m() } }
+              func matched(y: E) { switch y { case .a(let x): x.m() } }
+              func tried() { let x = try? Foo(); x.m() }
+              func many(x: Foo...) { x.m() }
+              func unwrapped(x: Foo?) { x.m() }
+              func m() {}
+              func captured(o: Bar) { later { [self = o] in self.m() } }
+            }
+            func outer<Bar>(y: Bar) { func inner(x: Bar) { x.m() } }
+            func generic<Foo: P>(x: Foo) {
+              x.m()
+              Foo.s()
+            }
+            struct Box<Foo> {
+              let x: Foo
+              func held() { self.x.m() }
+            }
+            enum O {
+              struct Foo {}
+              static func nested(x: Foo) {
+                x.m()
+                Foo.s()
+              }
+            }
+            protocol P {}
+            extension P { func m() {} }
+            class View: UIView, P {
+              func outside() { self.m() }
+              func above() { super.m() }
+            }
+            """})
+    assert calls == {}
+
+
+def test_a_swift_type_is_its_modules(tmp_path: Path):
+    """T-0206: swift-nio's near-copies `_NIOFileSystem` and `NIOFS`: a type is that of the file's module, or of the one
+    it imports, public or `@testable`; of two imported, neither."""
+    copy = "public struct H { public func m() {} }\nstruct Own { func m() {} }\n"
+    calls = _swift_calls(tmp_path, {
+        "Sources/A/a.swift": copy + "func inA(h: H) { h.m() }\n",
+        "Sources/B/b.swift": copy + "func inB(h: H) { h.m() }\n",
+        "Sources/C/c.swift": "import B\nfunc inC(h: H) { h.m() }\nfunc hidden(h: Own) { h.m() }\n",
+        "Tests/BTests/t.swift": "@testable import B\nfunc testable(h: Own) { h.m() }\n",
+        "Tests/AllTests/u.swift": "import A\nimport B\nfunc both(h: H) { h.m() }\n",
+        "Tests/NoTests/v.swift": "func neither(h: H) { h.m() }\n"})
+    assert calls == {"inA": {"a.swift::H.m"}, "inB": {"b.swift::H.m"}, "inC": {"b.swift::H.m"},
+                     "testable": {"b.swift::Own.m"}}
+
+
+def test_a_swift_protocols_method_is_its_requirement_or_its_default(tmp_path: Path):
+    """T-0206: a send on a protocol goes to its requirement, one on a type that conforms to its own method, else to the
+    protocol's default; to none when the host extends a protocol that is not its own."""
+    calls = _swift_calls(tmp_path, {
+        "Sources/M/two.swift": _SWIFT_TWO + "struct Baz { func go() {}\n  func rd() {} }\n",
+        "Sources/M/a.swift": """\
+            protocol P { func m(); func go() }
+            extension P { func m() {} }
+            struct Own: P { func m() {}; func go() {} }
+            struct Default: P { func go() {} }
+            func onProtocol(p: any P) { p.go() }
+            func onOwn(p: Own) { p.m() }
+            func onDefault(p: Default) { p.m() }
+            extension Library { func rd(_ p: Path) {} }
+            class Mem: Library { func rd(_ p: Other.Path) {} }
+            func onLibrary(p: Mem) { p.rd(q) }
+            """})
+    assert calls == {"onProtocol": {"a.swift::P.go"}, "onOwn": {"a.swift::Own.m"}, "onDefault": {"a.swift::P.m"}}
+
+
+def test_a_swift_overload_is_told_by_its_arguments_labels(tmp_path: Path):
+    """T-0206: by the labels, a default left out, a trailing closure any parameter's; a call that fits none, or several
+    of one count, is no overload's for sure."""
+    calls = _swift_calls(tmp_path, {
+        "Sources/M/a.swift": """\
+            class A {
+              func go(a: Int, b: Int = 1) {}
+              func go(c: Int) {}
+              func then(x: Int, y: Int) {}
+              func then(_ d: Int = 0, run: () -> Void) {}
+              func on(_ x: Int) {}
+              func on(_ x: String) {}
+              func run(on q: Queue) {}
+              func run(on q: Queue = .main, _ body: () -> Void) {}
+              func queue() { self.run { 1 } }
+              func default() { self.go(a: 1) }
+              func label() { self.go(c: 1) }
+              func trailing() { self.then { 1 } }
+              func none() { self.go(z: 1) }
+              func several() { self.on(1) }
+            }
+            struct Z { func go() {}; func on() {}; func then() {}; func run() {} }
+            """})
+    assert calls == {"A.default": {"a.swift::A.goL2"}, "A.label": {"a.swift::A.goL3"}, "A.trailing": {"a.swift::A.thenL5"},
+                     "A.several": {"a.swift::A.on"}, "A.queue": {"a.swift::A.run"}}
+
+
+def test_a_swift_local_of_a_types_block_is_no_property(tmp_path: Path):
+    """T-0206: only what a type's body declares is its property, not a local of its `deinit` or of a stored closure."""
+    calls = _swift_calls(tmp_path, {
+        "Sources/M/two.swift": _SWIFT_TWO,
+        "Sources/M/a.swift": """\
+            class Base { var db: Foo }
+            class Heir: Base {
+              deinit { let db = Bar() }
+              func inherited() { db.m() }
+            }
+            class Page: UIViewController {
+              lazy var h = { let view = Foo(); return view }()
+              func outside() { view.m() }
+            }
+            """})
+    assert calls == {"Heir.inherited": {"two.swift::Foo.m"}}
+
+
+def test_a_swift_extension_of_a_path_is_not_its_last_names(tmp_path: Path):
+    """T-0206: `extension FileDescriptor.OpenOptions` (swift-nio's) is no extension of the host's `OpenOptions`, but
+    `extension Outer.Kept` is one of its own nested type."""
+    calls = _swift_calls(tmp_path, {
+        "Sources/M/two.swift": _SWIFT_TWO + "struct OpenOptions { func own() {} }\nstruct Other { func own() {} }\nstruct Outer { struct Kept {} }\n",
+        "Sources/M/a.swift": """\
+            extension FileDescriptor.OpenOptions {
+              func m() {}
+              func onSelf() { self.m(); self.own() }
+            }
+            extension Outer.Kept {
+              func m() {}
+              func onKept() { self.m() }
+            }
+            func onTop(o: OpenOptions) { o.m() }
+            """})
+    assert calls == {"Kept.onKept": {"a.swift::Kept.m"}}
+
+
+def test_a_swift_static_method_is_not_its_instances(tmp_path: Path):
+    """T-0206: `X.m()` goes to a static method, `self.m()` to one of its own method's kind, `x.m()` to an instance's."""
+    calls = _swift_calls(tmp_path, {
+        "Sources/M/two.swift": _SWIFT_TWO,
+        "Sources/M/a.swift": """\
+            class Sub: Foo {
+              static func m() {}
+              func s() {}
+              func onSelf() { self.m() }
+              static func onStatic() { self.m() }
+              func onType() { Sub.s() }
+            }
+            class Lone { class func setUp() {} }
+            class Other { func setUp() {} }
+            class Heir: Lone { func setUp() { super.setUp() } }
+            func onValue(x: Sub) { x.m() }
+            """})
+    assert calls == {"Sub.onSelf": {"two.swift::Foo.m"}, "Sub.onStatic": {"a.swift::Sub.m"},
+                     "Sub.onType": {"two.swift::Foo.s"}, "onValue": {"two.swift::Foo.m"}}
+
+
+def test_a_swift_scoped_import_opens_no_module(tmp_path: Path):
+    """T-0206: `import struct A.K` brings `K` and no other type of `A`; `import struct Foundation.Data`, no host's `Data`."""
+    calls = _swift_calls(tmp_path, {
+        "Sources/A/a.swift": "public struct K { public func m() {} }\npublic struct Data { public func m() {} }\n",
+        "Sources/B/b.swift": "import struct A.K\nfunc scoped(k: K) { k.m() }\nfunc unopened(d: Data) { d.m() }\n",
+        "Sources/C/c.swift": "import A\nimport struct Foundation.Data\nfunc outside(d: Data) { d.m() }\n"
+                             "func opened(k: K) { k.m() }\n"})
+    assert calls == {"scoped": {"a.swift::K.m"}, "opened": {"a.swift::K.m"}}

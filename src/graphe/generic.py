@@ -135,6 +135,7 @@ class Use(NamedTuple):
     qualifier: str | None = None  # the last name it is sent on (`T` for `a::T::f`, `Inner` for `Outer.Inner.f()`)
     heir: str | None = None  # a base list's: the class that inherits the name (`C` for `class C extends B`, T-0081)
     arity: int | None = None  # a call's or a send's arguments' count, None when unread (T-0157); a C# base's types'
+    labels: tuple[str, ...] | None = None  # a Swift send's arguments': "_" without one, "{" a trailing closure (T-0206)
 
 
 DEFINITIONS = ("function", "method", "class", "action", "abstract")
@@ -197,13 +198,31 @@ def _type_arguments(name: tree_sitter.Node) -> int | None:
         if whole.type == "generic_name" else None
 
 
+def _labels(node: tree_sitter.Node) -> tuple[str, ...]:
+    """T-0206: a Swift call's arguments' labels, `Use.labels`."""
+    suffixes, outer = [node.named_children[-1]], node.parent
+    if outer.type == node.type and outer.named_children[0] == node:  # `let y = x.m(a) { }`: a call of the call
+        suffixes += [s for s in outer.named_children[1:] if s.named_children[0].type != "value_arguments"]
+    labels, before = [], None
+    for c in (c for s in suffixes for c in s.named_children):
+        if c.type == "value_arguments":
+            labels += [next((n.text.decode("utf-8", "replace") for n in a.named_children
+                             if n.type == "value_argument_label"), "_")
+                       for a in c.named_children if a.type == "value_argument"]
+        elif c.type == "lambda_literal":  # `{ } onError: { }`
+            labels.append(before.text.decode("utf-8", "replace") if before and before.type == "simple_identifier" else "{")
+        before = c
+    return tuple(labels)
+
+
 USES = ("call", "send", "reference")
 # T-0140: a file's package and imports, uses of no owner that link nothing; T-0197: an `alias` too (C#'s `using X = Y;`),
 # and, for the C# reader (T-0198), a class opened (`static`), the name a `member` declares (with its owner), a base no
 # class of the host's (`foreign`), a namespace opened (`using`, T-0201) and a declaration's `header` (T-0205: its node's
 # type and the `HEADER` parts of it, with its parameters' count, its owner itself, or its class when it has no body); a
 # `static` and a `using` for every file by their qualifier, `global`
-SCOPES = ("package", "import", "alias", "static", "using", "member", "foreign", "header")
+# `member` with its type, `parameter`, a function's, and `modifier`, a word on its owner: the Swift reader's (T-0206)
+SCOPES = ("package", "import", "alias", "static", "using", "member", "foreign", "header", "parameter", "modifier")
 HEADER = {"modifier", "type_parameter_list", "explicit_interface_specifier"}
 # T-0205: in a class's header, an `#if` branch that is not one more interface (`, IFoo`, `: IFoo`)
 VARIED = re.compile(rb"(?m)^[ \t]*#[ \t]*(?:if|elif|else)\b.*\n\s*(?!:\s*I[A-Z][a-z])[^,\s{#]")
@@ -553,6 +572,15 @@ _SW_FUNCTION = ("[(function_declaration name: (simple_identifier) @name body: (_
 # predicate in an alternation would filter all its branches, so its patterns are apart
 _SW_OPERATOR = '(function_declaration name: _ @name body: (_))'
 _SW_IS_OPERATOR = '(#match? @name "^[-/=+!*%<>&|^~?.]+$")'
+# T-0206: what `swift.py` reads of the names a send is on: each a declaration binds (a variable, a parameter, an enum's
+# case, a type parameter, an alias, a closure's `[self = x]`, an error to the grammar), with its written type or that of
+# the `T(..)` it is given; a type's `class` or `protocol`, its visibility, whether it is a function's (its own name) or an
+# extension's; a method's `static` or `class`; an extension's whole path.
+_SW_BUILT = ("[(constructor_expression constructed_type: (_) @qualifier) "
+             + " ".join(f"{before}(call_expression . {called} @qualifier){')' * bool(before)}"
+                        for before in ("", "(try_expression (try_operator) @_try expr: ")
+                        for called in ("(simple_identifier)", "(navigation_expression)"))
+             + "]")
 SWIFT_QUERY = f"""
 [(class_declaration name: (type_identifier) @name) (protocol_declaration name: (type_identifier) @name)] @class
 (source_file (function_declaration name: (simple_identifier) @name body: (_)) @function)
@@ -578,6 +606,41 @@ SWIFT_QUERY = f"""
 (protocol_declaration (inheritance_specifier inherits_from: {_SW_TYPE}) @reference @base)
 (class_declaration name: {_SW_EXTENDED} (inheritance_specifier inherits_from: {_SW_TYPE}) @reference @base)
 (class_declaration name: (optional_type) (inheritance_specifier inherits_from: {_SW_TYPE}) @reference)
+(import_declaration (modifiers)? @qualifier (identifier) @name) @using
+(pattern bound_identifier: (simple_identifier) @name @member)
+(pattern . (simple_identifier) @name @member .)
+[(if_statement bound_identifier: (simple_identifier) @name @member)
+ (guard_statement bound_identifier: (simple_identifier) @name @member)
+ (while_statement bound_identifier: (simple_identifier) @name @member)
+ (lambda_parameter name: (simple_identifier) @name @member)
+ (capture_list_item name: (simple_identifier) @name @member value: (_))
+ (computed_setter (simple_identifier) @name @member)
+ (willset_clause (simple_identifier) @name @member)
+ (didset_clause (simple_identifier) @name @member)
+ (enum_entry name: (simple_identifier) @name @member)
+ (type_parameter . (type_identifier) @name @member)
+ (typealias_declaration . name: (type_identifier) @name @member)
+ (associatedtype_declaration . name: (type_identifier) @name @member)
+ (ERROR (array_literal (assignment target: (directly_assignable_expression (self_expression) @name @member))))]
+(property_declaration name: (pattern bound_identifier: (simple_identifier) @name @member)
+ . (type_annotation (_) @qualifier .))
+(protocol_property_declaration name: (pattern bound_identifier: (simple_identifier) @name @member)
+ . (type_annotation (_) @qualifier .))
+(lambda_parameter name: (simple_identifier) @name @member (_) @qualifier .)
+(property_declaration name: (pattern bound_identifier: (simple_identifier) @name @member) . value: {_SW_BUILT}
+ (#not-eq? @_try "try?"))
+(parameter name: (simple_identifier) @name name: (_) @qualifier .) @parameter
+[(class_declaration "class" @name @modifier) (protocol_declaration "protocol" @name @modifier)]
+[(class_declaration (modifiers (visibility_modifier) @name @modifier))
+ (protocol_declaration (modifiers (visibility_modifier) @name @modifier))]
+[(function_declaration "class" @name @modifier)
+ (function_declaration (modifiers (property_modifier) @name @modifier))
+ (protocol_function_declaration (modifiers (property_modifier) @name @modifier))
+ (property_declaration (modifiers (property_modifier) @name @modifier))]
+(class_declaration name: (user_type) @name @modifier)
+(statements (class_declaration name: (type_identifier) @name @modifier))
+(class_declaration name: (user_type) @qualifier
+ body: (class_body (class_declaration name: (type_identifier) @name @modifier)))
 """
 
 # The common names: `init` (611 sends `self.init`, `.init`, `super.init`), `append` (71, `Data`'s), `combine` (3 of
@@ -927,8 +990,9 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
                 continue
             key = (node.start_byte + delta, node.end_byte + delta, role, name.start_byte + delta)
             foreign = "outside" in captures or key in found and found[key][-1]
+            typed = found[key][6] if role == "member" and key in found else None  # T-0206: of two captures, the typed
             found[key] = (*key[:3], name, captures.get("receiver", [None])[0], node,
-                          captures.get("qualifier", [None])[0], "extension" in captures, "base" in captures,
+                          captures.get("qualifier", [typed])[0], "extension" in captures, "base" in captures,
                           "local" in captures, shift, captures.get("suite", [None])[0], foreign)
 
     def reparse(tokens: tree_sitter.Node, shift: tuple[int, int], depth: int, items: bool) -> None:
@@ -985,8 +1049,17 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
                 uses.append(Use(role, given[2], line, None, re.sub(r"\s+|^global::|<.*", "", name),
                                 "global" if given[1] else None))
                 continue
-            if role == "member":
-                uses.append(Use(role, name, line, stack[-1][1] if stack else None, name))
+            if role in ("member", "parameter", "modifier"):
+                text = name
+                if role == "parameter":  # whole, and the `=` of a default, which the grammar puts after it
+                    text = node.text.decode("utf-8", "replace") + "=" * (getattr(node.next_sibling, "type", "") == "=")
+                elif role == "member":  # what it is declared in: `class_body`, a property, `statements`, a local (T-0206)
+                    up = node.parent
+                    while up.type in ("pattern", "property_declaration", "protocol_property_declaration", "enum_entry"):
+                        up = up.parent
+                    text = up.type
+                uses.append(Use(role, name, line, stack[-1][1] if stack else None, text,
+                                qualifier.text.decode("utf-8", "replace") if qualifier else None))
                 continue
             if role == "header":
                 whole = node.parent
@@ -1001,7 +1074,7 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
             alias = re.search(r"\bas\s+(\w+)", rest)
             uses.append(Use(role, "*" if "*" in rest else alias[1] if alias else name.rsplit(".", 1)[-1],
                             line, None, re.sub(r"\s+", "", name),
-                            "global" if qualifier else None))
+                            qualifier.text.decode("utf-8", "replace") if qualifier else None))
             continue
         if role in USES:
             used = source[start:name_node.end_byte + delta].decode("utf-8", "replace")
@@ -1015,7 +1088,8 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
             used = re.sub(r"\s+", "", used)  # a reference's whole path, which T-0140 reads (`a.b.C`), else 60 characters
             uses.append(Use(role, name, line, owner, used if role == "reference" else used[:TEXT],
                             last[1] if last else None, heir, _arguments(node) if role != "reference" else
-                            _type_arguments(name_node) if base else None))
+                            _type_arguments(name_node) if base else None,
+                            _labels(node) if role == "send" and language.name == "swift" else None))
             continue
         if role == "action" and stack:
             continue  # a function's own `switch`, or one nested in an action: no entry point's, its calls stay there
@@ -1058,7 +1132,7 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
         # T-0157: a callable's each declaration owns its uses, an `overload` when its file declares it several times
         declaration = None
         if kind in OVERLOADABLE:
-            declaration = Definition("overload", name, line, of=kind, index=len(overloads[kind, name]) + 1,
+            declaration = Definition("overload", name, line, local=local, of=kind, index=len(overloads[kind, name]) + 1,
                                      arity=_parameters(node))
             overloads[kind, name].append(declaration)
         stack.append((end, declaration or by_kind_name[kind, name]))
@@ -1127,9 +1201,9 @@ def _class_name(whole: str) -> str:
 
 
 def _imports(language: Language, file: str) -> bool:
-    """T-0140: whether the query of a file captures `@import` (Kotlin's, not Java's): its references are `_seen`."""
-    query = _query(*_grammar(language, file))
-    return any(query.capture_name(i) == "import" for i in range(query.capture_count))
+    """T-0140: whether the query of a file captures `@import` (Kotlin's, not Java's): its references are `_seen`. By its
+    text: to compile Swift's took 1.6 s, for nothing when other processes read the files (T-0206)."""
+    return re.search(r"@import\b", _grammar(language, file)[1]) is not None
 
 
 def _seen(uses: list[Use], named_in: dict[str, set[str]], paths: set[str]) -> dict[Use, Use]:
@@ -1202,8 +1276,9 @@ def contribute(language: Language, project, resolve=None, reader=None) -> dict:
     its files contributes nothing, not even an empty coverage. `resolve`, a dedicated reader's (the Java reader's,
     T-0180), is given the project and the files read, `(rel, file id, held, uses)`, and returns what settles a use:
     `(rel, use)` -> `(targets, verdict)`, `ours` with one target for sure, `ours?` with one by name, any other verdict
-    with none, or None to leave it to the name, as below. A `reference` may be settled too (Kotlin's `C(..)`, T-0141):
-    to a class, a `references` link, or to the function it calls. `reader`, in place of `resolve` (the Rust reader's,
+    with none, or None to leave it to the name, as below; a third element says that its target is not to be refined by
+    the arguments' count (the Swift reader's, T-0206, which reads the defaults). A `reference` may be settled too
+    (Kotlin's `C(..)`, T-0141): to a class, a `references` link, or to the function it calls. `reader`, in place of `resolve` (the Rust reader's,
     T-0184), is given the project and the files that parse, before any node, and returns the classes `(rel, name)` a file only extends that
     are none of the host's (`@outside`, joined to no class) and its `resolve`, its tables read once."""
     paths = sorted({p for suffix in language.grammars for p in project.files(suffix)})
@@ -1246,7 +1321,8 @@ def contribute(language: Language, project, resolve=None, reader=None) -> dict:
         language = language._replace(tests=re.compile("|".join(map(re.escape, macros))))
     if split:
         with ProcessPoolExecutor(min(SPLIT_WORKERS, os.cpu_count() or 1)) as pool:
-            results = list(pool.map(functools.partial(_read_named, language.name, project.root, language.tests), rels))
+            results = list(pool.map(functools.partial(_read_named, language.name, project.root, language.tests), rels,
+                                    chunksize=8))
     else:
         results = [_read_file(language, project.root, rel) for rel in rels]
     # T-0184: the classes `reader` names, `(rel, name)`, are `@outside` too, a file's `use` saying what it extends
@@ -1428,7 +1504,7 @@ def contribute(language: Language, project, resolve=None, reader=None) -> dict:
             named = methods.get((qualifier, fold(u.name)), []) if qualifier in declared else []
             built = u.kind == "reference"  # its target a class, not a function
             if settled is not None:
-                ours, verdict = settled
+                ours, verdict, *chosen = settled
                 built = built and not (ours and ours[0] not in referred)
                 if not built:
                     sites.append({"verdict": verdict, "file": rel, "line": u.line, "name": u.name, "text": u.text})
@@ -1464,7 +1540,8 @@ def contribute(language: Language, project, resolve=None, reader=None) -> dict:
             target = ours[0] if len(ours) == 1 else None
             # T-0157: an overloaded group's one declaration of the call's arguments' count, when each one's is known;
             # else the group, and a call from an overload to another of its group is no recursion
-            if target in groups and u.arity is not None and all(a is not None for _, a in groups[target]):
+            if target in groups and not (settled and chosen) and u.arity is not None and all(
+                    a is not None for _, a in groups[target]):
                 fits = [o for o, a in groups[target] if a == u.arity]
                 target = fits[0] if len(fits) == 1 else target
             if target and target != owner:
