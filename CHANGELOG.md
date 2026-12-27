@@ -8,6 +8,8 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 `callers` of a Python method lists the calls that reach it through a base's (T-0191): a method `overrides` each method of its name in its class's bases, a concrete one too, and a call to an overridden method says the class it is sent on, so only the overrides it may run take it. `super().m()`, `Base.m(self)`, `Base().m()` and a sister class's `self.m()` do not; a receiver not known for sure may run any. On Django, the functions of `django/` a test reaches go from 3314 to 4118 of 9559 (+24%), `calls` unchanged; of 40 (caller, override) pairs drawn among the 1997 gained and read by hand, 37 can happen (13 of 40 without the receiver's class).
 
+A query takes a name as the code writes it, `module.name` (T-0192): `graphe explain generic.contribute` answers for `src/graphe/generic.py::contribute`, `django.urls.path` for `django/urls/conf.py`'s, `issues.GetIssueByID` for gitea's `models/issues`. The module is a file or a folder, by the end of its path, and is tried last: a name that found a node finds the same one.
+
 ### Contract
 
 The Python reader's links gain the relation `overrides`, and a `calls` or `references` link to an overridden method the context `on <class id>` or `exact` (docs/contribution.md). A tool that reads `contexts` as one word meets more than one on some links; an extension that returns neither is read as before.

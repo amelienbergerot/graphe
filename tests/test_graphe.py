@@ -338,6 +338,10 @@ def test_find_a_node_by_its_name(reader):
     assert cli.find(g, "moteur.py::pas") == [f"{M}moteur_pas"]
     assert set(cli.find(g, "pousser")) == {f"{F}flotte_pousser"}
     assert cli.find(g, "inexistant") == []
+    # T-0192: `module.name`, the module a file or a folder, whole path components only
+    assert cli.find(g, "moteur.Moteur.pas") == cli.find(g, "simulation.moteur.Moteur.pas") == [f"{M}moteur_pas"]
+    assert cli.find(g, "moteur.Moteur") == cli.find(g, "simulation.Moteur") == [f"{M}moteur"]
+    assert cli.find(g, "teur.Moteur") == cli.find(g, "flotte.Moteur") == cli.find(g, "moteur.pas") == []
 
 
 PHP = """<?php

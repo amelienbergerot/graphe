@@ -10,20 +10,18 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 ## Open
 
-- **A nested function and a top-level one whose names join alike share an id: one of them is lost.** (graphe, 2026-12-24)
+- **A nested function and a top-level one whose names join alike share an id: one of them is lost.** [T-0193] (graphe, 2026-12-24)
   For T-0190, `graphe explain run_one` gave only the tests' local `run_one`, and
   `graphe explain scripts/agent_gain.py::run_one` "no node": `run`'s nested `one`
   has the id `scripts_agent_gain_run_one`, the one the top-level `run_one`
   would have, and the graph keeps one node; read by hand with sed instead.
   An id that keeps the nesting apart from the name (or a suffix on a collision)
   would have answered.
-
-- **A name written as the code writes it, `module.function`, finds no node.** (graphe, 2026-12-17)
-  For T-0181, `graphe explain generic.contribute` answered "no node", and
-  `graphe search generic.contribute` 0 nodes, where `contribute` lists six
-  and `src/graphe/generic.py::contribute` is the one; read by hand in
-  generic.py instead. Taking `a.b` as a node `b` whose file or class is `a`
-  (`generic.py`'s `contribute`) would have answered at once.
+  Counted (2026-12-27): case loses more than nesting. Django loses 12
+  definitions of 44187, all by case (`Atomic` under `atomic`, `Task` under
+  `task`), graphe 2 (`Tables` under `tables`, and `run_one`), Grid Zero and
+  protobuf none. The Python reader alone: the generic and Go readers make a
+  taken id unique.
 
 - **Whether the graph makes an agent's work better is not measured.** [T-0156, T-0175]
   (graphe, a review the user passed on, 2026-12-08) README compares one `explain` with
@@ -578,6 +576,19 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   to its definition, would have shown both readers before the edit.
 
 ## Settled
+
+Settled by a ticket (2026-12-27):
+
+- **A name written as the code writes it, `module.function`, finds no node.** [T-0192] (graphe, 2026-12-17)
+  For T-0181, `graphe explain generic.contribute` answered "no node", and
+  `graphe search generic.contribute` 0 nodes, where `contribute` lists six
+  and `src/graphe/generic.py::contribute` is the one; read by hand in
+  generic.py instead. Taking `a.b` as a node `b` whose file or class is `a`
+  (`generic.py`'s `contribute`) would have answered at once.
+  Settled by T-0192 (2026-12-27): when nothing else bears the name, `a.b.c`
+  is `c`, or `b.c`, in the file or the folder `a/b` or `a`:
+  `django.urls.path` is `django/urls/conf.py`'s, `issues.GetIssueByID`
+  gitea's package's. Left: `graphe search a.b`, and an import's alias.
 
 Settled by a ticket (2026-12-24):
 
