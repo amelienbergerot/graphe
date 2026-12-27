@@ -214,6 +214,8 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `contribute`); found by grepping once the hold passed. When a name
   held is also a string literal or a dict key of the graph, the hook could
   name `graphe search` beside `explain`.
+  Since T-0178 the hook holds no grep, so the literal is found all the same;
+  its hints cost (T-0188), so one more waits for a measure.
 
 - **Windows Defender at times rescans a host's sources: 10 to 16 s a build.**
   (Django, sample host, 2026-11-29, T-0111) In 4 of 27 timed builds, the
@@ -363,14 +365,17 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `getValue()`'s type is unread and the send still goes by name to
   `ProtoAny.unpack` (3 pairs, 8 sites, unchanged).
 - **A C# send qualified by a library's class is ambiguous among the
-  host's methods of its name.** (efcore, sample host, 2026-12-08, T-0146)
+  host's methods of its name.** [T-0198] (efcore, sample host, 2026-12-08, T-0146)
   xUnit's `Assert.Equal` (36359 lines) gives 35855 `ambiguous` sites among
   efcore's 7 `Equal` methods, though efcore declares no `Assert`: a
   qualifier that names no class of the host does not tell the send is a
   library's. Found by counting `unattributed` and grep. When a capitalized
   qualifier names no host class, field or property, the site could be
   `external`; C#'s PascalCase properties are the risk to measure.
-- **A C# `using` alias is not followed.** (Newtonsoft.Json, sample host,
+  Measured (2026-12-27): of efcore's 108863 sends on one capitalised name, 1660
+  name nothing the host declares; some member of the host is named `Assert`
+  (68021 sends), so the name must be looked for from the send's own class.
+- **A C# `using` alias is not followed.** [T-0197] (Newtonsoft.Json, sample host,
   2026-12-08, T-0146) 310 of its files write `using Assert =
   Newtonsoft.Json.Tests.XUnitAssert;`: `Assert.AreEqual` (9445 sites) stays
   `ambiguous` among `XUnitAssert`, `CollectionAssert` and `StringAssert`
@@ -392,21 +397,23 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   among them), okio 5 of 327, moshi 2 of 99 (`public sealed class
   JsonReader : Closeable`, its first error); each build names them.
 - **A Kotlin file the grammar misreads without an error loses its
-  definitions, and nothing says so.** (ktor, sample host, 2026-12-24, T-0141)
+  definitions, and nothing says so.** [T-0196] (ktor, sample host, 2026-12-24, T-0141)
   `WebRtc.kt` has no node but its file: `tree-sitter-kotlin` 1.1.0 reads
   an `annotation class` without a body, a comment, then
   `public object WebRtc { .. }` as one expression, no error node, so the
   file is not among the skipped. Found by reading the tree of a missed
   site's target. A file whose top level holds an expression (no script has
   the suffix `.kt`) could be named as skipped, as one that does not parse.
-- **A Java file with an annotated varargs is skipped whole.** (guava,
+  Measured (2026-12-27): 21 files hold a declaration in such an expression (ktor
+  11, moshi 6, protobuf 3, okio 1); blanking `annotation` before `class` leaves 9.
+- **A Java file with an annotated varargs is skipped whole.** [T-0195] (guava,
   sample host, 2026-12-08, T-0146) `tree-sitter-java` does not read a type
   annotation before `...` (`@Nullable Object @Nullable ... args`): 13 of
   guava's 3254 Java files are skipped and named at each build, among them
   `Preconditions.java`, `Strings.java` and `Objects.java`. Being `tolerant`
   would keep them; or erasing the annotation before `...`, as C's
   attributes are (`unread`).
-- **A Rust bare call is linked to a method, which it never reaches.**
+- **A Rust bare call is linked to a method, which it never reaches.** [T-0199]
   (libsignal and protobuf, sample hosts, 2026-12-08, T-0148) Reading the
   links T-0148 gained: a closure parameter `context()` went to its `impl`'s
   `context` (libsignal's `Result.with_context`), 1 of 452 sites; T-0148's
@@ -540,7 +547,7 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   wrongly left out: a review found 10 such cases, 9 fixed. Left: the
   receivers' types, a class held in a value, a registry, `super().m()`
   run in a subclass of several classes.
-- **A Rust name behind a cycle of globs is unknown.** (libsignal, sample
+- **A Rust name behind a cycle of globs is unknown.** [T-0200] (libsignal, sample
   host, 2026-12-19, T-0184) T-0184 was to detach libsignal's 12 `impl`s
   for `uuid::Uuid` from its FFI `struct Uuid`; it detached 2. The 10 of
   `rust/bridge/shared/types/src/{ffi,jni,node}/convert.rs` stay joined:
