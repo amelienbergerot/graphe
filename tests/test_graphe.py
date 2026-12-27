@@ -329,7 +329,7 @@ def test_an_object_outside_the_repository_does_not_take_our_names(reader):
     assert site["verdict"] == "external"
 
 
-def test_find_a_node_by_its_name(reader):
+def test_find_a_node_by_its_name(reader, monkeypatch):
     import networkx as nx
     g = nx.DiGraph()
     for n in reader.nodes:
@@ -338,6 +338,11 @@ def test_find_a_node_by_its_name(reader):
     assert cli.find(g, "moteur.py::pas") == [f"{M}moteur_pas"]
     assert set(cli.find(g, "pousser")) == {f"{F}flotte_pousser"}
     assert cli.find(g, "inexistant") == []
+    # T-0192: `module.name`, the module a file or a folder, whole path components only
+    monkeypatch.setattr(cli, "_preloads", dict)  # it lists the scripts of Grid Zero, absent from the CI
+    assert cli.find(g, "moteur.Moteur.pas") == cli.find(g, "simulation.moteur.Moteur.pas") == [f"{M}moteur_pas"]
+    assert cli.find(g, "moteur.Moteur") == cli.find(g, "simulation.Moteur") == [f"{M}moteur"]
+    assert cli.find(g, "teur.Moteur") == cli.find(g, "flotte.Moteur") == cli.find(g, "moteur.pas") == []
 
 
 PHP = """<?php

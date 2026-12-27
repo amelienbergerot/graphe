@@ -30,8 +30,9 @@
                                      first edit, what it changes (T-0178)
 
 A node is designated by its id, its name (`help`, `Class.method`),
-`file::name` (`tools.py::help`), a file by its path, or, in GDScript, by the
-constant that preloads its script (`Script.function`).
+`file::name` (`tools.py::help`), `module.name` (`tools.help`, the module a file
+or a folder), a file by its path, or, in GDScript, by the constant that
+preloads its script (`Script.function`).
 
 The readers: graphe/python.py (the ast, calls resolved by types),
 graphe/godot.py (GDScript, by patterns) and graphe/js.py
@@ -1167,17 +1168,25 @@ def find(graph: nx.DiGraph, text: str) -> list[str]:
         if name in (d["name"], _bare(d["label"]), d["label"]) or d["name"].endswith("." + name) \
                 or (d["kind"] == "file" and name == d["source_file"]):  # T-0016: a file as the answers print it
             found.append(n)
-    grouped = set(found)  # T-0157: a name designates the group of its overloads, not each of them too
-    found = [n for n in found if graph.nodes[n]["kind"] != "overload" or not grouped & set(graph.predecessors(n))]
-    exact = [n for n in found if graph.nodes[n]["name"] == name]  # a method's label is `.cle()`: not exact
-    if file and len(exact) == 1:  # T-0016: in a file, `cle` is the variable, not `Gabarit.cle` too
-        return exact
     if not found and not file and "." in name:
         # `Outils.aider`: Outils preloads godot/menu/outils.gd.
         head, _, member = name.partition(".")
         scripts = _preloads().get(head, set())
         found = [n for n, d in graph.nodes(data=True)
                  if d["source_file"] in scripts and member in (d["name"], _bare(d["label"]))]
+        # T-0192: `generic.contribute`, as the code writes it: a file, else a folder (a Go package), then the name in it
+        parts = name.split(".")
+        for i, inside in itertools.product(range(1, len(parts)), (posixpath.splitext, posixpath.split)):
+            if found:
+                break
+            module, member = "/" + "/".join(parts[:i]), ".".join(parts[i:])
+            found = [n for n, d in graph.nodes(data=True)
+                     if d["name"] == member and f"/{inside(d['source_file'])[0]}".endswith(module)]
+    grouped = set(found)  # T-0157: a name designates the group of its overloads, not each of them too
+    found = [n for n in found if graph.nodes[n]["kind"] != "overload" or not grouped & set(graph.predecessors(n))]
+    exact = [n for n in found if graph.nodes[n]["name"] == name]  # a method's label is `.cle()`: not exact
+    if file and len(exact) == 1:  # T-0016: in a file, `cle` is the variable, not `Gabarit.cle` too
+        return exact
     return sorted(found)
 
 
