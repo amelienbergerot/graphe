@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from test_generic import Project
 
 from graphe.readers import READERS
@@ -423,3 +424,38 @@ def test_a_rust_bare_call_goes_to_a_function_never_a_method_nor_a_closure_s_name
         *((f"src_other_rs_{f}", "src_other_rs_any") for f in "ghi")}
     verdicts = _verdicts(contribution)
     assert {line for line, v in verdicts.items() if v == "external"} == {f"src/other.rs:{n}" for n in (2, 4, 6)}
+
+
+@pytest.mark.parametrize("child", ["a_child", "z_child"])
+def test_a_rust_name_behind_a_cycle_of_globs_is_found_from_either_module(tmp_path: Path, child: str):
+    """T-0200: libsignal's `ffi/convert.rs`, `use super::*;`, its module `pub use convert::*;`: a name the parent, the
+    child or a sibling declares, one of a crate, `uuid`, are found from both, the child read first (`a_child`) or its
+    parent; the `impl` for `uuid::Uuid` is not the `struct Uuid`'s."""
+    parent = "\n".join([f"mod {child};", f"pub use {child}::*;", "mod sibling;", "pub use sibling::*;",
+                        "mod same;", "pub use same::same;", "mod far;", "pub use crate::ffi::far::far;",
+                        "pub use neon::prelude::*;", "pub fn of_parent() {}", "pub struct Uuid;", "impl Uuid { fn own(&self) {} }",
+                        "fn p() { of_parent(); of_child(); of_sibling(); same(); far(); uuid::now(); }"])
+    contribution = READERS["rust"](Project(tmp_path, {
+        "Cargo.toml": CARGO.format(name="t", dependencies='uuid = "1"\nneon = "1"\n'),
+        "src/lib.rs": "mod ffi;\n",
+        "src/other.rs": "fn of_parent() {}\nfn of_child() {}\nfn of_sibling() {}\n"
+                        "fn same() {}\nfn far() {}\nfn now() {}\n",
+        "src/ffi/mod.rs": parent + "\n",
+        "src/ffi/sibling.rs": "pub fn of_sibling() {}\n",
+        "src/ffi/same.rs": "pub fn same() {}\n",
+        "src/ffi/far.rs": "pub fn far() {}\n",
+        f"src/ffi/{child}.rs": """\
+            use super::*;
+            use super::of_sibling;
+            use uuid::Uuid;
+            pub fn of_child() {}
+            impl From<u8> for Uuid { fn from(n: u8) -> Self { todo!() } }
+            fn c() { of_parent(); of_child(); of_sibling(); same(); far(); uuid::now(); }
+            """}))
+    ours = {"src_ffi_mod_rs_of_parent", f"src_ffi_{child}_rs_of_child", "src_ffi_sibling_rs_of_sibling",
+            "src_ffi_same_rs_same", "src_ffi_far_rs_far"}
+    calls = _calls(contribution)
+    for caller in ("src_ffi_mod_rs_p", f"src_ffi_{child}_rs_c"):
+        assert {t: v for (s, t), v in calls.items() if s == caller} == dict.fromkeys(ours, "EXTRACTED")
+    assert {s["verdict"] for s in contribution["sites"] if s["name"] == "now"} == {"external"}
+    assert f"src_ffi_{child}_rs_uuid" in {n["id"] for n in contribution["nodes"]}

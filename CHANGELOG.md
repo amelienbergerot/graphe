@@ -18,6 +18,8 @@ A C# send on a library's class, `Assert.Equal(..)`, is `external` when no class 
 
 A Rust bare call `f()` goes to a function only, never to a method, and to none of the host when `f` is a parameter, a closure or a `match` arm's binding (T-0199): it is `external`. A `match` arm's guard and an `if let`'s value are read before the names they bind. Gained and lost `calls`: bevy 235 and 109, tokio 15 and 16, libsignal none and 22, anyhow and flatbuffers none and 5; the accuracy scores on tokio are unchanged (precision 100%, recall 93%). Lost too: 7 of tokio's `test!(broadcast, set_broadcast(true))`, sends its macro writes.
 
+A Rust name behind a cycle of globs is found (T-0200): a module and its child that glob each other (`use super::*;`, `pub use child::*;`), and a module that re-exports its namesake by a whole path (`pub use crate::fs::read::read;`). `calls` gained and lost: bevy 2380 and 85, libsignal 149 and 10, tokio 88 and 11, flatbuffers 6 and 1, anyhow 4 and 0, the gained sure. The lost were to a namesake of the right one, but one, bevy's `Affine3::from_transpose()`. An `impl` for a library's type behind such a glob (`impl Tr for uuid::Uuid`) no longer joins the host's `Uuid`. The accuracy scores on tokio are unchanged.
+
 ### Contract
 
 A Rust `fn` in a method's body is the function `f`, no longer the method `C.f` of its `impl` (T-0199): its id drops the class, `.._interest_mio_add` -> `.._mio_add` (tokio 10 nodes, libsignal 26, bevy 43, protobuf 3).

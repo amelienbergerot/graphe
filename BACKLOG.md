@@ -508,6 +508,11 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   wrongly left out: a review found 10 such cases, 9 fixed. Left: the
   receivers' types, a class held in a value, a registry, `super().m()`
   run in a subclass of several classes.
+
+## Settled
+
+Settled by tickets (2026-12-27):
+
 - **A Rust name behind a cycle of globs is unknown.** [T-0200] (libsignal, sample
   host, 2026-12-19, T-0184) T-0184 was to detach libsignal's 12 `impl`s
   for `uuid::Uuid` from its FFI `struct Uuid`; it detached 2. The 10 of
@@ -519,11 +524,10 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Reading a glob that cycles back as bringing nothing (a name in the cycle
   is found where it is declared) would settle them, and the calls behind
   such globs too: to measure on tokio's benchmark and on bevy's globs.
-
-## Settled
-
-Settled by tickets (2026-12-27):
-
+  Settled by T-0200 (2026-12-27): the globs are walked, each module once, so
+  the answer is the same from any module of the cycle. The 10 `impl`s left the
+  FFI `Uuid`; `calls` gained on bevy 2380, libsignal 149, tokio 88, bevy's
+  build 4.5% longer (14.55 -> 15.2 s).
 - **A Rust bare call is linked to a method, which it never reaches.** [T-0199]
   (libsignal and protobuf, sample hosts, 2026-12-08, T-0148) Reading the
   links T-0148 gained: a closure parameter `context()` went to its `impl`'s
