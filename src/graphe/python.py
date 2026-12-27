@@ -38,6 +38,10 @@ core draws the variables' nodes, so it draws these links (`reads`, `writes`) too
 
 T-0202: a property with a setter has its getter's type; `x.__class__()` and `type(x)()` build an object of `x`'s class;
 what the wrapper of a method's decorator sets on `self` is an attribute of the method's class (`_wrapped`).
+
+T-0204: a name a module does not bind itself is looked for in the modules it imports by `*` (`_starred`), which bring the
+names of their `__all__`, or without one all but those with a leading underscore. A name that a module outside the host, or
+an `__all__` not read, may bring too has no type.
 """
 
 from __future__ import annotations
@@ -45,6 +49,7 @@ from __future__ import annotations
 import ast
 import builtins
 import hashlib
+import math
 import os
 import pickle
 import re
@@ -503,10 +508,157 @@ class Reader:
         if package.imports.get(name) in own or package.imports.get(sub.import_name) in own:
             return sub
         bound = name in package.imports or name in package.functions or name in package.classes \
-            or name in package.variables
+            or name in package.variables or self._starred(package, name) == {sub}
         return None if bound else sub
 
+    def _stars(self, m: Module) -> tuple[dict[str, float], list[tuple], set[str]]:
+        """T-0204: the last line where a module binds each name itself; its `import *`, the last first: (line, the
+        module's name, whether no `if` nor `try` holds it); the names it deletes.
+        shortcut: a module whose only `import *` are under a `with` (`suppress(ImportError)`) or a loop is read as one
+        without, as `_read_import` does not enter these; to enter them if a host imports so."""
+        def compute():
+            lines: dict[str, float] = defaultdict(int)
+            for name, line in [*self._bound(m.tree), *((d.name, d.lineno) for d in self._definitions(m.tree.body))]:
+                name = name.partition(".")[0]  # `import a.b` binds `a`
+                lines[name] = max(line, lines[name])
+            lines.update(dict.fromkeys(m.rebound, math.inf))  # `global f` in a function: at any time
+            stars = [(n.lineno, self._import_entries(m, n)["*"][1], n in m.tree.body)
+                     for n in self._statements(m.tree.body) if isinstance(n, ast.ImportFrom) and n.names[0].name == "*"]
+            deleted = {n.id for n in self._own_nodes(m.tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Del)
+                       and n.lineno >= lines[n.id]}
+            return dict(lines), sorted(stars, reverse=True), deleted
+        return self._guard(("stars", m.id), compute)
+
+    def _starred(self, m: Module, name: str) -> set:
+        """The modules `import *` may bring a name of `m` from, None for what is not seen: one outside the host, an
+        `__all__` not read. Empty: `m` binds it itself, or nothing does; several: not known."""
+        def compute():
+            try:
+                return self._givers(m, name, {(m, name)}) - {m}
+            # shortcut: a chain of some 300 modules, each importing the next by `*`, settles nothing; to follow it without
+            # recursion if a host has one.
+            except RecursionError:
+                return {None, ...}
+        return self._guard(("starred", m.id, name), compute) if "*" in m.imports else set()
+
+    def _givers(self, m: Module, name: str, seen: set, until: float = math.inf) -> set:
+        """The modules that may bind `name` as `m` sees it, `m` included: the last binding wins, before the line `until`.
+        A star import under an `if` or a `try`, or of what is not seen, does not hide a name `m` binds."""
+        lines, stars, _ = self._stars(m)
+        own, found = lines.get(name), set()
+        for line, base, always in stars:
+            if own and own >= line:
+                break
+            if line > until:
+                continue
+            target = self._module(base)
+            # `...` beside None, several: a file of the host that does not parse, or a name two bear, may bring ours
+            given = self._given(target, name, seen) if target else {None, ...} if base in self._by_import else {None}
+            if own and (not always or None in given):
+                continue
+            found |= given
+            if always and given and None not in given:
+                own = None
+                break
+        # a package's submodule of that name: loaded after the star import, it hides what this brings. Its own star
+        # import (`from .glob import *`, `glob` in it) comes after it.
+        sub = self._module(f"{m.import_name}.{name}")
+        if found - {m} and sub and found != {sub}:
+            return {None, ...}
+        return found | ({m} if own else set())
+
+    def _given(self, m: Module, name: str, seen: set) -> set:
+        """The modules that may bind the `name` that `from m import *` brings."""
+        listed = self._all(m)
+        if name.startswith("_") if listed is None else listed is not False and name not in listed:
+            return set()
+        if (m, name) in seen:  # a cycle: what the module binds itself is there first
+            return {m} if name in self._stars(m)[0] else set()
+        seen.add((m, name))
+        givers = self._givers(m, name, seen)
+        if givers == {m} and (name in self._stars(m)[2] or self._leads_back(m, name, seen)):
+            return set()
+        if listed is False:
+            return givers and givers | {None}
+        # listed and not bound: a submodule, or bound in a way not read
+        return givers or (set() if listed is None else {m} if self._module(f"{m.import_name}.{name}") else {m, None})
+
+    def _leads_back(self, m: Module, name: str, seen: set) -> bool:
+        """Whether `m` has `name` by an import from a module that is looking for it (`from p import app` in `p/views.py`,
+        and `from .views import *` in `p`): it then brings what is there already."""
+        start, passed = (m, name), set()
+        while name not in m.functions and name not in m.classes:
+            imp = m.imports.get(name, ("",))
+            if imp[0] != "symbol":
+                return False
+            m, name = self._module(imp[1]), imp[2]
+            if m is None or (m, name) in passed:
+                return False
+            if (m, name) in seen:
+                return (m, name) != start
+            passed.add((m, name))
+            givers = self._givers(m, name, seen | passed)
+            m = next(iter(givers)) if len(givers) == 1 else None
+            if m is None:
+                return False
+            if (m, name) in seen:
+                return (m, name) != start
+        return False
+
+    def _all(self, m: Module) -> frozenset | bool | None:
+        """The names of a module's `__all__`, those a `+=` under an `if` adds included; None without one; False if not
+        read: anything but a list of strings, another module's `__all__` and their sum."""
+        def compute():
+            names, written = None, 0
+            for n in self._statements(m.tree.body):
+                if isinstance(n, ast.ImportFrom) and any("__all__" == (a.asname or a.name) for a in n.names):
+                    value = ast.Name("__all__")
+                elif isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and n.value and any(
+                        isinstance(t, ast.Name) and t.id == "__all__" for t in getattr(n, "targets", None) or [n.target]):
+                    value, written = n.value, written + 1
+                else:
+                    continue
+                added = self._listed(value, m)
+                if added is False or (names is None if isinstance(n, ast.AugAssign) else n not in m.tree.body):
+                    return False
+                names = names | added if isinstance(n, ast.AugAssign) else added
+            # `__all__.append(x)`, `__all__[:] = ..`, `for __all__ in ..`, in a function too
+            others = sum(isinstance(n, (ast.Attribute, ast.Subscript)) and self._final_name(n.value) == "__all__"
+                         or isinstance(n, ast.Name) and n.id == "__all__" and not isinstance(n.ctx, ast.Load)
+                         for n in ast.walk(m.tree))
+            return names if others == written else False
+        return self._guard(("all", m.id), compute)
+
+    def _listed(self, e: ast.expr, m: Module) -> frozenset | bool:
+        """The strings of an `__all__`'s value, False if not read."""
+        if isinstance(e, (ast.List, ast.Tuple)):
+            parts = [frozenset([x.value]) if isinstance(x, ast.Constant) else
+                     self._listed(x.value, m) if isinstance(x, ast.Starred) else False for x in e.elts]
+        elif isinstance(e, ast.BinOp) and isinstance(e.op, ast.Add):
+            parts = [self._listed(e.left, m), self._listed(e.right, m)]
+        else:
+            base = None
+            if isinstance(e, ast.Name) and m.imports.get(e.id, ("",))[-1] == "__all__":  # `from x import __all__ as e`
+                base = m.imports[e.id][1]
+            elif isinstance(e, ast.Attribute) and e.attr == "__all__":
+                path = ast.unparse(e.value)  # a submodule an `import *` of the package loads, when not imported
+                base = ".".join(m.imports.get(path, ("", m.import_name, path))[1:])
+            other = self._module(base)
+            parts = [other is not None and self._all(other)]
+        return False if False in parts or None in parts else frozenset().union(*parts)
+
     def _from_module(self, m: Module, name: str):
+        if "*" not in m.imports or not (givers := self._starred(m, name)):
+            return self._own(m, name)
+        if len(givers) > 1:
+            return None
+        [giver] = givers
+        if giver is None:
+            return ("external", name)
+        sub = self._submodule(giver, name)
+        return ("module", sub) if sub else self._own(giver, name)
+
+    def _own(self, m: Module, name: str):
         if name in m.functions:
             return ("function", m.functions[name])
         if name in m.classes:
@@ -687,7 +839,33 @@ class Reader:
                     return self._guard(("local", scope.id, name, here),
                                        lambda p=scope, s=sources: self._from_sources(s, p, m))
             scope = scope.parent
+        if "*" in m.imports and self._starred(m, name) and self._shadowed(name, f, m, line):
+            return self._own(m, name)
         return self._from_module(m, name)
+
+    def _shadowed(self, name: str, f: Function | None, m: Module, line: int) -> bool:
+        """T-0204: whether a function around the line, or the class whose body holds it, binds a name an `import *` brings:
+        a parameter without annotation, an unpacking, a type parameter, a class's attribute, which `_local_name` does not
+        tell; or the module does, and uses it before the `import *`.
+        shortcut: a use between two `import *` that both bring the name is read as one after the last; to give the use's
+        line to `_starred` if a host has one."""
+        def by_line():
+            scopes = defaultdict(list)
+            for s in [*self.functions, *self.classes]:
+                if "*" in s.module.imports:
+                    for n in range(s.node.lineno, s.node.end_lineno + 1):
+                        scopes[s.module, n].append(s)
+            return scopes
+        if f is None and line < self._stars(m)[1][0][0] and self._givers(m, name, {(m, name)}, line) == {m}:
+            return True
+        around = [*self._guard(("scopes",), by_line).get((m, line), ())]
+        inner = max(around, key=lambda s: s.node.lineno, default=None)
+        while f is not None:  # an annotation in a string has no line of its own
+            around.append(f)
+            f = f.parent
+        return any(any(p.name == name for p in s.node.type_params) or (isinstance(s, Function) or s is inner) and (
+            self._bindings(s.node)[name] or (name in s.locals if isinstance(s, Function) else
+                                             name in s.methods or name in s.attributes)) for s in around)
 
     def type_of(self, e: ast.expr, f: Function | None, m: Module):
         """What an expression is: ("module" | "class" | "instance" |
@@ -817,7 +995,8 @@ class Reader:
             # without `__init__.py`) reaches nothing (none in Django); give it its submodules if a host calls so.
             if sub := self._submodule(t[1], name):  # T-0096: `pkg.a.f()` after `import pkg.a`
                 return ("module", sub)
-            return self._from_module(t[1], name) or ("absent", t[1], name)
+            return self._from_module(t[1], name) or \
+                (None if len(self._starred(t[1], name)) > 1 else ("absent", t[1], name))
         if kind == "instance" and name == "__class__" and not self._bearer(t[1], name):  # a proxy defines its own
             return ("class", *t[1:])
         if kind in ("instance", "class"):
@@ -895,8 +1074,12 @@ class Reader:
             if target[1] in ("min", "max", "next") and call.args:
                 return self._element(self.type_of(call.args[0], f, m))
             # the builtin: not what `type("C", ..)` returns, a method nor a parameter of that name
-            if isinstance(call.func, ast.Name) and call.func.id == "type" and len(call.args) == 1 \
+            if isinstance(call.func, ast.Name) and call.func.id == "type" and len(call.args) in (1, 3) \
                     and not self._is_local("type", f) and "type" not in m.variables and "type" not in m.imports:
+                if len(call.args) == 3:  # T-0204: `type("C", (Base,), {})`: left to the names if a base may be ours
+                    bases = call.args[1].elts if isinstance(call.args[1], ast.Tuple) else [call.args[1]]
+                    known = [self.type_of(b, f, m) for b in bases]
+                    return ("external", "type") if all(t and t[0] == "external" for t in known) else None
                 t = self.type_of(call.args[0], f, m)
                 return ("class", *t[1:]) if t and t[0] == "instance" else ("external", "type")
             if target[1] in ("cast",) and call.args:
@@ -1026,9 +1209,9 @@ class Reader:
     def _imported_use(self, n: ast.AST, f: Function | None, m: Module) -> None:
         """T-0194: `NAME`, imported from its module, or `module.NAME`: a use of the host's module variable it is.
         shortcut: a name the function binds anywhere but by an import, a comprehension's too, is no use in all of it; a
-        class's body, and the methods of a class in a function, do not see such a binding; a name the module assigns
-        too (`except ImportError: NAME = None`) and `import *` are not followed; `NAME.append(x)` is a read. To read the
-        scopes as Python does if a host's readers suffer."""
+        class's body, and the methods of a class in a function, do not see such a binding, but for an `import *`'s name;
+        a name the module assigns too (`except ImportError: NAME = None`) is not followed; `NAME.append(x)` is a read. To
+        read the scopes as Python does if a host's readers suffer."""
         if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
             scope = self._scope(n.id, f)
             if scope is None and n.id in m.variables:
@@ -1036,6 +1219,8 @@ class Reader:
             imp = scope.locals[n.id][0][0] if scope and scope.locals[n.id][0][1] == "import" else \
                 m.imports.get(n.id, ("",))
             found = self._variable(self._module(imp[1]), imp[2]) if imp[0] == "symbol" else None
+            if "*" in m.imports and scope is None and self._starred(m, n.id):
+                found = None if self._shadowed(n.id, f, m, n.lineno) else self._variable(m, n.id)
             root = n
         elif isinstance(n, ast.Attribute) and n.attr in self._variable_names:
             t = self.type_of(n.value, f, m)
@@ -1062,7 +1247,11 @@ class Reader:
     def _variable(self, m: Module | None, name: str) -> tuple[str, str] | None:
         """(file, name) of the variable that `name` is in a module, through those that re-export it."""
         seen = set()
-        while m is not None and m not in seen and name not in m.functions and name not in m.classes:
+        while m is not None:
+            if givers := self._starred(m, name):
+                m = next(iter(givers)) if len(givers) == 1 else None
+            if m is None or m in seen or name in m.functions or name in m.classes:
+                return None
             if name in m.variables:
                 return m.rel, name
             seen.add(m)
@@ -1243,19 +1432,21 @@ class Reader:
 
     def _bindings(self, node: ast.AST) -> Counter:
         """How many times a function or a module binds each name, its parameters, imports and patterns included."""
-        def names():
-            for n in self._own_nodes(node):
-                if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load):
-                    yield n.id
-                elif isinstance(n, ast.arg):
-                    yield n.arg
-                elif isinstance(n, ast.alias):
-                    yield n.asname or n.name
-                elif isinstance(n, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and n.name:
-                    yield n.name
-                elif isinstance(n, ast.MatchMapping) and n.rest:
-                    yield n.rest
-        return self._guard(("bindings", id(node)), lambda: Counter(names()))
+        return self._guard(("bindings", id(node)), lambda: Counter(name for name, _ in self._bound(node)))
+
+    def _bound(self, node: ast.AST):
+        """Each name `_bindings` counts, with its line."""
+        for n in self._own_nodes(node):
+            if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load):
+                yield n.id, n.lineno
+            elif isinstance(n, ast.arg):
+                yield n.arg, n.lineno
+            elif isinstance(n, ast.alias):
+                yield n.asname or n.name, n.lineno
+            elif isinstance(n, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and n.name:
+                yield n.name, n.lineno
+            elif isinstance(n, ast.MatchMapping) and n.rest:
+                yield n.rest, n.lineno
 
     @staticmethod
     def _scope(name: str, f: Function | None) -> Function | None:

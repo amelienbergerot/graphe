@@ -607,6 +607,271 @@ def test_an_attribute_s_type_is_given_only_when_nothing_disputes_it(tmp_path: Pa
     assert {c for s, _, c in calls if s == "a_leaf_p"} == {"property", "on a_root"}
 
 
+def _star_host(tmp_path: Path, sources: dict[str, str]) -> python.Reader:
+    for rel, text in sources.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(textwrap.dedent(text), encoding="utf-8")
+    return python.Reader([tmp_path / rel for rel in sources], root=tmp_path)
+
+
+def test_a_name_brought_by_a_star_import_is_its_module_s(tmp_path: Path):
+    """T-0204: by `__all__` (a list, a `+=`, another module's), else every name without a leading underscore; through
+    another star import, a cycle of them; the last binding wins. Unknown: a name an outside module, a file that does not
+    parse or an `__all__` that is not read may bring."""
+    read = _star_host(tmp_path, {
+        "pkg/__init__.py": """
+            from pkg.fields import *
+            from pkg.fields import __all__ as fields_all
+            from pkg.plain import *
+            from .round import *
+            from . import base
+            from .base import *
+
+            __all__ = fields_all + ["helper", *base.__all__]
+            __all__ += ("turn", "late", "sub")
+
+
+            def late(): pass
+        """,
+        "pkg/fields.py": """
+            __all__ = ["Char", "_listed"]
+
+
+            class Char: pass
+            def _listed(): pass
+            def left_out(): pass
+        """,
+        "pkg/plain.py": """
+            def helper(): pass
+            def _private(): pass
+            def late(): pass
+        """,
+        "pkg/round.py": """
+            from .turn import *
+            def there(): pass
+        """,
+        "pkg/turn.py": """
+            from .round import *
+            def turn(): there()
+        """,
+        "pkg/base.py": """
+            __all__ = ["early"]
+            def early(): pass
+        """,
+        "pkg/sub.py": "def f(): pass\n",
+        "outside.py": """
+            from pkg.plain import *
+            from lib import *
+
+
+            def named(): helper()
+            def libs(): thing(); print()
+        """,
+        "blurred.py": """
+            __all__ = [n for n in dir() if n != "helper"]
+            def late(): pass
+            def helper(): pass
+        """,
+        "blur.py": "from blurred import *\n",
+        "broken.py": "def (:\n",
+        "unsure.py": "from broken import *\nmade()\n",
+        "use.py": """
+            import blur
+            import outside
+            import pkg
+            from pkg import Char, early
+            from pkg import *
+
+
+            def all_(): pkg.Char(); pkg._listed(); Char()
+            def listed(): _listed()
+            def plain(): pkg.helper(); helper()
+            def private(): pkg._private(); _private()
+            def left(): pkg.left_out(); left_out()
+            def through(): pkg.turn(); turn(); pkg.there()
+            def unlisted(): there()
+            def bound_after(): pkg.late(); late()
+            def summed(): early()
+            def submodule(): sub.f()
+            def unread(): blur.helper()
+            def out(): outside.thing(); outside.late()
+        """})
+    calls = {(s.removeprefix("use_"), t) for s, t in _links(read) if s.startswith("use_")}
+    assert calls == {("all_", "pkg_fields__listed"), ("listed", "pkg_fields__listed"), ("plain", "pkg_plain_helper"),
+                     ("through", "pkg_turn_turn"), ("through", "pkg_round_there"), ("bound_after", "pkg___init___late"),
+                     ("summed", "pkg_base_early"), ("submodule", "pkg_sub_f")}
+    assert ("use_all_", "pkg_fields_char") in _links(read, "uses")
+    assert ("pkg_turn_turn", "pkg_round_there") in _links(read)
+    assert not [t for s, t in _links(read) if s.startswith("outside_")]
+    verdicts = {(s["expr"], s["verdict"]) for s in read.sites}
+    assert {("outside.thing", "external"), ("thing", "external"), ("helper", "unknown"), ("print", "external"),
+            ("made", "unknown"), ("pkg._private", "absent"), ("pkg.left_out", "absent"), ("blur.helper", "ambiguous")} <= verdicts
+
+
+def test_a_star_import_yields_to_a_nearer_binding(tmp_path: Path):
+    """T-0204: a star import hides what precedes it, unless it is under an `if` or a `try`, and two under one do not
+    settle; a parameter, a local, a loop's variable, a type parameter, an enclosing function's or class's name hide its
+    names. Its variables are read, its classes are bases; a package's submodule gives way to the function of its name; in
+    a cycle, each module has its own."""
+    read = _star_host(tmp_path, {
+        "lib_a.py": """
+            LIMIT = 3
+            class Base:
+                def run(self): pass
+            def f(): pass
+            def g(): pass
+            def h(): pass
+            def sleep(): pass
+        """,
+        "lib_b.py": "def f(): pass\n",
+        "either.py": """
+            import sys
+            if sys.platform == "win32":
+                from lib_a import *
+            else:
+                from lib_b import *
+        """,
+        "kept.py": """
+            def f(): pass
+            def g(): pass
+            try:
+                from lib_a import *
+            except ImportError:
+                pass
+        """,
+        "ring.py": "def same(): pass\nfrom loop import *\n",
+        "loop.py": "def same(): pass\nfrom ring import *\n",
+        "wait/__init__.py": "from .sleep import *\n",
+        "wait/sleep.py": "def sleep(): pass\n",
+        "use.py": """
+            import either
+            import kept
+            import wait, ring
+            def f(): pass
+            from lib_a import *
+            def g(): pass
+
+
+            class Leaf(Base):
+                def go(self): self.run()
+                def h(self): h()
+
+
+            def hidden(): f()
+            def bound_after(): g()
+            def reads(): return LIMIT
+            def two(): either.f()
+            def one(): either.g()
+            def under_try(): kept.f(); kept.h()
+            def package(): wait.sleep()
+            def cycle(): ring.same()
+            def generic[Base](x: Base): x.run()
+            def parameter(h, LIMIT): h(); return LIMIT
+            def loop():
+                for h, _ in []: h()
+            def unpacked():
+                h, x = pair()
+                def inner(): h()
+                class In:
+                    y = h()
+                    def m(self): h()
+
+
+            class Body:
+                h, x = pair()
+                y = h()
+        """})
+    calls = {(s.removeprefix("use_"), t) for s, t in _links(read) if s.startswith("use")}
+    assert calls == {("leaf_go", "lib_a_base_run"), ("leaf_h", "lib_a_h"), ("hidden", "lib_a_f"),
+                     ("bound_after", "use_g"), ("one", "lib_a_g"), ("under_try", "kept_f"), ("under_try", "lib_a_h"),
+                     ("package", "wait_sleep_sleep"), ("cycle", "ring_same")}
+    assert ("use_leaf", "lib_a_base") in _links(read, "inherits")
+    assert read._imported_uses["use.py"] == [["lib_a.py", "LIMIT", "reads", 17]]
+
+
+def test_a_star_import_that_leads_back_leaves_the_binding_it_finds(tmp_path: Path):
+    """T-0204: a module that imports a name back from the package that imports it by `*` (Flask's `from p import app`)
+    brings nothing: the earlier binding, another star import or the submodule stands. A submodule wins over the star
+    import of another module that has its name; a use before the star import sees the earlier binding; a name deleted
+    is not brought; a chain too long is not followed."""
+    chain = {f"m{i}.py": f"from m{i - 1} import *\n" for i in range(1, 700)}
+    read = _star_host(tmp_path, {
+        "p/__init__.py": """
+            from .core import App
+            app = App()
+            from .first import *
+            from .views import *
+            from .late import X
+            late()
+        """,
+        "p/core.py": """
+            class App:
+                def route(self): pass
+        """,
+        "p/first.py": """
+            class Base:
+                def m(self): pass
+            def late(): pass
+        """,
+        "p/views.py": """
+            from p import app, Base, utils
+
+
+            class Leaf(Base):
+                def go(self): self.m()
+            def view(): app.route(); utils.f()
+        """,
+        "p/utils.py": "def f(): pass\n",
+        "p/late.py": "X = 1\ndef f(): pass\n",
+        "d.py": """
+            def f(): pass
+            def m(): pass
+            def route(): pass
+        """,
+        "u.py": """
+            import p
+            from p import app, late
+            def go(): app.route(); p.utils.f()
+            def module(): late.f()
+            def function(): late()
+        """,
+        "v.py": """
+            from p.views import *
+            def go(): app.route()
+        """,
+        "gone.py": "def g(): pass\ndel g\n",
+        "early.py": """
+            class Base:
+                def m(self): pass
+            class Before(Base): pass
+            from p.first import *
+            from gone import *
+            class After(Base): pass
+            g()
+        """,
+        "m0.py": "def far(): pass\n", **chain, "end.py": "from m699 import *\nfar()\n"})
+    route, f = "p_core_app_route", "p_utils_f"
+    assert _links(read) == {("p_views_leaf_go", "p_first_base_m"), ("p_views_view", route), ("p_views_view", f),
+                            ("u_go", route), ("u_go", f), ("u_module", "p_late_f"), ("v_go", route)}
+    assert {("early_before", "early_base"), ("early_after", "p_first_base")} <= _links(read, "inherits")
+
+
+def test_a_class_built_by_type_is_a_library_s_only_by_its_bases(tmp_path: Path):
+    """T-0204: `type("C", (Base,), {})` is left to the names when a base may be the host's."""
+    read = _star_host(tmp_path, {"a.py": """
+        import lib
+
+
+        class R:
+            def save(self): pass
+
+
+        def ours(base): type("T", (base,), {})().save()
+        def theirs(ns): type("T", (lib.Base,), ns)().save()
+        """})
+    assert [s["verdict"] for s in read.sites if s["name"] == "save"] == ["ours?", "external"]
+
+
 def test_import_a_dotted_module_then_call_through_it(tmp_path: Path):
     """T-0096: `import pkg.a` binds `pkg`; `pkg.a.f()` goes through the package to its submodule, at the top of a
     file and in a function, and the file imports `pkg.a` as well as `pkg`. A name the package binds itself, by a
