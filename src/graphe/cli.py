@@ -75,6 +75,7 @@ graph older than the host's code or than the tool rebuilds it first.
 from __future__ import annotations
 
 import functools
+import gc
 import hashlib
 import importlib.util
 import itertools
@@ -93,7 +94,7 @@ import webbrowser
 from collections import Counter, defaultdict
 from collections.abc import Set
 from concurrent.futures import ProcessPoolExecutor
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import networkx as nx
@@ -568,6 +569,18 @@ def _missed(graph: nx.DiGraph, n: str) -> None:
             print(f"    {causes[cause]} {text}")
 
 
+@contextmanager
+def _uncollected():
+    """T-0208: no cycle collected meanwhile: on efcore 5 s of 36 went to look for them among millions of live objects,
+    for 0.1 GB of 1.8 freed."""
+    gc.disable()
+    try:
+        yield
+    finally:
+        gc.enable()
+
+
+@_uncollected()
 def build(quiet: bool = False, listed: set[str] | None = None) -> int:
     start, began = time.monotonic(), time.time()
     OUTPUT.mkdir(exist_ok=True)
@@ -1372,8 +1385,8 @@ def _callers_of(graph: nx.DiGraph, y: str) -> list[str]:
     reached = _reached(graph, y)
     own = {s for s in graph.predecessors(y) if "method" in graph[s][y]["relations"]} if len(reached) > 1 else set()
     above = _bases(graph, own)
-    return [s for t in reached for s in graph.predecessors(t)
-            if CALLS & set(graph[s][t]["relations"]) and (t == y or _may_run(graph, graph[s][t]["contexts"], own, above))]
+    return [s for t in reached for s, _, link in graph.in_edges(t, data=True)  # no `graph[s][t]`: 5 million on efcore
+            if not CALLS.isdisjoint(link["relations"]) and (t == y or _may_run(graph, link["contexts"], own, above))]
 
 
 def _may_run(graph: nx.DiGraph, contexts: list[str], own: set[str], above: set[str]) -> bool:

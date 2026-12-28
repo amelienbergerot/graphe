@@ -12,6 +12,16 @@ a `global using` or a project's `<Using Include>`, but where the file opens a li
 from its outer class, its heirs and a `using static`. Otherwise, and when several classes of the host are `X` or `X` has
 several `m` (copies of a class), the send is left to the name.
 
+`x.M()`, `this.x.M()` and `x.y.M()` (T-0208) go to the `M` of the type of the last name, found as `this.M()`'s below,
+but an instance's, unless `x` is named as its type. `x` is what binds it nearest: a local or a parameter in scope
+(`Use.bound`, the generic reader's), else a field or a property of its class, its bases, then the classes around it,
+those it may see. A name's type is the one written, or its `new C(..)`'s; one with none hides a field all the same. A
+type is found as a base is, from its own class first, `Outer.C` and `N.C` only where `Outer` and `N` are seen. Left to the name:
+a type of several classes or none of the host's, a type parameter, a `C?` of a struct without `?.`, an interface's `M`
+with no body (one with a body is by name, `ours?`), and an `M` no host class has, which may be an extension's. By name
+too, as `this.M()` is, when an extension method of the host is an `M` of the call's count: C# takes it when no `M` of the
+class suits the arguments, whose types are not read. A bare or a `base.` call never reaches one.
+
 `base.M()`, `this.M()` and a bare `M()` (T-0205) go to the `M` C# reaches: the nearest host base's for `base.`, the
 class's own first for the others, then, for a bare one, that of the classes around it, each with its bases. On the way, a
 class is told from its namesakes (`Class`): a partial one is its parts, `C` and `C<T>` are two, a base is the class its
@@ -20,18 +30,21 @@ over. Sure (`ours`) when every base up to the last is one class of the host; by 
 a base that may be a library's, which may have an overload. Left to the name: no `M` found before such a base, an `M`
 that is a field, a property, an event, without a body or in a misread file, a farther base's overload of the same
 count, a name that a local, a parameter or a local function of the class has, a call in an interface, a base in a file
-of several namespaces, one that an `#if` chooses. An extension of the same count (`Go(this C, string)`) is not looked for.
+of several namespaces, one that an `#if` chooses.
 
-shortcut: a class is known by its bare name, so the names of all its namesakes are seen, and a local is seen in its whole
-class: a send is left to the name too often; to scope them if a host's sends stay `ambiguous`.
+shortcut: a chained send (`x.F().M()`, `x[0].M()`), a cast, a property an interface inherits, a send over
+`generic.TEXT`, one only an extension method can answer are left to the name; to read what a method returns if a host's
+sends stay `ambiguous`.
+shortcut: for `X.m()`, a class is known by its bare name, so the names of all its namesakes are seen, and a local is seen
+in its whole class: a send is left to the name too often; to scope them if a host's sends stay `ambiguous`.
 shortcut: a library's class opened by `using static` is taken to bring no property; to read it as an outside base if a
 host's send is wrongly `external`.
 shortcut: a `<Using Include>` opens its namespace to every file, not its project's only, one with an `Alias` is not
 followed, a `namespace B {` inside `namespace A {` is read as `A` and `B`, both the file's, and a base named as a nested
 class of the host is taken for it; to read each if a host's send goes to a namesake, or stays `ambiguous`.
 shortcut: only a bare `X` is a class, not `N.X.m()` nor `pb::X.m()`; to read the path if a host's stay `ambiguous`.
-shortcut: a name in lower case (`m()`) is not looked for in the bases, its delegates not captured; to read them if a
-host's stay `ambiguous`.
+shortcut: a name in lower case (`m()`, `this.m()`) is not looked for in the bases; to read them if a host's stay
+`ambiguous`.
 shortcut: a class lost by the grammar is unknown to the other files too, a send on it there `external`; to read its name
 from the text if a host's `callers` miss one.
 """
@@ -47,8 +60,11 @@ from graphe import generic
 USING = re.compile(r"<Using\s([^>]*)>")  # a project's own `global using`
 ATTRIBUTE = re.compile(r"""(\w+)\s*=\s*["']([^"']*)""")
 PATH = re.compile(r"(\w+::)?([\w.]+)$")  # a base's, at the end of its text: `pb::N.C`
-CLASSES = ("class_declaration", "interface_declaration", "struct_declaration", "record_declaration")
-VISIBLE = {"public", "protected", "internal"}  # to an heir; without one, a method is private
+STEP = re.compile(r"(\w+)([?!]*)\.")  # of a send's text, `x?.` in `x?.y.M`
+SENT = re.compile(r"(?:\w+[?!]*\.)+\w+")
+TYPE = re.compile(r"(\w+::)?([\w.]+)(?:`(\d+))?(\??)")  # `generic._cs_type`
+CLASSES = ("class_declaration", "interface_declaration", "struct_declaration", "record_declaration", "enum_declaration")
+VALUES = {"struct", "enum", "record"}  # a `C?` of one is no `C`; a record may be one
 OBJECT = {"Equals": (1, 2), "ReferenceEquals": (2,), "GetHashCode": (0,), "GetType": (0,), "ToString": (0,),
           "MemberwiseClone": (0,)}  # `object`'s methods, every class's, and their arguments' counts
 HELD = {"member", *generic.USES}
@@ -63,16 +79,35 @@ class Class(NamedTuple):
     at: tuple  # its namespace, or its file and line
 
 
+class Field(NamedTuple):
+    """A class's field, property, event or primary constructor's parameter."""
+    at: tuple[str, str, int]  # its file, its class's whole name, its line
+    type: str  # `generic._cs_type`
+    words: frozenset[str]  # its declaration's type, its modifiers, and `I.` when it is an interface's
+
+
 class Method(NamedTuple):
     id: str | None  # None without a body
     group: str | None  # its overloads' node
     arity: int | None
-    words: frozenset[str]  # its modifiers, and `I.` when it is an interface's (`void I.M()`)
+    words: frozenset[str]  # its modifiers, `I.` when it is an interface's (`void I.M()`), `generic._takes`
+
+    def fits(self, count: int | None) -> bool:
+        """Whether it takes a call's count of arguments."""
+        if None in (self.arity, count):
+            least, _, most = next((w for w in self.words if w[0].isdigit()), "0-").partition("-")
+            return count is None or int(least) <= count <= int(most or count)
+        return self.arity == count
 
 
 @functools.cache
 def words_of(header: str) -> frozenset[str]:
     return frozenset(header.split())
+
+
+def _explicit(words: frozenset[str]) -> bool:
+    """Whether a member is an interface's, `void I.M()`: no name reaches it."""
+    return any(w.endswith(".") for w in words)
 
 
 def _class(owner: generic.Definition | None) -> str:
@@ -108,7 +143,10 @@ def resolve(project, files: list):
     aliases = {}  # by file (every one's: "") and name: the path a `using X = N.C;` names
     spaces_of, files_of = defaultdict(set), defaultdict(set)  # by class: its namespaces, its files
     own = defaultdict(list)  # by class and name: its methods
-    fields = defaultdict(set)  # by class: its fields, properties and events, a delegate maybe
+    extending = defaultdict(list)  # by name: the extension methods
+    shown = set()  # the nested classes an heir of their outer one sees, not private
+    # by class and name: its fields, properties, events (a delegate maybe) and primary constructor's parameters
+    fields = defaultdict(lambda: defaultdict(list))
     inside_of = defaultdict(set)  # by file and class's whole name: the names its methods declare
     lists = defaultdict(list)  # by class: the first base of each of its parts, (file, use)
 
@@ -117,6 +155,14 @@ def resolve(project, files: list):
         if len(places := placed.get((rel, whole), ())) == 1:
             return places[0][1]
         return next((cls for start, cls in reversed(places) if start <= line), None)
+
+    def enclosing(rel: str, whole: str, line: int) -> tuple[Class | None, ...]:
+        """That class, then those it is nested in."""
+        around = []
+        while whole:
+            around.append(at(rel, whole, line))
+            whole = whole.rpartition(".")[0]
+        return tuple(around)
 
     for rel, _, held, uses in files:
         inside = False
@@ -164,6 +210,9 @@ def resolve(project, files: list):
                     split.add((whole, rank))
                 if "." in whole:
                     holder[cls] = at(rel, whole.rpartition(".")[0], u.line)
+                    if not words.isdisjoint(("public", "protected", "internal")) or holder[cls] is None \
+                            or holder[cls].kind == "interface":
+                        shown.add(cls)
                 spaces_of[cls].update(within[rel])
                 files_of[cls].add(rel)
         groups = {(d.kind, d.name): i for d, i in held.items()}
@@ -174,13 +223,17 @@ def resolve(project, files: list):
             if u.heir:  # every base's text starts with its list: the first's is the shortest
                 part = cls, max(start for start, _ in placed[rel, whole] if start <= u.line)
                 firsts[part] = min(firsts.get(part, u), u, key=lambda b: len(b.text))
-            elif u.kind == "member":  # a property's is the class's, or its own
-                held_by = u.owner.kind == "class" or u.owner.name.endswith(f".{u.name}")
-                (fields[cls] if held_by else inside_of[rel, whole]).add(u.name)
+            elif u.kind == "member":
+                if u.text == "local":
+                    inside_of[rel, whole].add(u.name)
+                else:
+                    fields[cls][u.name].append(Field((rel, whole, u.line), u.qualifier, words_of(u.text)))
             elif not u.text.startswith(CLASSES):
                 body, words = held[u.owner] if u.owner.kind != "class" else None, words_of(u.text)
                 if "method_declaration" in words:
                     own[cls, u.name].append(Method(body, body and groups.get(("method", u.owner.name)), u.arity, words))
+                    if "this" in words:
+                        extending[u.name].append(own[cls, u.name][-1])
                 if body and "static" in words:
                     static.add(tuple(u.owner.name.rsplit(".", 2)[-2:]))
         for (cls, _), u in firsts.items():
@@ -191,14 +244,20 @@ def resolve(project, files: list):
         around = [own.split(".")[:k] for own in within[rel] for k in range(own.count(".") + 1, 0, -1)]
         inner[rel] = {next((w for a in around if (w := ".".join([*a, n])) in spaces), n) for n in opens}
 
+    @functools.cache
+    def seen_from(rel: str) -> tuple[set[str], set[str]]:
+        """The namespaces of a file and those it opens inside, those opened outside."""
+        return inner[rel].union(within[rel]), shared | using[rel]
+
     def reached(rel: str, home: set[str]) -> bool:
         """Whether a file sees one of the namespaces of a class: its own or one it opens inside, then, unless a
         library's is opened inside too and may have the name, one around its own or one opened outside."""
-        if not home.isdisjoint(inner[rel].union(within[rel])):
+        inside, outside = seen_from(rel)
+        if not home.isdisjoint(inside):
             return True
         return inner[rel] <= spaces and (
-            any(f"{own}.".startswith(f"{n}." if n else "") for own in within[rel] for n in home)
-            or not home.isdisjoint(shared | using[rel]))
+            not home.isdisjoint(outside)
+            or any(f"{own}.".startswith(f"{n}." if n else "") for own in within[rel] for n in home))
 
     for rel, u in heirs:  # a base its file does not see as the host's class is one outside the host, `.Page`
         alias, path = PATH.search(u.text).groups()
@@ -255,19 +314,31 @@ def resolve(project, files: list):
         alias, path = PATH.search(u.text).groups()
         if path[0] == ".":  # `Outer<int>.C`, its start unread
             return False
+        path, of = find(rel, holder.get(cls), alias, path, u.arity or 0, cls)
+        if of is None:
+            return False
+        if not of and INTERFACE.fullmatch(path) and path.rsplit(".", 1)[-1][2:3].islower():  # not `IOException`
+            return None
+        if of and all(c.kind == "interface" for c in of):
+            return None
+        return of.pop() if len(of) == 1 and alias in (None, "global::") else False
+
+    def find(rel: str, scope: Class | None, alias: str | None, path: str, rank: int, but: Class | None = None):
+        """The path a file's name stands for, its `using X =` read, and the classes of the host it may be, seen from a
+        class (`but` that one), None when they are not told."""
         target = None if alias else aliases.get((rel, path)) or aliases.get(("", path))  # its types are not kept
         path = target or path
-        of = {c for c in named[path.rsplit(".", 1)[-1]] if c != cls and (c not in local or rel in files_of[c])
-              and (target or c.rank == (u.arity or 0))}
+        of = {c for c in named[path.rsplit(".", 1)[-1]] if c != but and (c not in local or rel in files_of[c])
+              and (target or c.rank == rank)}
         if target or alias or "." in path:
             of = {c for c in of if any(f".{n}.{c.name}".endswith(f".{path}") for n in spaces_of[c])}
         else:  # as C# looks: in each class around, then its bases, in the namespace, then where the file opens
-            closest, outer = set(), holder.get(cls)
+            closest, outer = set(), scope
             while outer and not closest:
                 at_level, done = outer, set()
                 while at_level and at_level not in done and not closest:
                     done.add(at_level)
-                    closest = {c for c in of if holder.get(c) == at_level}
+                    closest = {c for c in of if holder.get(c) == at_level and (at_level == outer or c in shown)}
                     at_level = parent(at_level)
                 outer = holder.get(outer)
             of = {c for c in of if "." not in c.name and reached(rel, spaces_of[c])}
@@ -275,18 +346,66 @@ def resolve(project, files: list):
             if not closest and any(c.kind != "interface" for c in of) and (
                     len(within[rel]) > 1 or any(len(spaces_of[c]) > 1 and (len(of) > 1 or not all(
                         reached(rel, {n}) for n in spaces_of[c])) for c in of)):
-                return False  # a file of several namespaces does not say which one a class is in
+                return path, None  # a file of several namespaces does not say which one a class is in
             of = closest or near or of
-        if not of and INTERFACE.fullmatch(path) and path.rsplit(".", 1)[-1][2:3].islower():  # not `IOException`
-            return None
-        if of and all(c.kind == "interface" for c in of):
-            return None
-        return of.pop() if len(of) == 1 and alias in (None, "global::") else False
+        return path, of
 
     @functools.cache
-    def member(cls: Class, name: str, arity: int | None, around: tuple[Class, ...]):
+    def typed(rel: str, scope: Class, text: str) -> tuple[Class, bool] | None:
+        """The class of the host a declaration's type is, and whether it is `C?`; None when it is not surely one."""
+        if not (m := TYPE.fullmatch(text)):
+            return None
+        head, sep, rest = re.fullmatch(r"(\w+)(::|\.|)(.*)", text).groups()
+        if sep and (target := aliases.get((rel, head)) or aliases.get(("", head))):  # `using pb = N;`: `pb::C`, `pb.C`
+            m = TYPE.fullmatch(f"{target}.{rest}")
+        path, of = find(rel, scope, m[1], m[2], int(m[3] or 0))
+        if not of or len(of) > 1 or m[1] not in (None, "global::"):
+            return None
+        cls = of.pop()
+        if "." in path:  # `Outer.C`, `Outer` seen, or `N.C`, `N` whole or from a namespace around the file's
+            around = {".".join(own.split(".")[:k]) for own in within[rel] for k in range(own.count(".") + 2)}
+            if not (reached(rel, spaces_of[cls]) if cls.name == path else
+                    scope.name.partition(".")[0] == cls.name.partition(".")[0] if cls.name.endswith(f".{path}") else
+                    any(f"{n}.{cls.name}".removeprefix(f"{a}.") == path for n in spaces_of[cls] for a in around)):
+                return None
+        return cls, bool(m[4])
+
+    @functools.cache
+    def ancestry(cls: Class) -> set[Class]:
+        """A class and its bases, as far as they are the host's."""
+        found = set()
+        while cls and cls not in found:
+            found.add(cls)
+            cls = parent(cls)
+        return found
+
+    def accessible(cls: Class, words: frozenset[str], around: tuple[Class, ...]) -> bool:
+        """Whether a member of a class, by its modifiers, is seen from a class in `around`."""
+        return cls in around or cls.kind == "interface" or not words.isdisjoint(("public", "internal")) \
+            or "protected" in words and any(cls in ancestry(c) for c in around)
+
+    @functools.cache
+    def field(cls: Class, name: str, around: tuple[Class, ...]) -> tuple[Class, bool] | None | tuple[()]:
+        """The type (`typed`) of the field a class has or inherits, () when it has none, None when it is not told."""
+        done = set()
+        while cls:
+            if cls in done or cls in unsure or not files_of[cls].isdisjoint(broken):
+                return None
+            done.add(cls)
+            here = [f for f in fields[cls].get(name, ()) if not _explicit(f.words)
+                    and ("record_declaration" in f.words or accessible(cls, f.words, around))]
+            if here:
+                found = {typed(f.at[0], c, f.type) if (c := at(*f.at)) else None for f in here}
+                return found.pop() if len(found) == 1 else None
+            if cls.kind == "interface":  # its bases are not read
+                return None
+            cls = parent(cls)
+        return () if cls is None else None
+
+    def member(cls: Class, name: str, arity: int | None, around: tuple[Class, ...], static: bool = True):
         """What `name(..)` is, looked for in a class of the host then its bases, from a class in `around` (its own, then
-        those that enclose it): `(target, verdict)`, None when none has the name, False when it cannot be told."""
+        those that enclose it), a static one too or not: `(target, verdict)`, None when none has the name, False when it
+        cannot be told."""
         found, rivals, heard, done = None, 0, False, set()
         while cls:
             if cls in done or cls in unsure or cls.kind == "interface" or not files_of[cls].isdisjoint(broken):
@@ -297,10 +416,10 @@ def resolve(project, files: list):
                 return False
             if not found and cls.kind == "record" and name in OBJECT and (cls, name) not in own:
                 return False  # the compiler writes a record's
-            here = [m for m in own.get((cls, name), ()) if not any(w.endswith(".") for w in m.words)
-                    and (cls in around or m.words & VISIBLE)]
+            here = [m for m in own.get((cls, name), ()) if not _explicit(m.words)
+                    and accessible(cls, m.words, around) and (static or "static" not in m.words)]
             heard = heard or bool(here)
-            fits = [m for m in here if arity is None or m.arity in (None, arity)]
+            fits = [m for m in here if m.fits(arity)]
             if found:  # an overload a base adds may be the one meant
                 rivals += sum("override" not in m.words for m in fits)
             elif fits:
@@ -316,33 +435,95 @@ def resolve(project, files: list):
         rivals += len(counts)
         return False if rivals > 0 else ([found], "ours?" if cls is False else "ours")
 
-    def called(rel: str, use: generic.Use):
+    def doubted(name: str, arity: int | None, found):
+        """What `x.name(..)` is (`member`), by name when an extension method of the host takes that count: C# takes it
+        when no method of the class suits the arguments, whose types are not read. Whatever type it extends: to read it
+        would leave sure one in ten of those links (T-0208)."""
+        count = None if arity is None else arity + 1
+        return (found[0], "ours?") if found and any(m.fits(count) for m in extending.get(name, ())) else found
+
+    def called(around: tuple[Class | None, ...], on: str, name: str, arity: int | None):
         """`base.M()`, `this.M()` and a bare `M()` (T-0205)."""
-        whole, around = _class(use.owner), []
-        if not "A" <= use.name[0] <= "Z" or use.kind == "call" and use.name in inside_of[rel, whole]:
+        if None in around or not "A" <= name[0] <= "Z":
             return None
-        while whole:
-            around.append(at(rel, whole, use.line))
-            whole = whole.rpartition(".")[0]
-        if None in around:
-            return None
-        if use.kind == "send":
-            start = parent(around[0]) if use.text.startswith("base.") else around[0]
-            return start and member(start, use.name, use.arity, tuple(around)) or None
-        for k in range(len(around)):
-            if (found := member(around[k], use.name, use.arity, tuple(around))) is not None:
+        if on:
+            start = parent(around[0]) if on == "base" else around[0]
+            found = start and member(start, name, arity, around) or None
+            return doubted(name, arity, found) if on == "this" else found
+        for cls in around:
+            if (found := member(cls, name, arity, around)) is not None:
                 return found or None
         return None
 
-    def settle(rel: str, use: generic.Use):
-        if rel not in broken and (use.kind == "call" or use.kind == "send" and use.text.startswith(("base.", "this."))
-                                  and use.text[5:] == use.name[:generic.TEXT - 5]):
-            return called(rel, use)
-        name = use.text.partition(".")[0]
-        if use.kind != "send" or use.qualifier or not (name.isidentifier() and name[0].isupper()) \
-                or use.text != f"{name}.{use.name}"[:generic.TEXT] or rel in broken:
+    held_names = {"this", "base"}.union(*fields.values())
+
+    @functools.cache
+    def hosted(text: str) -> bool:
+        """Whether a declaration's type may be a class of the host, or an alias: most are not."""
+        m = TYPE.fullmatch(text)
+        return m is not None and (m[2].rpartition(".")[2] in named or any(name == m[2] for _, name in aliases))
+
+    def sent(rel: str, around: tuple[Class | None, ...], accessor: str, bound: str | None, text: str, arity: int | None):
+        """`x.M()`, `this.x.M()` and `x.y.M()` (T-0208), by the type of the last name before `M`."""
+        if None in around or not SENT.fullmatch(text):
             return None
-        visible = seen(_class(use.owner))
+        (first, mark), *rest = STEP.findall(text)
+        if bound is not None:
+            on = typed(rel, around[0], bound)
+        elif first == "this":
+            on = around[0], False
+        elif first == "base":
+            on = (above := parent(around[0])) and (above, False)
+        elif first in ("value", "field") and (accessor == around[0].name
+                                              or accessor.rpartition(".")[2] in fields[around[0]]):
+            return None  # an accessor's own
+        else:
+            on = ()
+            for cls in around:  # a nested class hides the property of a farther one
+                if (on := field(cls, first, around)) != () or any(
+                        holder.get(c) in ancestry(cls) for c in named.get(first, ())):
+                    break
+            if on == () and rest:
+                on = typed(rel, around[0], first)
+        for name, after in rest:
+            if not on or on[1] and "?" not in mark and on[0].kind in VALUES:
+                return None
+            on, mark = field(on[0], name, around), after
+        if not on or on[1] and "?" not in mark and on[0].kind in VALUES:
+            return None
+        cls, name = on[0], text.rpartition(".")[2]
+        if cls.kind != "interface":  # `C C { get; }`: `C.M()` may be static
+            return doubted(name, arity, member(
+                cls, name, arity, around, not rest and first == cls.name.rpartition(".")[2]) or None)
+        fits = [m for m in own.get((cls, name), ()) if m.fits(arity) and not _explicit(m.words)]
+        return ([fits[0].id], "ours?") if len(fits) == 1 and fits[0].id else None
+
+    several = {rel for (rel, _), places in placed.items() if len(places) > 1}  # where a class's name is not enough
+
+    def settle(rel: str, use: generic.Use):
+        if rel in broken or use.kind not in ("call", "send") or use.bound == "" and not use.text[0].isupper():
+            return None  # the last: a local of no written type
+        return settled(rel, _class(use.owner), use.line if rel in several else 0, use.text, use.name, use.arity,
+                       use.bound, use.kind == "call", use.qualifier,
+                       use.owner.name if use.text.startswith(("value", "field")) else "")
+
+    @functools.cache
+    def settled(rel: str, whole: str, line: int, text: str, method: str, arity: int | None, bound: str | None,
+                bare: bool, qualifier: str | None, accessor: str):
+        """What settles a use, of what tells it from another only: a class repeats its own."""
+        if bare or text.startswith(("base.", "this.")) and text[5:] == method[:generic.TEXT - 5]:
+            return None if bare and method in inside_of[rel, whole] else called(
+                enclosing(rel, whole, line), "" if bare else text[:4], method, arity)
+        if qualifier:
+            return None
+        name = text.partition(".")[0]
+        if (hosted(bound) if bound is not None else (first := name.rstrip("?!")) in held_names or first in named) \
+                and len(text) < generic.TEXT \
+                and (found := sent(rel, enclosing(rel, whole, line), accessor, bound, text, arity)):
+            return found
+        if not (name.isidentifier() and name[0].isupper()) or text != f"{name}.{method}"[:generic.TEXT]:
+            return None
+        visible = seen(whole)
         if visible is None:
             return None
         views = [visible, *(seen(c) or () for c in (opened[rel] | everywhere) & classes)]
@@ -354,7 +535,7 @@ def resolve(project, files: list):
         if not any(any(whole in v for v in views) if "." in whole else reached(rel, homes[name])
                    for _, whole in paths[name]):
             return None
-        target = inherited(name, use.name)
+        target = inherited(name, method)
         return ([target], "ours?") if target else None
 
     return settle

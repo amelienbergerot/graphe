@@ -554,6 +554,27 @@ Settled by tickets (2026-12-28):
   written parameters are generic (`(A a, List<B> b) => ..`), 27 of the 33
   files; a base with a copy in `eng/harness-evaluation` (341 `base.M()`,
   which went to another provider's test).
+- **A C# `x.M()` goes by `M` alone, though the type of `x` is written.**
+  [T-0208] (efcore, sample host, 2026-12-28) About 119000 `x.M()` of efcore
+  are `ambiguous`; by a text reading, 29000 have a written type and 6700 a
+  `var x = new C(..)`; on Newtonsoft.Json, 5700 and 230 of 7018.
+  Settled by T-0208 (2026-12-28): `x` is its nearest declaration in scope, a
+  local's, a parameter's, a field's or a property's, inherited too, and `M`
+  is looked for in its type as for `this.M()`. Sites linked: efcore 17576,
+  Newtonsoft.Json 5767, protobuf 18685, Scrutor 29; `ambiguous`: efcore
+  203227 -> 187848, Newtonsoft.Json 7018 -> 1727, protobuf 17686 -> 2086,
+  Scrutor 227 -> 198. Of those Roslyn judged on the first three, no sure one
+  is wrong; 30 by name are, an extension method of the host taking the call.
+  Left on efcore: 91183 on a name with no written type
+  (`var x = f()`, an untyped lambda's), 27771 chained (`x.F().M()`), 19115
+  whose text is cut at 60 characters, 14812 on an interface, whose method has
+  no node (`IInternalEntry`), 12190 `X.M()`, 6321 bare, 4726 whose class
+  has a base outside the host, or one with a copy in
+  `eng/harness-evaluation` (`DbContext`), or an abstract `M`, 2133 on such a
+  copy itself, 3047 whose path stops on one of these, 1453 on a library's
+  type, 620 on a host's extension method. On Newtonsoft.Json, 469 on an
+  `M` of the type that is abstract (`JsonReader.Read`) or has several
+  overloads of the call's count of arguments (`JsonWriter.WriteValue`).
 
 Settled by tickets (2026-12-27):
 
