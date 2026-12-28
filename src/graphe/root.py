@@ -27,6 +27,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
 from pathlib import Path
 
@@ -113,3 +114,19 @@ def executable(section: str, name: str, root: Path = ROOT) -> Path | None:
     print(f"graphe: {name} not found, neither by [{section}] executable in {CONFIGURATION} nor in the PATH:"
           f" the reader goes on without it", file=sys.stderr)
     return None
+
+
+def write(path: Path, text: str) -> None:
+    """Writes alongside then replaces: two builds in a row never leave a half-written file. T-0210: Windows refuses to
+    replace a file another program has open (an editor, an antivirus, the hook): tried again for 2.5 s."""
+    import tempfile  # noqa: PLC0415 - the hook imports this module and writes nothing by it
+    with tempfile.NamedTemporaryFile("wb", dir=path.parent, delete=False, suffix=".tmp") as f:
+        f.write(text.encode("utf-8"))
+    for attempt in range(9):
+        try:
+            return os.replace(f.name, path)
+        except OSError as e:
+            if attempt == 8 or not isinstance(e, PermissionError):
+                os.unlink(f.name)
+                raise
+        time.sleep(0.01 * 2 ** attempt)

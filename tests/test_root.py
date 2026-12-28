@@ -5,6 +5,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from graphe import root
 
 
@@ -46,3 +48,28 @@ def test_a_pattern_designates_its_files_and_folders_with_their_contents():
     for pattern, rels in not_designated.items():
         for rel in rels:
             assert not root.designates(rel, [pattern]), (pattern, rel)
+
+
+def test_a_file_open_elsewhere_is_replaced_once_it_is_free(tmp_path: Path, monkeypatch):
+    """T-0210: Windows refuses to replace a file another program has open, for milliseconds as a rule."""
+    file, refused, replace = tmp_path / "REPORT.md", [], root.os.replace
+    monkeypatch.setattr(root.time, "sleep", lambda _: None)
+
+    def refuse(times: int) -> None:
+        refused.clear()
+
+        def tried(old, new):
+            refused.append(new)
+            if len(refused) <= times:
+                raise PermissionError(5, "Access is denied")
+            replace(old, new)
+        monkeypatch.setattr(root.os, "replace", tried)
+
+    refuse(3)
+    root.write(file, "é\n")
+    assert file.read_bytes() == "é\n".encode() and len(refused) == 4
+    refuse(1000)
+    with pytest.raises(PermissionError):
+        root.write(file, "new")
+    assert file.read_bytes() == "é\n".encode()
+    assert [f.name for f in tmp_path.iterdir()] == ["REPORT.md"]  # no temporary file left

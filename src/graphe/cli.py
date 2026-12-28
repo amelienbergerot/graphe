@@ -88,7 +88,6 @@ import re
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 import webbrowser
 from collections import Counter, defaultdict
@@ -104,7 +103,7 @@ from graphe import root as graphe_root  # `root` is the host's path in this modu
 from graphe.hook import HEAD_WORDS, INDEX, hook, keys
 from graphe.louvain import louvain
 from graphe.readers import READERS, SUFFIXES, Project, run_reader
-from graphe.root import CONFIGURATION, OUTPUT, ROOT
+from graphe.root import CONFIGURATION, OUTPUT, ROOT, write
 
 JSON = OUTPUT / "graphe.json"
 HOOKS = ("post-commit", "post-merge", "post-checkout", "post-rewrite")
@@ -212,7 +211,7 @@ def trust() -> int:
             raise RuntimeError(f"local extension {rel!r} not found ([[extensions]] path, {CONFIGURATION})")
         approved[rel] = _digest(ROOT / rel)
         store[rel] = sorted({*store.get(rel, []), approved[rel]})
-    _write(_trust_file(), json.dumps(store, indent=1, sort_keys=True))
+    write(_trust_file(), json.dumps(store, indent=1, sort_keys=True))
     for rel, digest in approved.items():
         print(f"  {rel}: trusted ({digest[:12]})")
     if not approved:
@@ -519,14 +518,6 @@ def layout(graph: nx.DiGraph, community_of: dict[str, int]) -> dict[str, tuple[f
     return positions
 
 
-def _write(path: Path, text: str) -> None:
-    """Writes alongside then replaces: two builds in a row never leave a
-    half-written file."""
-    with tempfile.NamedTemporaryFile("wb", dir=path.parent, delete=False, suffix=".tmp") as f:
-        f.write(text.encode("utf-8"))
-    os.replace(f.name, path)
-
-
 # T-0025: the verdicts of a call no link leads from: a name of ours, perhaps, but the reader could not tell which;
 # T-0074: by cause (GLOSSARY.md, Unattributed call). `dynamic` has no name. shortcut: Python's bare `f()` the reader
 # cannot attribute is `unknown`, counted as a receiver of unknown type, as GDScript's `unknown` on a known script
@@ -597,9 +588,9 @@ def build(quiet: bool = False, listed: set[str] | None = None) -> int:
         "links": [{"source": s, "target": t, "relations": sorted(d["relations"]), "confidence": d["confidence"],
                    "locations": d["locations"], "contexts": d["contexts"]} for s, t, d in graph.edges(data=True)],
     }
-    _write(JSON, json.dumps(data, ensure_ascii=False))
-    _write(OUTPUT / "REPORT.md", report(graph, data, community_of, names, generated))
-    _write(OUTPUT / INDEX, json.dumps(hook_index(graph, unattributed), ensure_ascii=False))
+    write(JSON, json.dumps(data, ensure_ascii=False))
+    write(OUTPUT / "REPORT.md", report(graph, data, community_of, names, generated))
+    write(OUTPUT / INDEX, json.dumps(hook_index(graph, unattributed), ensure_ascii=False))
     os.utime(JSON, (began, began))  # T-0153: as old as its start, so a file edited during the build is newer than it
     if not quiet:
         print(f"{graph.number_of_nodes()} nodes, {graph.number_of_edges()} links, {len(names)} communities, "
@@ -1313,7 +1304,7 @@ def view(graph: nx.DiGraph, x: str | None, rev: str = "") -> int:
     positions = layout(graph, {m: d["community"] for m, d in graph.nodes(data=True)})
     for node in data["nodes"]:
         node["x"], node["y"] = positions[node["id"]]
-    _write(OUTPUT / "graphe.html", page(data, graph, touched, rev))
+    write(OUTPUT / "graphe.html", page(data, graph, touched, rev))
     webbrowser.open((OUTPUT / "graphe.html").resolve().as_uri() + (f"#{n}" if n else ""))
     return 0
 
