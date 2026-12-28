@@ -19,18 +19,33 @@ reader makes them (`generic.RUST`), and, before the name decides, a Rust call se
 - a send `x.f()` by the type of `x`: `self` (its `impl`'s type), a parameter's or a local's declared type, a local's
   value (`T::new()`, `T { .. }`, a function's or a method's declared return type, `?`, `.unwrap()`, `.expect()`,
   `.await` of an `async fn`, a tuple's element `let (a, b) = ..`, `Arc::new(x)`, an `Option`'s `.take()`), a struct's
-  field (`self.io`), through `&`, `Box`, `Arc`, `Rc` and `Pin`; a type outside the host (std's, a primitive's, an
+  field (`self.io`), through `&`, `Box`, `Arc`, `Rc` and `Pin`, std's guards (`MutexGuard`), a `dyn Tr` as `Tr`; then
+  by what that type derefs to, and so on, each once (T-0209); a type outside the host (std's, a primitive's, an
   `Option`'s or a `Result`'s own method) is `external`, unless a trait's `impl` in the host for a type outside it has
   the method (`impl Ext for Result<..>`), and so is a send of a name no method of the host bears (mockall's `.once()`
   beside a `fn once`), as a send never reaches a free function.
 
+What a type of the host derefs to is the `Target` of its `impl Deref`, of a `#[derive(Deref)]` (its one field, or the one
+marked `#[deref]`), or of an `impl` a `macro_rules!` of its crate writes at an item's place (`rust_macro.py` writes it
+out: bevy's `change_detection_impl!(Res<'w, T>, T, Resource);`); a type parameter is the argument the written type gives,
+`Assets<Mesh>` for `Res<Assets<Mesh>>`. The type's own `f` wins, and the send is left to the name when it may have one
+unseen (`hidden`): std's names (`clone`, `into`), a trait's by a derive, by another trait's bound, by an `impl` of a type
+parameter or of a type unknown, any name for a trait outside the host (`Iterator`) or for a macro not written out that may
+write an `impl` and names the type, or a type so named, in its arguments or its rules; so too when the `Deref` is unread,
+when a trait's `f` is not in scope, for `(*x).f()` on its own `f`, and when the target is an outside type that holds a
+host's and may deref to it (`Cow<In>`).
+shortcut: an attribute macro's methods on a type or its `impl`, those of another crate's macro called in a function's
+body, and those a library gives any type (`tracing`'s `instrument`), are not seen: the target's of the name is taken; to
+list them if a host's `callers` are wrong.
+
 A parameter or a local called, `f()`, a closure, is `external` (T-0199): no function of the host.
 
-Anything else (a type parameter's value, a trait object's, a closure's parameter, a method a type gets from a derive
-or `Deref`) is left to the generic reader's name, as before.
-shortcut: a type's whole path is resolved, its generic arguments read only for `Option`, `Result`, `Box`, `Arc`, `Rc`
-and `Pin`, which are known by their last name, a host's alias of them too (`io::Result<T>`); to resolve them if a
-host's own `Result` or `Arc` is no wrapper.
+Anything else (a type parameter's value, a closure's parameter, a method a type gets from a derive or a macro) is left
+to the generic reader's name, as before.
+shortcut: a type's whole path is resolved, but `Option`, `Result`, `Box`, `Arc`, `Rc` and `Pin` are known by their last
+name, a host's alias of them too (`io::Result<T>`); to resolve them if a host's own `Result` or `Arc` is no wrapper. The
+generic arguments of a type of the host serve its `Deref` alone, not a field's or a method's `T`; to bind them there if a
+host's sends miss it.
 shortcut: a glob whose own path goes through another glob of its cycle is unknown; to read it if a host's `callers`
 miss it.
 shortcut: a path `T::f()` on a type outside the host is `external` when the host's `impl` is of a trait outside too
@@ -43,9 +58,10 @@ the type's own though its generic arguments, unread, may make it another `impl`'
 shortcut: a binding of a pattern other than `let x`, `let (a, b)` or a parameter (a `match` arm's, a `for`'s, an
 `if let`'s, a closure's) has no type, and an `if let`'s hides its name to the end of the enclosing block, past the
 `if`; to read its scope if a host's calls after an `if let` suffer.
-shortcut: `#[path = ".."]`, `#[cfg]` and `macro_rules!` are not read: a module so placed is unknown, two items of a
-name under exclusive `#[cfg]`s are both candidates (a tie settles nothing), an item a macro generates is no name; to
-read them if a host's calls suffer.
+shortcut: `#[path = ".."]` and `#[cfg]` are not read: a module so placed is unknown, two items of a name under exclusive
+`#[cfg]`s are both candidates (a tie settles nothing). A `macro_rules!` is read at an item's place alone, when its crate
+declares one of the name and no `use` may bring another, not one that a macro writes in turn; what it writes is a name,
+no node, so a call to it is left to the name; to read them if a host's calls suffer.
 """
 from __future__ import annotations
 
@@ -60,7 +76,7 @@ from typing import NamedTuple
 
 import tree_sitter
 
-from graphe import generic
+from graphe import generic, rust_macro
 
 # what is outside the host is a str: its path (`glam::Affine3`, `u32`, `std` for `core` and `alloc`), OUTSIDE if
 # unknown; a type evaluated (`type_of`) is OUTSIDE whatever its path
@@ -71,7 +87,7 @@ PARSER = tree_sitter.Parser(GRAMMAR)
 EVENTS = tree_sitter.Query(GRAMMAR, """
 [(mod_item) (impl_item) (trait_item) (function_item) (function_signature_item) (closure_expression) (block)
  (let_declaration) (use_declaration) (struct_item) (enum_item) (union_item) (type_item) (call_expression)
- (macro_invocation) (match_arm) (let_condition)] @node
+ (macro_invocation) (macro_definition) (match_arm) (let_condition)] @node
 """)
 STD = frozenset({"std", "core", "alloc", "proc_macro", "test"})
 # the prelude's names, and the primitive types a path may start with (`u32::MAX`, `str::from_utf8`)
@@ -92,8 +108,39 @@ POINTER = {"Box": {"clone", "as_ref", "as_mut", "borrow", "borrow_mut", "into", 
            "Pin": {"as_ref", "as_mut", "get_ref", "get_mut", "get_unchecked_mut", "set", "into_ref", "into_inner",
                    "map_unchecked", "map_unchecked_mut", "project", "project_ref", "clone"}}
 POINTER["Rc"] = POINTER["Arc"]
+# std's others that deref to their argument, without a method of their own, by their whole path
+GUARDS = frozenset({"std::sync::MutexGuard", "std::sync::RwLockReadGuard", "std::sync::RwLockWriteGuard",
+                    "std::sync::LazyLock", "std::cell::LazyCell", "std::cell::Ref", "std::cell::RefMut"})
+GUARD_NAMES = frozenset(path.rpartition("::")[2] for path in GUARDS)
+# the outside types that hold a host's and do not deref to it, by their last name; any other may (`Cow`, a guard)
+CONTAINERS = frozenset({
+    "Vec", "VecDeque", "HashMap", "HashSet", "BTreeMap", "BTreeSet", "IndexMap", "IndexSet", "BinaryHeap", "LinkedList",
+    "SmallVec", "ArrayVec", "Mutex", "RwLock", "RefCell", "Cell", "OnceCell", "OnceLock", "PhantomData", "Weak",
+    "Sender", "Receiver", "Iter", "IterMut", "IntoIter", "Range", "Ordering", "Poll"})
+# T-0209: what a type that derefs may have of its own unseen. The names std gives any type, by a derive or by itself,
+# and `pin_project`'s: never taken for the target's
+GIVEN = frozenset({
+    "clone", "clone_from", "eq", "ne", "lt", "le", "gt", "ge", "cmp", "partial_cmp", "max", "min", "clamp", "hash",
+    "fmt", "to_string", "to_owned", "into", "try_into", "borrow", "borrow_mut", "type_id", "serialize", "project",
+    "project_ref", "project_replace"})
+# the traits outside the host that give no other method than those and the ones their `impl` writes; any other
+# (`Iterator`, `Read`) may give any name
+PLAIN = MARKERS | frozenset({
+    "Deref", "DerefMut", "Drop", "Debug", "Display", "Default", "Clone", "Copy", "PartialEq", "Eq", "Hash",
+    "PartialOrd", "Ord", "From", "Into", "TryFrom", "TryInto", "AsRef", "AsMut", "Borrow", "BorrowMut", "FromStr",
+    "FromIterator", "IntoIterator", "Extend", "Index", "IndexMut", "Any", "UnwindSafe", "RefUnwindSafe", "Serialize", "Deserialize",
+    "Add", "Sub", "Mul", "Div", "Rem", "Neg", "Not", "BitAnd", "BitOr", "BitXor", "AddAssign", "SubAssign", "MulAssign",
+    "DivAssign", "RemAssign", "BitAndAssign", "BitOrAssign", "BitXorAssign"})
+# the derives of no other method; another's trait is looked for in the host
+DERIVED = frozenset({"Clone", "Copy", "Debug", "Default", "PartialEq", "Eq", "Hash", "PartialOrd", "Ord", "Deref",
+                     "DerefMut", "Display", "From", "Into", "Serialize", "Deserialize"})
 # a macro's `{ .. }` at an item's place is items of that place, else an expression (T-0112's)
 WRAPPED = generic.RUST.wrapped
+IMPL = re.compile(r"\b(?:impl|derive|macro_rules)\b")  # by what a macro may give a type a method
+TEXTUAL = frozenset({"stringify", "concat", "panic", "todo", "unreachable", "unimplemented", "assert", "assert_eq",
+                     "assert_ne", "debug_assert", "debug_assert_eq", "debug_assert_ne", "compile_error", "vec", "matches",
+                     "format", "format_args", "write", "writeln", "print", "println", "eprint", "eprintln", "env", "cfg",
+                     "thread_local"})  # std's, which write no `impl`
 
 
 def _text(node) -> str:
@@ -119,33 +166,47 @@ class Read(NamedTuple):
     """What a Rust file tells: its items, `use`s, `impl`s, methods, return types, fields, and each call's site (keyed
     as a generic `Use`: line, name, text). A scope is the inline modules' names from the file; a context `ctx` is
     (rel, scope, impl), `impl` an index in `impls` or None. A type (`Ty`) is ("path", names, arguments), ("self",),
+    ("generic", name) a type parameter, ("other",) one that is no item of a module (a body's own, a `fn(..)`),
     ("tuple", types), a str (outside) or None (unknown); an expression (`Expr`) is ("type", ctx, Ty),
-    ("self", rel, impl), ("outside",), ("call", ctx, names), ("fn", rel, line), ("method", e, name),
-    ("field", e, name), ("index", e, i), ("unwrap", e), ("await", e) or None."""
+    ("self", rel, impl), ("outside",), ("call", ctx, names), ("fn", rel, line), ("method", e, name, ctx), ("star", e),
+    `*e`, ("field", e, name), ("index", e, i), ("unwrap", e), ("await", e) or None."""
     items: list  # (scope, kind, name, line, alias Expr): kind fn, type, trait, alias, mod
     uses: list  # (scope, names, the name it binds or "*")
     impls: list  # (scope, self Expr, trait names or None, its type's last name as written)
     methods: list  # (impl index, or ("trait", scope, name), name, line)
     returns: dict  # (line, name) -> (return Expr, async)
     fields: dict  # (scope, struct name) -> {field: Expr}
-    sites: dict  # (line, name, text) -> ("local",), ("fn", rel, line), ("path", ctx, names), ("send", Expr, name)
-    blankets: list  # (scope, trait names, [each bound's names, None if unread]): `impl<R: AsyncRead> Ext for R`
+    sites: dict  # (line, name, text) -> ("local",), ("fn", rel, line), ("path", ctx, names), ("send", Expr, name, ctx)
+    blankets: dict  # `impl<R: AsyncRead> Ext for R`'s index in `impls` -> [each bound's names, None if unread]
+    derefs: list  # (self Expr, target Expr, its trait's names): an `impl Deref`'s, a `#[derive(Deref)]`'s
+    derives: list  # (scope, type name, [each derive's path as written])
+    supers: dict  # (scope, trait name) -> [each supertrait's names, None if unread]
+    selfless: set  # the keys of the methods without a `self`, `T::f(x)` and never `x.f()`
+    pinned: set  # those of a `self: Pin<..>`, or another type
+    macros: dict  # a `macro_rules!`'s name -> [its rules, for each declaration]
+    # (scope, impl index or None, the macro's path, its arguments, the types its items declare or extend if it is read as
+    # items, whether at an item's place) of each one a type's method may come from
+    invoked: list
 
 
 BARRIER = "\0"  # a function's frame: no enclosing local is seen through it
 
 
-def _read(rel: str, source: bytes) -> Read:
-    items, uses, impls, methods, returns, fields, sites, blankets = [], [], [], [], {}, {}, {}, []
-    scope: list[str] = []
+def _read(rel: str, source: bytes, into: Read | None = None, inside: tuple = (), above: int = 0) -> Read:
+    """What a file tells; `into`, what a macro wrote in it, in its module `inside`, `above` lines from its start."""
+    read = into or Read([], [], [], [], {}, {}, {}, {}, [], [], {}, set(), set(), {}, [])
+    items, uses, impls, methods, returns, fields, sites, blankets = read[:8]
+    scope: list[str] = list(inside)
     containers: list[tuple] = [("module",)]  # the innermost item's place: module, impl, trait or fn
     impl_now: list[int | None] = []
     generics: list[set[str]] = []
     # locals: name -> ("local", Expr), ("use", names), ("item", (line, name)), ("type",) a body's own, ("hidden",)
     frames: list[dict] = []
+    places: dict[tuple, tuple] = {}  # each ctx once: thousands of sites hold it, sent from a process to another
 
     def ctx() -> tuple:
-        return rel, tuple(scope), impl_now[-1] if impl_now else None
+        place = rel, tuple(scope), impl_now[-1] if impl_now else None
+        return places.setdefault(place, place)
 
     def own_generics(node) -> set[str]:
         found = node.child_by_field_name("type_parameters")
@@ -163,23 +224,31 @@ def _read(rel: str, source: bytes) -> Read:
             return _text(node)
         if t in ("array_type", "pointer_type", "unit_type"):
             return OUTSIDE
+        if t == "dynamic_type":  # its trait's: a send goes to the trait's own `f`
+            return typed(node.child_by_field_name("trait"))
+        if t == "function_type":
+            return ("other",)
         if t == "tuple_type":
             return "tuple", tuple(typed(c) for c in node.named_children)
         arguments = ()
         if t == "generic_type":
             found = node.child_by_field_name("type_arguments")
             arguments = tuple(typed(c) for c in (found.named_children if found is not None else [])
-                              if not c.type.startswith("lifetime"))
+                              if not c.type.startswith(("lifetime", "line_comment", "block_comment")))
             node, t = node.child_by_field_name("type"), node.child_by_field_name("type").type
         if t not in ("type_identifier", "scoped_type_identifier", "identifier", "scoped_identifier"):
             return None
         names = _segments(_text(node))
-        if names is None or len(names) == 1 and any(names[0] in g for g in generics):
+        if names is None:
             return None
+        if any(names[0] in g for g in generics):
+            return ("generic", names[0]) if len(names) == 1 else None
         if names == ("Self",):
             return ("self",)
         bound = lookup(names[0]) if frames else None
-        if bound and bound[0] == "type" or globbed() and not (bound and bound[0] == "use"):
+        if bound and bound[0] == "type":
+            return ("other",)
+        if globbed() and not (bound and bound[0] == "use"):
             return None
         return "path", expand(names), arguments
 
@@ -218,7 +287,10 @@ def _read(rel: str, source: bytes) -> Read:
             if t == "type_cast_expression":
                 return "type", ctx(), typed(node.child_by_field_name("type"))
             inner = node.child_by_field_name("value") or (node.named_children[-1] if node.named_children else None)
-            return value(inner) if inner is not None else None
+            e = value(inner) if inner is not None else None
+            # `*self` is the type itself, by its reference, and `**self` what it derefs to
+            return ("star", e) if t == "unary_expression" and e is not None and (
+                e[0] != "self" or inner.type == t) else e
         if t == "field_expression":
             field = node.child_by_field_name("field")
             on = value(node.child_by_field_name("value"))
@@ -240,7 +312,7 @@ def _read(rel: str, source: bytes) -> Read:
                 function = function.child_by_field_name("function")
             if function.type == "field_expression":
                 return "method", value(function.child_by_field_name("value")), _text(function.child_by_field_name(
-                    "field"))
+                    "field")), ctx()
             names = _segments(_text(function)) if function.type == "scoped_identifier" else None
             arguments = node.child_by_field_name("arguments").named_children
             if names and len(names) >= 2 and names[-2] in POINTER and names[-1] == "new" and len(arguments) == 1:
@@ -335,6 +407,36 @@ def _read(rel: str, source: bytes) -> Read:
         return [_segments(_text(b)) for f in found if f is not None for b in f.named_children
                 if b.type not in ("removed_trait_bound", "lifetime")]
 
+    def derive(node, name: str) -> None:
+        """A type's derives, and what `#[derive(Deref)]` derefs to: its one field, or the one marked `#[deref]`."""
+        attributes, before = [], node.prev_named_sibling
+        while before is not None and before.type in ("attribute_item", "line_comment", "block_comment"):
+            attributes += [re.sub(r"\s+", "", _text(before))] if before.type == "attribute_item" else []
+            before = before.prev_named_sibling
+        names = [n for a in attributes for d in re.findall(r"\bderive\(([^()]*)\)", a) for n in d.split(",") if n]
+        if names:
+            read.derives.append((tuple(scope), name, names))
+        if not any(n.rsplit("::", 1)[-1] == "Deref" for n in names):
+            return
+        held, marks = [], []  # (a field's type, its `#[deref..]`)
+        body = node.child_by_field_name("body")
+        for f in body.named_children if body is not None and node.type == "struct_item" else []:
+            if f.type == "attribute_item":
+                marks += re.findall(r"^#\[(deref\b.*)\]$", re.sub(r"\s+", "", _text(f)))
+            elif f.type not in ("visibility_modifier", "line_comment", "block_comment"):
+                held.append((f.child_by_field_name("type") if f.type == "field_declaration" else f, marks))
+                marks = []
+        marked = [h for h in held if h[1]] or held
+        # `#[deref(forward)]`, derive_more's, derefs to what the field derefs to: unread
+        plain = len(marked) == 1 and marked[0][1] in ([], ["deref"]) and not any(
+            a.startswith("#[deref") for a in attributes)
+        parameters = node.child_by_field_name("type_parameters")
+        own = tuple(("generic", _text(p.child_by_field_name("name")))
+                    for p in (parameters.named_children if parameters is not None else [])
+                    if p.type in ("type_parameter", "const_parameter"))
+        read.derefs.append((("type", ctx(), ("path", (name,), own)),
+                            ("type", ctx(), typed(marked[0][0]) if plain else None), None))
+
     def declare(frame: dict, children, rows: int) -> None:
         """A block's items, seen in all of it: a `fn` by its key, as an item's, a type as the body's own."""
         for c in children:
@@ -378,19 +480,26 @@ def _read(rel: str, source: bytes) -> Read:
             trait = node.child_by_field_name("trait")
             on = node.child_by_field_name("type")
             if trait is not None and on is not None and on.type == "type_identifier" and _text(on) in generics[-1]:
-                blankets.append((tuple(scope), _segments(_text(trait)), bounds(node, _text(on))))
+                blankets[len(impls)] = bounds(node, _text(on))
             written = on  # its last name as the generic reader names its class: a block's `use X as Y` unexpanded
             while written is not None and written.type in ("reference_type", "generic_type"):
                 written = written.child_by_field_name("type")
             impls.append((tuple(scope), ("type", ctx(), typed(on)), _segments(_text(trait)) if trait is not None else None,
-                          _text(written).rsplit("::", 1)[-1] if written is not None else None))
+                          _text(written).rsplit("::", 1)[-1] if written is not None and into is None else None))
             impl_now.append(len(impls) - 1)
             containers.append(("impl", len(impls) - 1))
+            if trait is not None and _text(trait).rsplit("::", 1)[-1] == "Deref":
+                target = next((c.child_by_field_name("type") for c in node.child_by_field_name("body").named_children
+                               if c.type == "type_item" and _text(c.child_by_field_name("name")) == "Target"), None)
+                read.derefs.append((impls[-1][1], ("type", ctx(), typed(target)), impls[-1][2]))
             exits.extend([generics.pop, impl_now.pop, containers.pop])
         elif t == "trait_item":
             name = _text(node.child_by_field_name("name"))
             if item_place():
                 items.append((tuple(scope), "trait", name, line(node.child_by_field_name("name")), None))
+                listed = node.child_by_field_name("bounds")
+                read.supers[tuple(scope), name] = [_segments(_text(b)) for b in (
+                    listed.named_children if listed is not None else []) if b.type != "lifetime"]
             generics.append(own_generics(node))
             impl_now.append(None)
             containers.append(("trait", name))
@@ -406,6 +515,13 @@ def _read(rel: str, source: bytes) -> Read:
                 methods.append((place[1], name, at))
             elif place[0] == "trait":
                 methods.append((("trait", tuple(scope), place[1]), name, at))
+            listed = node.child_by_field_name("parameters")
+            if place[0] in ("impl", "trait") and not any(p.type == "self_parameter" or p.type == "parameter" and _text(
+                    p.child_by_field_name("pattern")) == "self" for p in listed.named_children):
+                read.selfless.add(at)
+            if any(p.type == "parameter" and _text(p.child_by_field_name("pattern")) == "self" for p in
+                   listed.named_children):
+                read.pinned.add(at)
             if t == "function_signature_item":
                 return
             generics.append(own_generics(node))
@@ -471,6 +587,7 @@ def _read(rel: str, source: bytes) -> Read:
                               ("type", ctx(), typed(node.child_by_field_name("type")))))
             else:
                 items.append((tuple(scope), "type", name, line(name_node), None))
+                derive(node, name)
                 body = node.child_by_field_name("body")
                 own = fields.setdefault((tuple(scope), name), {})
                 for f in body.named_children if body is not None and t != "enum_item" else []:
@@ -492,33 +609,53 @@ def _read(rel: str, source: bytes) -> Read:
             elif function.type == "field_expression" and function.child_by_field_name("field").type == \
                     "field_identifier":
                 name = function.child_by_field_name("field")
-                site = "send", value(function.child_by_field_name("value")), _text(name)
+                site = "send", value(function.child_by_field_name("value")), _text(name), ctx()
             else:
                 return
             text = re.sub(r"\s+", "", src[node.start_byte:name.end_byte].decode("utf-8", "replace"))[:generic.TEXT]
             key = (line(name), _text(name), text)
             sites[key] = site if sites.get(key, site) == site else None  # two of one key: unknown
+        elif t == "macro_definition":
+            read.macros.setdefault(_text(node.child_by_field_name("name")), []).append(
+                [(_text(r.child_by_field_name("left")), _text(r.child_by_field_name("right")))
+                 for r in node.named_children if r.type == "macro_rule"])
         # shortcut: a macro inside a macro read 3 deep, as the generic reader (T-0112); deeper if a host's suffer
         elif t == "macro_invocation" and depth < 3:
             macro = node.child_by_field_name("macro")
             tokens = next((c for c in node.named_children if c.type == "token_tree"), None)
-            if tokens is None or _text(macro).rsplit("::", 1)[-1] in generic.RUST.templates:
+            name = _text(macro).rsplit("::", 1)[-1]
+            if tokens is None or name in generic.RUST.templates:
                 return
+            place = containers[-1][0]
+            holder = node.parent.parent if node.parent.type == "expression_statement" else node.parent
+            placed = place != "trait" and (place == "impl" or name not in TEXTUAL) and holder is not None and \
+                holder.type in ("source_file", "declaration_list", "block")  # not `#[doc = concat!(..)]`
+            unread = placed and (tuple(scope), impl_now[-1] if place == "impl" else None,
+                                 tuple(re.sub(r"\s+", "", _text(macro)).split("::")), _text(tokens))
             before, after = WRAPPED
             sub = before + tokens.text + after
             tree = PARSER.parse(sub).root_node
             if tree.has_error:
+                if placed:
+                    read.invoked.append((*unread, None, place != "fn"))
                 return
             # the wrapper: fn > block > let > its value, the macro's arguments
             let = tree.named_children[0].child_by_field_name("body").named_children[0]
             argument = let.child_by_field_name("value")
+            of_items = argument.type == "block" and any(
+                c.type.endswith(("_item", "_declaration")) for c in argument.named_children)
+            before = len(items), len(impls)
             starts = argument.named_children if item_place() and argument.type == "block" else [argument]
             if frames and argument.type == "block" and not item_place():  # `cfg_x! { fn g() {} } g();`
                 declare(frames[-1], argument.named_children, rows + tokens.start_point[0])
             walk(starts, sub, rows + tokens.start_point[0], depth + 1)
+            if placed and not (of_items and place == "impl"):
+                held = frozenset([i[2] for i in items[before[0]:] if i[1] == "type"] + [
+                    ty[1][-1] for _, (*_, ty), *_ in impls[before[1]:] if isinstance(ty, tuple) and ty[0] == "path"])
+                read.invoked.append((*unread, held if of_items else None, place != "fn"))
 
-    walk([PARSER.parse(source).root_node], source, 0, 0)
-    return Read(items, uses, impls, methods, returns, fields, sites, blankets)
+    walk([PARSER.parse(source).root_node], source, above, 0)
+    return read
 
 
 def _read_file(root, rel: str) -> Read:
@@ -615,9 +752,62 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
     libraries = {c.name: c.library for c in crates if c.name}
     library_at = {c.folder: c.library for c in crates if c.library}
 
+    @functools.cache
     def crate_of(rel: str) -> Crate | None:
         held = [c for c in crates if not c.folder or rel.startswith(c.folder + "/")]
         return max(held, key=lambda c: len(c.folder)) if held else None
+
+    # T-0209: what a `macro_rules!` of the crate writes at an item's place, read as if written there, on lines before
+    # the file's first: its methods have no node, a send to one is the name's. A macro not so read, one another writes
+    # too, may give a method to any type it, its rules, or those they call name: `opaque`, by their names
+    def part(rel: str) -> tuple:
+        """A file's crate, near enough: its package's folder and the first name under it (`src`, `tests`)."""
+        crate = crate_of(rel)
+        folder = crate.folder if crate else ""
+        return folder, rel[len(folder):].lstrip("/").split("/")[0]
+
+    defined: dict[tuple, list] = defaultdict(list)  # (a file, or its `part`, a macro's name) -> its declarations
+    bodies: dict[str, str] = defaultdict(str)  # a macro's name -> what those of the host write
+    for rel, r in reads.items():
+        for name, rules in r.macros.items():
+            for at in (rel, part(rel)):
+                defined[at, name] += rules
+            bodies[name] += "".join(right for declared in rules for _, right in declared)
+
+    @functools.cache
+    def written(name: str, placed: bool, away: bool) -> frozenset | None:
+        """The words of the rules a macro may write by, None if no `impl` comes of them: `away`, it is not one of its
+        crate, so any may, as of one the host has not, except in a function's body (not `placed`): `info!(..)`."""
+        seen, todo, able = set(), [name], placed and away
+        while todo:
+            if (one := todo.pop()) not in seen:
+                seen.add(one)
+                able |= bool(IMPL.search(bodies[one])) if one in bodies else placed and one not in TEXTUAL
+                todo += re.findall(r"(\w+)\s*!\s*[(\[{]", bodies.get(one, ""))
+        return frozenset(w for one in seen for w in re.findall(r"\w+", bodies.get(one, ""))) if able else None
+
+    opaque: set[str] = set()
+    holding: list[tuple] = []  # (rel, impl) that holds such a macro
+    for rel, r in reads.items():
+        own, lines = len(r.invoked), 0
+        for n, (scope, impl, path, given, held, placed) in enumerate(r.invoked):  # which `_read` lengthens
+            if impl is not None:
+                holding.append((rel, impl))
+                continue
+            rules = defined.get((rel, path[-1])) or defined.get((part(rel), path[-1])) or []
+            away = path[:-1] not in ((), ("crate",)) or any(
+                names[0] not in ("crate", "self", "super") and (
+                    binding == path[-1] and len(names) > 1 or binding == "*" and (rel, path[-1]) not in defined)
+                for _, names, binding in r.uses)
+            if n < own and placed and held is None and not away and len(rules) == 1 and (
+                    text := rust_macro.expand(rules[0], given)) is not None and not PARSER.parse(
+                    text.encode()).root_node.has_error:
+                lines += text.count("\n") + 2
+                _read(rel, text.encode(), r, scope, -lines)
+                continue
+            words = written(path[-1], placed, away)
+            if words is not None or held is None and IMPL.search(given):
+                opaque.update(words or (), re.findall(r"\w+", given) if held is None else held)
 
     def base(rel: str) -> str:
         """The folder of a module file's children: `a` for `a.rs`, its own folder for `mod.rs` or a crate's root."""
@@ -679,9 +869,16 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
                 ("alias", alias) if kind == "alias" else (kind, (rel, scope, name)))
         for scope, names, binding in r.uses:
             (globs[rel, scope].append(names) if binding == "*" else named[rel, scope][binding].append(names))
+    giving: dict[str, set] = defaultdict(set)  # a name -> the modules `explicit` may find it in, for `through`'s speed
+    for module, given in [*items.items(), *named.items(), *(((rel, ()), names) for rel, names in declared.items())]:
+        for name in given:
+            giving[name].add(module)
 
     resolving = set()
     cut, unsure = [], []  # the cycles met under the outermost call, the results left unknown under one
+
+    def holed(found) -> bool:
+        return found is None or isinstance(found, tuple) and any(map(holed, found))
 
     def cached(f):
         """`f` cached, a cycle (or 200 calls deep) unknown: None. A result left unknown under such a cut is kept until
@@ -703,7 +900,7 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
             finally:
                 resolving.discard((f, key))
             if resolving:
-                if found is None and len(cut) > before:
+                if len(cut) > before and holed(found):
                     unsure.append((known, key))
             else:
                 for table, asked in unsure:
@@ -761,7 +958,7 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
                     found.append(None)  # a glob of an enum's variants, or of a crate outside, may bring it: unknown
                 elif r[0][1] not in seen:
                     seen.add(r[0][1])
-                    if (own := explicit(r[0][1], name)) != ():
+                    if r[0][1] in giving[name] and (own := explicit(r[0][1], name)) != ():
                         found.append(own)
                     elif globs[r[0][1]]:
                         todo.append(globbed(r[0][1]))
@@ -843,7 +1040,7 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
 
     def associated(t, name: str):
         """`T::f`: `f` of the type or trait `t`, a tuple of ("fn", rel, line) items, OUTSIDE or None."""
-        if t == OUTSIDE or isinstance(t, tuple) and t[0] in ("opt", "tuple", "pointer"):
+        if t == OUTSIDE or isinstance(t, tuple) and t[0] in ("opt", "tuple", "pointer", "away"):
             return OUTSIDE
         m = method(t, name)
         return tuple(("fn", *line) for line in m[1:]) if isinstance(m, tuple) else m
@@ -851,7 +1048,7 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
     # the types' methods, through their `impl`s; a trait's defaults
     impl_types: dict[tuple[str, int], tuple | str | None] = {}
     traits_of: dict[tuple, set] = defaultdict(set)
-    by_type: dict[tuple, dict[str, list]] = defaultdict(lambda: defaultdict(list))  # (lines, inherent)
+    by_type: dict[tuple, dict[str, list]] = defaultdict(lambda: defaultdict(list))  # (line, its trait, "" if none)
     defaults: dict[tuple, dict[str, list]] = defaultdict(lambda: defaultdict(list))
     method_names = set()
 
@@ -860,31 +1057,50 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
             return None
         if (rel, index) not in impl_types:
             impl_types[rel, index] = None  # a cycle: unknown
-            impl_types[rel, index] = evaluate(reads[rel].impls[index][1])
+            t = evaluate(reads[rel].impls[index][1])
+            impl_types[rel, index] = OUTSIDE if isinstance(t, tuple) and t[0] == "away" else t
         return impl_types[rel, index]
 
     @cached
-    def type_of(rel: str, scope: tuple, impl: int | None, ty):
-        """A written type's: ("type", key), ("trait", key), ("opt", t), ("pointer", name, t), ("future", t),
-        ("tuple", ts), OUTSIDE or None."""
+    def type_of(rel: str, scope: tuple, impl: int | None, ty, bound: tuple = ()):
+        """A written type's, `bound` its type parameters' values: ("type", key, arguments), ("trait", key), ("opt", t),
+        ("pointer", name, t), ("future", t), ("tuple", ts), ("away", name) an outside type that may deref to a
+        host's, OUTSIDE or None."""
         if ty is None or isinstance(ty, str):
             return ty and OUTSIDE
         if ty == ("self",):
             return self_type(rel, impl)
+        if ty == ("other",):
+            return None
+        if ty[0] == "generic":
+            return dict(bound).get(ty[1])
         if ty[0] == "tuple":
-            return "tuple", tuple(type_of(rel, scope, impl, t) for t in ty[1])
+            return "tuple", tuple(type_of(rel, scope, impl, t, bound) for t in ty[1])
         _, names, arguments = ty
         last = names[-1]
+        given = tuple(type_of(rel, scope, impl, t, bound) for t in arguments)
         if last in OPTIONAL:
-            return "opt", type_of(rel, scope, impl, arguments[0]) if arguments else None
-        if last in POINTER and arguments:
-            return "pointer", last, type_of(rel, scope, impl, arguments[0])
+            return "opt", given[0] if given else None
+        if last in POINTER and given:
+            return "pointer", last, given[0]
         found = walk((rel, scope), names, (rel, impl) if impl is not None else None)
         if not isinstance(found, tuple):
-            return found and OUTSIDE
-        kinds = [(k, w) for k, w, *_ in found if k in ("type", "trait")] + \
-            [t for k, w, *_ in found if k == "alias" and isinstance(t := evaluate(w), tuple)]
-        return kinds[0] if len(set(kinds)) == 1 else None
+            if found in GUARDS and given:
+                return "pointer", last, given[0]
+            return ("away", last) if found and last not in CONTAINERS and any(
+                isinstance(t, tuple) and t[0] != "opt" for t in given) else found and OUTSIDE
+        # shortcut: an alias's own parameter (`type R<T> = Res<T>`) is unknown; to bind it if a host's sends miss it
+        return agreed([(k, w, given) if k == "type" else (k, w) for k, w, *_ in found if k in ("type", "trait")] +
+                      [t for k, w, *_ in found if k == "alias" and isinstance(t := evaluate(w), tuple)])
+
+    def agreed(types):
+        """The one type of several, its arguments aside where they differ alone; else None."""
+        def bare(t):
+            return (*t[:2], ()) if isinstance(t, tuple) and t[:1] == ("type",) else tuple(map(bare, t)) \
+                if isinstance(t, tuple) else t
+        left = set(types)
+        left = left if len(left) == 1 else set(map(bare, left))
+        return left.pop() if len(left) == 1 else None
 
     @cached
     def evaluate(e):
@@ -909,7 +1125,7 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
             fns = [(i[1], i[2]) for i in found if i[0] == "fn"]
             if fns:
                 return returned(fns)
-            built = [(k, w) for k, w, *_ in found if k == "type"]  # a tuple struct `T(x)`
+            built = [(k, w, ()) for k, w, *_ in found if k == "type"]  # a tuple struct `T(x)`
             return built[0] if len(built) == 1 and len(found) == 1 else None
         if kind == "wrap":
             return "pointer", e[1], evaluate(e[2])
@@ -919,9 +1135,11 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
                 return t[1] if name in UNWRAP else t
             if name == "clone" and isinstance(t, tuple) and t[0] in ("type", "pointer"):
                 return t
-            m = method(t, name)
+            m = sent(t, name, e[3], starred(e[1]))
             return returned(list(m[1:])) if isinstance(m, tuple) else None
         on = evaluate(e[1])
+        if kind == "star":
+            return on
         if kind == "unwrap":
             return on[1] if isinstance(on, tuple) and on[0] == "opt" else None
         if kind == "await":
@@ -945,7 +1163,7 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
             e, is_async = reads[rel].returns.get(line, (None, False))
             t = evaluate(e)
             types.add(("future", t) if is_async and t is not None else t)
-        return types.pop() if len(types) == 1 else None
+        return agreed(types)
 
     def method(t, name: str):
         """`name` on a type: ("found", (rel, line), ..), OUTSIDE or None."""
@@ -953,24 +1171,92 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
             return None
         if t == OUTSIDE or t[0] in ("opt", "tuple"):  # but a host's trait for a type outside it may have it
             return None if name in foreign else OUTSIDE
-        if t[0] == "pointer":
-            return None if name in POINTER[t[1]] else method(t[2], name)
         if t[0] == "future":
             return None
         if t[0] == "trait":
             own = defaults[t[1]].get(name, [])
             return ("found", *own) if len(own) == 1 else None
-        own = by_type[t[1]].get(name, [])
-        inherent = [line for line, alone in own if alone]
-        chosen = inherent or [line for line, _ in own]
-        if not chosen:
-            chosen = [line for tr in traits_of[t[1]] for line in defaults[tr].get(name, [])]
-        if not chosen:  # a blanket `impl<R: Bound> Tr for R` of a trait whose bounds the type implements
-            chosen = [line for tr, needs in blanket for line in defaults[tr].get(name, [])
-                      if all(b in MARKERS or b in implemented[t[1]] for b in needs)]
-        if len({ids.get(line, line) for line in chosen}) == 1:
-            return ("found", *chosen)
-        return None
+        return one([line for line, _ in candidates(t[1], name)])
+
+    def on_pointer(t: tuple, name: str, place: tuple) -> bool:
+        """Whether a pointer has `name` itself, or by the host's `impl Tr for Arc<V>`, or `Arc<T>`, `Tr` in scope.
+        shortcut: a block's `use Tr` is unread, the pointee's `name` then taken; to read it if a host's links suffer."""
+        return name in POINTER.get(t[1], ()) or any(
+            visible(place, tr) for of in (None, pointee(t)) for tr in lifted[t[1], of, name])
+
+    def pointee(t: tuple) -> tuple | None:
+        return t[2][1] if isinstance(t[2], tuple) and t[2][0] in ("type", "trait") else None
+
+    def starred(e) -> int:
+        """The stars of `(**x)`."""
+        return 1 + starred(e[1]) if e is not None and e[0] == "star" else 0
+
+    def one(chosen: list) -> tuple | None:
+        return ("found", *chosen) if len({ids.get(line, line) for line in chosen}) == 1 else None
+
+    def candidates(key: tuple, name: str, send: bool = False) -> list[tuple]:
+        """`name` on a type of the host, (its line, its trait), an inherent one first; for a `send`, `x.f()`, one that
+        takes `self`."""
+        def kept(found: list) -> list:
+            return [(line, tr) for line, tr in found if not (send and line[1] in reads[line[0]].selfless)]
+        own = by_type[key].get(name)
+        if own and (found := kept([o for o in own if o[1] == ""]) or kept(own)):
+            return found
+        # then a blanket `impl<R: Bound> Tr for R`, of a trait whose bounds the type implements
+        return kept([(line, tr) for tr in traits_of[key] for line in defaults[tr].get(name, ())]) or kept(
+            [(line, tr) for line, tr, needs in blanket.get(name, ())
+             if all(b in MARKERS or b in implemented[key] for b in needs)])
+
+    @cached
+    def sent(t, name: str, place: tuple, stars: int):
+        """`method` for `x.f()` at a place, a ctx (T-0209): Rust looks for `f` on the type, then on what it derefs to,
+        and so on. The type's own is left to the name when it may not be the one: a trait's not seen there (a block's
+        `use` is unread), or by the `stars` of `(*x).f()`, which skip as many types, one less if `x` is a reference,
+        unknown here."""
+        seen = set()
+        while isinstance(t, tuple) and t[0] in ("type", "pointer"):
+            if t[0] == "pointer":
+                if on_pointer(t, name, place):
+                    return None
+                t, stars = t[2], max(stars - 1, 0)
+                continue
+            if chosen := candidates(t[1], name, True):
+                return one([line for line, tr in chosen if t[1] not in derefs or not stars and (
+                    tr == "" or visible(place, tr))])
+            if t[1] not in derefs or t[1] in seen or name in GIVEN or (own := hidden(t[1])) is None or name in own:
+                return None
+            seen.add(t[1])
+            stars = max(stars - 1, 0)
+            # each `Deref` of the type, its parameters by the arguments the written type gives: `T` of `Res<'w, T>`
+            t = agreed([type_of(*target[1], target[2], tuple((w[1], a) for w, a in zip(written, t[2], strict=False)
+                                                             if isinstance(w, tuple) and w[0] == "generic"))
+                        for written, target in derefs[t[1]]])
+        if isinstance(t, tuple) and t[0] == "away":
+            return None if seen or t[1] in GUARD_NAMES else method(OUTSIDE, name)
+        return method(t, name)
+
+    @cached
+    def hidden(key: tuple) -> set | None:
+        """The methods a type may have that the reader does not see, None if any: a macro's, those of a trait it has by
+        a derive, by another trait's bound, or by an `impl` of a type parameter or of a type unknown."""
+        if key in opaque or key[2] in opaque:
+            return None
+        has, todo = set(), [*implemented[key], *derived[key]]
+        while todo:
+            tr = todo.pop()
+            if tr is None or tr[0] == OUTSIDE and tr[1] not in PLAIN:
+                return None
+            if tr not in has and tr[0] != OUTSIDE:
+                todo += [identity(tr[:2], names) for names in reads[tr[0]].supers.get(tr[1:], [])]
+            has.add(tr)
+        names, before = unplaced[key[2]].union(*(defaults[tr] for tr in has if tr[0] != OUTSIDE)), None
+        while before != (len(has), len(names)):  # an `impl<T: Bound> Tr for T` may give the bound of another
+            before = len(has), len(names)
+            for tr, given, needs in loose:
+                if all(b is None or b in has or b in MARKERS or b[0] == OUTSIDE and b[1] in PLAIN for b in needs):
+                    has.add(tr)
+                    names |= given
+        return names
 
     for rel, r in reads.items():
         for owner, name, line in r.methods:
@@ -982,6 +1268,7 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
         for owner, name, line in r.methods:
             if not isinstance(owner, tuple):
                 own_methods[rel][owner].append((name, line))
+
     def identity(module: tuple, names: tuple | None):
         """A trait's: its key, ("outside", its last name), or None (unknown)."""
         if not names:
@@ -1013,34 +1300,73 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
         seen = merge([lookup(module, name, False) for name in (tr[2], "_", *named[module])])
         return isinstance(seen, tuple) and ("trait", tr) in seen
 
+    def visible(place: tuple, tr: tuple) -> bool:
+        """`in_scope` at a ctx, for a trait outside the host too, or one unknown, (None, its name). The trait of an
+        `impl` is in scope in it."""
+        module, held = place[:2], place[2] is not None and reads[place[0]].impls[place[2]][2]
+        if held and held[-1] == tr[-1]:
+            return True
+        if tr[0] is None:
+            return lookup(module, tr[1], False) != ()
+        if tr[0] != OUTSIDE:
+            return in_scope(module, tr)
+        return tr[1] in PRELUDE or any(names[-1] == tr[1] for used in named[module].values() for names in used) or \
+            isinstance(lookup(module, tr[1], False), str)
+
     implemented: dict[tuple, set] = defaultdict(set)  # a type's traits, as `identity` gives them
-    blanket = []  # (a host trait, its bounds' identities)
+    blanket: dict[str, list] = defaultdict(list)  # f -> [(its line, its host trait, the bounds' identities)]
+    # T-0209: what `sent` follows, then what `hidden` tells
+    derefs: dict[tuple, list] = defaultdict(list)  # a type -> [(its arguments as its `impl` writes them, target Expr)]
+    derived: dict[tuple, set] = defaultdict(set)  # a type's traits by its derives, as `implemented`
+    loose = []  # (its trait, its methods, its bounds) of each `impl` of a trait for a type parameter, or a type unknown
+    unplaced: dict[str, set] = defaultdict(set)  # a type's name -> the methods of its `impl`s whose path is unknown
+    lifted: dict[tuple, set] = defaultdict(set)  # (a pointer, the type it points to or None, f) -> the traits it is of
+    for r in reads.values():
+        for on, target, trait in r.derefs:  # not a host's own trait `Deref`
+            if isinstance(t := evaluate(on), tuple) and t[0] == "type" and (
+                    identity(on[1][:2], trait) or (OUTSIDE,))[0] == OUTSIDE:
+                derefs[t[1]].append((on[2][2], target))
+    for rel, r in reads.items():
+        for scope, name, names in r.derives:
+            for n in map(_segments, names) if (rel, scope, name) in derefs else []:
+                tr = identity((rel, scope), n)
+                ours = isinstance(tr, tuple) and tr[0] != OUTSIDE
+                if ours or not n or n[-1] not in DERIVED:
+                    derived[rel, scope, name].add(tr if ours else None)
+    opaque |= {t[1] for at in holding if isinstance(t := self_type(*at), tuple) and t[0] == "type"}
     foreign = set()  # the methods of an `impl` of a trait, in the host, for a type outside it or unknown
     for rel, r in reads.items():
-        for scope, trait, needs in r.blankets:
-            tr = identity((rel, scope), trait)
-            needs = [b[-1] if b and b[-1] in MARKERS else identity((rel, scope), b) for b in needs]
-            if isinstance(tr, tuple) and tr[0] != OUTSIDE and None not in needs:
-                blanket.append((tr, needs))
-        for index, (scope, _, trait, _) in enumerate(r.impls):
+        for index, (scope, (_, _, ty), trait, _) in enumerate(r.impls):
             t = self_type(rel, index)
             if not isinstance(t, tuple) or t[0] != "type":
                 if trait:  # `impl Ext for Result<T, E>`, `impl<T> Ext for T`: a std type's send may be one of these
                     own = own_methods[rel].get(index, [])
-                    foreign.update(name for name, _ in own)
                     tr = identity((rel, scope), trait)
-                    if isinstance(tr, tuple) and tr[0] != OUTSIDE:
-                        foreign.update(defaults[tr])
+                    ours = isinstance(tr, tuple) and tr[0] != OUTSIDE
+                    names = {name for name, _ in own} | (defaults[tr].keys() if ours else set())
+                    foreign |= names
+                    if isinstance(t, tuple) and t[0] == "pointer":  # its `self: Pin<&mut Self>` is no such pointer
+                        for name in names - {name for name, line in own if line in r.pinned}:
+                            lifted[t[1], pointee(t), name].add(tr or (None, trait[-1]))
+                    if t is None and ty != ("other",):
+                        needs = [b[-1] if b and b[-1] in MARKERS else identity((rel, scope), b)
+                                 for b in r.blankets.get(index, [])]
+                        loose.append((tr, names, needs))
+                        if ours and index in r.blankets and None not in needs:
+                            for name, lines in defaults[tr].items():
+                                blanket[name] += [(line, tr, needs) for line in lines]
+                    if ours:
                         lend(rel, index, tr, own)
+                elif t is None and isinstance(ty, tuple) and ty[0] == "path":
+                    unplaced[ty[1][-1]] |= {name for name, _ in own_methods[rel].get(index, [])}
                 continue
             if trait:
                 tr = identity((rel, scope), trait)
-                if tr is not None:
-                    implemented[t[1]].add(tr)
+                implemented[t[1]].add(tr)
                 if isinstance(tr, tuple) and tr[0] != OUTSIDE:
                     traits_of[t[1]].add(tr)
             for name, line in own_methods[rel].get(index, []):
-                by_type[t[1]][name].append(((rel, line), trait is None))
+                by_type[t[1]][name].append(((rel, line), (tr or (None, trait[-1])) if trait else ""))
 
     # a type's own `f` wins over a trait's (`Vec::new`), and only its crate tells it has one: taken so for a common name
     # (`lend`), or when the `impl`'s `f` calls it (`fn reserve(..) { Vec::reserve(self, ..) }`)
@@ -1074,7 +1400,7 @@ def _reader(project, rels: list[str]) -> tuple[set, callable]:
                 return None
             lines = fns
         else:
-            m = method(evaluate(site[1]), site[2])
+            m = sent(evaluate(site[1]), site[2], site[3], starred(site[1]))
             if m == OUTSIDE or m is None and site[2] not in method_names:
                 return [], "external"
             if m is None:

@@ -1,12 +1,14 @@
 """The Rust reader (T-0131): its crates, modules, `use`s and receivers' types, over the generic reader's nodes."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
 from test_generic import Project
 
 from graphe.readers import READERS
+from graphe.rust_macro import expand
 
 CARGO = '[package]\nname = "{name}"\n\n[dependencies]\n{dependencies}'
 
@@ -537,3 +539,257 @@ def test_a_rust_path_on_an_outside_type_goes_to_the_host_s_trait_for_that_very_t
     assert calls == {(f, to): "EXTRACTED" for f, to in {
         "right": "affine3.rs:L5", "default": "affine3.rs:L2", "primitive": "own.rs:L6", "prelude": "own.rs:L7",
         "own_s": "own.rs:L2", "twins": "lib.rs:L18", "of_std": "of_std.rs:L2", "of_core": "of_std.rs:L2"}.items()}
+
+
+def test_a_rust_send_goes_through_deref(tmp_path: Path):
+    """T-0209 (bevy): a send of a name the type of `x` has not goes to what that type derefs to: by an `impl Deref`, a
+    `#[derive(Deref)]` (its one field, or the one marked `#[deref]`), an `impl` a `macro_rules!` writes, the target a
+    type parameter's value (`Res<'w, Assets<Mesh>>`), two in a chain. The type's own method wins, seen or not (a
+    derive's, a macro's, a supertrait's, a library's trait's), one without `self` aside; a cycle and a `Deref` unread
+    settle nothing, a target outside the host is `external`, unless a trait of the host may give it the method. A
+    `dyn Tr`'s is `Tr`'s."""
+    project = Project(tmp_path, {
+        "Cargo.toml": CARGO.format(name="ecs", dependencies='extern_x = "1"\n'),
+        "src/lib.rs": "mod change;\nmod params;\nmod assets;\nmod user;\nmod other;\n",
+        "src/change.rs": """\
+            pub trait Changes { fn is_changed(&self) -> bool; fn both(&self) {} }
+            macro_rules! deref_impl {
+                ($name:ident < $( $generics:tt ),+ >, $target:ty, $($traits:path)?) => {
+                    impl<$($generics),* : ?Sized $(+ $traits)?> Changes for $name<$($generics),*> {
+                        /// Whether it's changed.
+                        fn is_changed(&self) -> bool { self.ticks.map(|x| x << 1 >= 2).is_some() }
+                    }
+                    impl<$($generics),*: ?Sized $(+ $traits)?> Deref for $name<$($generics),*> {
+                        type Target = $target;
+                        fn deref(&self) -> &Self::Target { self.value }
+                    }
+                }
+            }
+            pub(crate) use deref_impl;
+            """,
+        "src/params.rs": """\
+            use core::ops::Deref;
+            use crate::change::{deref_impl, Changes};
+            pub struct Res<'w, T: ?Sized> { value: &'w T }
+            impl<'w, T> Res<'w, T> { pub fn clone_of(this: &Self) -> Self { todo!() } pub fn add(this: &Self) {} }
+            deref_impl!(Res<'w, T>, T, Resource<Mutability = Mutable>);
+            pub struct Raw<T>(T);
+            deref_impl!(Raw<T>, T,);
+            unknown_macro!(Lost);
+            pub struct Lost(u8);
+            impl Deref for Lost { type Target = crate::assets::Mesh; }
+            """,
+        "src/assets.rs": """\
+            use std::ops::Deref;
+            use derive_more::Deref;
+            pub struct Assets<A> { held: Vec<A> }
+            impl<A> Assets<A> {
+                pub fn add(&mut self, a: A) {}
+                pub fn is_changed(&self) {}
+                pub fn both(&self) {}
+                pub fn mesh(&self) -> Mesh { Mesh }
+            }
+            pub struct Mesh;
+            impl Mesh {
+                pub fn size(&self) {} pub fn own(&self) {} pub fn clone(&self) {} pub fn count(&self) {}
+                pub fn sup(&self) {} pub fn up(&self) {}
+            }
+            #[derive(Clone, Deref)]
+            pub struct One(/** the mesh */ pub Mesh);
+            impl One { pub fn own(&self) {} }
+            #[derive(Deref, Debug)]
+            pub struct Marked { n: One, #[deref] mesh: Mesh }
+            #[derive(Deref)]
+            pub struct Forward(#[deref(forward)] One);
+            pub struct Chain;
+            impl Deref for Chain { type Target = One; fn deref(&self) -> &One { todo!() } }
+            pub struct A1; pub struct B1;
+            impl Deref for A1 { type Target = B1; }
+            impl Deref for B1 { type Target = A1; }
+            pub struct Unread;
+            impl Deref for Unread { type Target = <u8 as Tr>::Out; }
+            pub struct Listed(Vec<u8>);
+            impl Deref for Listed { type Target = Vec<u8>; }
+            pub trait OfVec { fn sup(&self); }
+            impl OfVec for Vec<u8> { fn sup(&self) {} }
+            pub struct Iter(Mesh);
+            impl Deref for Iter { type Target = Mesh; }
+            impl Iterator for Iter { fn next(&mut self) {} }
+            pub trait Super { fn up(&self) {} }
+            pub trait Sub: Super {}
+            pub struct Subbed(Mesh);
+            impl Deref for Subbed { type Target = Mesh; }
+            impl Sub for Subbed {}
+            #[derive(Deref, Super)]
+            pub struct Derived(Mesh);
+            """,
+        "src/user.rs": """\
+            use crate::assets::*;
+            use crate::params::{Lost, Raw, Res}; use crate::change::Changes;
+            fn generic(mut x: Res<Assets<Mesh>>) { x.add(1); }
+            fn macro_s(x: Res<Assets<Mesh>>) { x.is_changed(); }
+            fn default_s(x: Res<Assets<Mesh>>) { x.both(); }
+            fn returned(x: Raw<Assets<Mesh>>) { x.mesh().size(); }
+            fn nested(x: Option<Res<'_, Raw<One>>>) { x.unwrap().size(); }
+            fn one(x: &One) { x.size(); }
+            fn own(x: &One) { x.own(); }
+            fn cloned(x: &One) { x.clone(); }
+            fn marked(x: Box<Marked>) { x.size(); }
+            fn forward(x: Forward) { x.own(); }
+            fn chain(x: Chain) { x.size(); }
+            fn chain_own(x: Chain) { x.own(); }
+            fn cycle(x: A1) { x.size(); }
+            fn unread(x: Unread) { x.size(); }
+            fn listed(x: Listed) { x.size(); }
+            fn foreign(x: Listed) { x.sup(); }
+            fn iterated(x: Iter) { x.count(); }
+            fn supers(x: Subbed) { x.up(); }
+            fn derived(x: Derived) { x.up(); }
+            fn beside(x: Derived) { x.size(); }
+            fn lost(x: Lost) { x.size(); }
+            fn unknown<T>(x: Res<T>) { x.add(1); }
+            fn index(x: One) { x.0.size(); }
+            fn starred(x: One) { (*x).own(); }
+            fn object(x: Box<dyn Changes>) { x.both(); }
+            fn guarded(x: std::sync::MutexGuard<'_, One>) { x.size(); }
+            mod unseen { fn trait_s(x: super::Res<super::Assets<super::Mesh>>) { x.both(); } }
+            """,
+        "src/other.rs": """\
+            pub struct Z;
+            impl Z {
+                pub fn add(&self) {} pub fn size(&self) {} pub fn own(&self) {} pub fn count(&self) {}
+                pub fn up(&self) {} pub fn sup(&self) {} pub fn both(&self) {} pub fn mesh(&self) {}
+                pub fn is_changed(&self) {}
+            }
+            """,
+    })
+    rust = READERS["rust"](project)
+    calls = {(s.removeprefix("src_user_rs_"), t.removeprefix("src_")): c for (s, t), c in _calls(rust).items()
+             if s.startswith("src_user_rs_")}
+    assert calls == {(f, to): "EXTRACTED" for f, to in [
+        ("generic", "assets_rs_assets_add"), ("default_s", "change_rs_changes_both"),
+        ("returned", "assets_rs_assets_mesh"), ("returned", "assets_rs_mesh_size"),
+        ("nested", "assets_rs_mesh_size"), ("one", "assets_rs_mesh_size"),
+        ("own", "assets_rs_one_own"), ("marked", "assets_rs_mesh_size"), ("chain", "assets_rs_mesh_size"),
+        ("chain_own", "assets_rs_one_own"), ("beside", "assets_rs_mesh_size"), ("object", "change_rs_changes_both"),
+        ("guarded", "assets_rs_mesh_size")]}
+    verdicts = _verdicts(rust)
+    assert verdicts["src/user.rs:17"] == "external"
+    left = {f"src/user.rs:{n}" for n in (4, 12, 15, 16, 18, 19, 20, 21, 23, 24, 25, 26, 29)}
+    assert {at: v for at, v in verdicts.items() if at in left} == dict.fromkeys(left, "ambiguous")
+
+
+def test_a_rust_macro_is_written_out_as_rust_does():
+    """T-0209: each rule in turn, the fragments' ends, a repetition's separator, nested, `?` and `+`; unread, None."""
+    def written(rules: list[tuple[str, str]], given: str) -> str | None:
+        text = expand(rules, given)
+        return text and re.sub(r"\s+", " ", text).strip()
+
+    assert written([("($a:ident)", "{ one }"), ("($a:ident, $($b:ty),*)", "{ $a: $(<$b>)|* }")],
+                   "(x, Vec<A<B>, C>, &'a mut a::B)") == "x: < Vec<A<B>, C>>| < &'a mut a::B>"
+    assert written([("($($n:ident { $($f:ident)+ })*)", "{ $($n($($f,)+))* $crate::x }")],
+                   "(A { b c } D { e })") == "A( b, c,) D( e,) crate::x"
+    assert written([("($n:ident $(= $e:tt)? $p:path)", "{ $n $($e)? $p }")], "(X = 1.5 a::B<'a>)") == "X 1.5 a::B<'a>"
+    assert written([("($i:item)", "{ $i }")], "(struct A;)") is None
+    assert written([("($a:ident)", "{ $a }")], "(1)") is None
+    assert written([("($($a:ident)*)", "{ $a }")], "(b)") is None
+    # a rule that may fit by what is not read: not the next one
+    for left, given in [("$a:literal", "-1"), ("$a:expr", "z::<u8, u8>()"), ("$a:expr", "a b"), ("$a:ty", "fn(u8)"),
+                        ("$a:ty", "dyn A + B"), ("$a:vis", ""), ("$a:ty", "mut a"), ("$a:tt $b:tt", ">>"),
+                        ("$(#[doc = $a:literal])*", "/// doc\n")]:
+        assert written([(f"({left})", "{ 1 }"), ("($($a:tt)*)", "{ 2 }")], f"({given})") is None, (left, given)
+    # malformed, or a lone `$`
+    for left, right, given in [("$($t:ident)*", "$( n!{ ($) $t } )*", "V"), ("$", "", "V"), ("$t", "", "V"),
+                               ("$($t)*", "$t", "V"), ("$t:", "", "V"), ("$(a)$", "", "a"), ("$t:ident", "$", "V"),
+                               ("$(a $)*", "", "a a"), ("$($t:ident)", "", "V"), ("a", "", "a)")]:
+        assert written([(f"({left})", f"{{ {right} }}")], f"({given})") is None, (left, right, given)
+
+
+# a type `V` that derefs to `In`, and one of any argument, `W<T>`; `Z` makes the name `f` ambiguous
+DEREFS = """\
+use std::ops::Deref;
+pub struct In; impl In { pub fn f(&self) {} pub fn g(&self) {} }
+pub struct Z; impl Z { pub fn f(&self) {} pub fn g(&self) {} }
+pub struct W<T>(T); impl<T> Deref for W<T> { type Target = T; }
+"""
+V = "pub struct V(In); impl Deref for V { type Target = In; }\n"
+WRITES = "macro_rules! m { ($t:ident) => { impl $t { pub fn f(&self) {} } } }\n"
+EMPTY = "macro_rules! m { ($t:ident) => { } }\n"
+
+
+def _rule(left: str, *more: str) -> str:
+    """A macro whose rule of this left side writes `V`'s own `f`, then rules that write nothing."""
+    others = " ".join(f"({m}) => {{ }};" for m in more)
+    return f"macro_rules! m {{ ({left}) => {{ impl V {{ pub fn f(&self) {{}} }} }}; {others} }}\n"
+
+
+@pytest.mark.parametrize("files", [pytest.param(files, id=name) for name, files in {
+    # a macro may write `V`'s own `f`
+    "path": "mod w { use super::*; " + V + "}\nlib::make!(crate::w::V, f);\nfn go(x: w::V) { x.f(); }",
+    "path-own-macro": "macro_rules! m { ($i:item, $t:ty) => { $i impl $t { pub fn f(&self) {} } } }\nmod w { use super::*; "
+                      + V + "}\nm!(const A: u8 = 1;, w::V);\nfn go(x: w::V) { x.f(); }",
+    "around-items": "macro_rules! m { ($(#[$a:meta])* pub struct $n:ident($t:ty);) => { $(#[$a])* pub struct $n($t); "
+                    "impl $n { pub fn f(&self) {} } } }\nm! { #[derive(derive_more::Deref)] pub struct V(In); }\n"
+                    "fn go(x: V) { x.f(); }",
+    "around-items-lib": "lib::wrapper! { " + V + " }\nfn go(x: V) { x.f(); }",
+    "namesake-path": EMPTY + V + "lib::m!(V);\nfn go(x: V) { x.f(); }",
+    "namesake-glob": {"src/lib.rs": "mod o;\nuse lib::*;\n" + V + "m!(V);\nfn go(x: V) { x.f(); }", "src/o.rs": EMPTY},
+    "namesake-crate": {"b/Cargo.toml": CARGO.format(name="b", dependencies=""), "b/src/lib.rs": "#[macro_export] " + WRITES,
+                       "src/lib.rs": "mod o;\nuse b::m;\n" + V + "m!(V);\nfn go(x: V) { x.f(); }", "src/o.rs": EMPTY},
+    "bodies": f"#[cfg(a)] {_rule('')}#[cfg(not(a))] {_rule('')}{V}m!();\nfn go(x: V) {{ x.f(); }}",
+    "nested": "macro_rules! n { (V) => { }; ($t:ty) => { impl $t { pub fn f(&self) {} } } }\n"
+              "macro_rules! m { ($t:ty) => { n!($t); } }\n" + V + "m!(V);\nfn go(x: V) { x.f(); }",
+    "in-fn": WRITES + V + "fn a() { m!(V); }\nfn go(x: V) { x.f(); }",
+    "crate-of-macro": {
+        "src/lib.rs": "#[macro_export] macro_rules! m { ($t:ident) => { impl std::ops::Deref for $t { type Target = "
+                      "$crate::In; } } }",
+        "tests/t.rs": "#[macro_use] extern crate a;\npub struct In; impl In { pub fn f(&self) {} }\npub struct V(a::In);\n"
+                      "m!(V);\nfn go(x: V) { x.f(); }"},
+    # the rule that fits is not told
+    "literal": _rule("$t:ident, $l:literal", "$t:ident, $e:expr") + V + "m!(V, -1);\nfn go(x: V) { x.f(); }",
+    "expr": _rule("$t:ident, $e:expr", "$($x:tt)*") + V + "m!(V, z::<u8, u8>());\nfn go(x: V) { x.f(); }",
+    "doc": _rule("$(#[doc = $d:literal])+ $t:ident", "$t:ident") + V + "m!(/// doc\n V);\nfn go(x: V) { x.f(); }",
+    "doc-tt": "macro_rules! m { ($t:ident) => { }; ($($x:tt)*) => { impl V { pub fn f(&self) {} } } }\n" + V
+              + "m!(/// doc\n V);\nfn go(x: V) { x.f(); }",
+    "lone-dollar": "macro_rules! m { ($($t:ident)*) => { $( n!{ ($) $t } )* } }\n" + V + "m!(V);\nfn go(x: V) { x.f(); }",
+    # two stars or more
+    "stars": "pub struct V(In); impl V { pub fn f(&self) {} } impl Deref for V { type Target = In; }\n"
+             "fn go(x: W<V>) { (**x).f(); }",
+    "stars-self": "trait Tr { fn f(&self); }\n" + V + "impl Tr for V { fn f(&self) { (**self).f() } }",
+    "stars-box": "pub struct V(In); impl V { pub fn f(&self) {} } impl Deref for V { type Target = In; }\n"
+                 "fn go(x: Box<V>) { (**x).f(); }",
+    # an outside type of a guard's name, or one the host gives an `f`
+    "guard-name": "use dashmap::mapref::one::Ref;\nfn go(x: W<Ref<'_, Z, In>>) { x.f(); }",
+    "impl-guard": "use std::sync::MutexGuard; trait Tr { fn f(&self); } impl Tr for MutexGuard<'_, In> { fn f(&self) {} }\n"
+                  "fn go(x: MutexGuard<'_, In>) { x.f(); }",
+    "impl-box": "trait Tr { fn f(&self); }\n" + V + "impl Tr for Box<V> { fn f(&self) {} }\nfn go(x: Box<V>) { x.f(); }",
+    "impl-arc": "use std::sync::Arc; trait Tr { fn f(&self); } impl<T> Tr for Arc<T> { fn f(&self) {} }\n"
+                "fn go(x: Arc<W<In>>) { x.f(); }",
+    # an outside pointer as a target
+    "cow": "use std::borrow::Cow; pub struct C(u8); impl Deref for C { type Target = Cow<'static, In>; }\n"
+           "fn go(x: C) { x.f(); }",
+    "manually-drop": "use std::mem::ManuallyDrop; pub struct C(u8); impl Deref for C { type Target = ManuallyDrop<In>; }\n"
+                     "fn go(x: C) { x.f(); }",
+    "outside-pointer": "fn go(x: W<lib::Ptr<In>>) { x.f(); }",
+}.items()])
+def test_a_rust_send_that_deref_may_not_settle_is_left_to_the_name(tmp_path: Path, files: str | dict[str, str]):
+    """T-0209: `V`'s own `f` may be one the reader does not see, or `In` may not be what `x` derefs to: never sure."""
+    files = {"src/lib.rs": files} if isinstance(files, str) else files
+    prelude = {rel for rel in files if rel == "src/lib.rs"}
+    rust = READERS["rust"](Project(tmp_path, {
+        "Cargo.toml": CARGO.format(name="a", dependencies='lib = "1"\ndashmap = "1"\nderive_more = "1"\n'),
+        **{rel: (DEREFS if rel in prelude else "") + text for rel, text in files.items()}}))
+    sent = [s["verdict"] for s in rust["sites"] if s["name"] == "f"]
+    assert sent and set(sent) == {"ambiguous"}, sent
+
+
+def test_a_rust_send_still_goes_through_deref_beside_a_macro_that_writes_no_method(tmp_path: Path):
+    """T-0209: a macro of the crate around items, `cfg_x! { .. }`, or an unread one without an `impl`, hides nothing."""
+    rust = READERS["rust"](Project(tmp_path, {"Cargo.toml": CARGO.format(name="a", dependencies=""), "src/lib.rs": DEREFS + """\
+macro_rules! cfg_x { ($($i:item)*) => { $( #[cfg(x)] $i )* } }
+macro_rules! names { ($($t:ident)*) => { const NAMES: &[&str] = &[$( stringify!($t) ),*]; } }
+cfg_x! { pub struct V(In); impl Deref for V { type Target = In; } }
+names!(V W);
+fn go(x: V, y: Box<W<V>>) { x.f(); (**y).g(); println!("{}", V); }
+"""}))
+    assert {t for s, t in _calls(rust) if s.endswith("_go")} == {"src_lib_rs_in_f", "src_lib_rs_in_g"}

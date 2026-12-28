@@ -578,6 +578,26 @@ Settled by tickets (2026-12-28):
 
 Settled by tickets (2026-12-27):
 
+- **A Rust send through `Deref` goes by its name alone.** [T-0209] (2026-12-28,
+  bevy) 23707 sends are `ambiguous`; by a text reading, 2609 of them are on a
+  parameter `Res<T>` or `ResMut<T>` (`meshes.add(..)`): the reader knows the
+  type and stops there. Settled by T-0209 (2026-12-28): the send goes to what
+  the type derefs to, by an `impl Deref`, a `#[derive(Deref)]` or an `impl` a
+  `macro_rules!` of the crate writes, `T` bound by the written type; a type that
+  may have the method unseen leaves it to the name. `calls` gained and lost:
+  bevy 2645 and 57, tokio 15 and 42, libsignal 6 and 1, the lost all wrong
+  before. Left `ambiguous` on bevy, 20390, by the same text reading of the
+  receiver: 3310 a `let` of a call's value (`world.resource_mut::<Assets<T>>()`,
+  its return type a method's own parameter), 2926 a chained send, 2795 a bare
+  call, 1901 a field, 1141 a pattern, 968 a closure's untyped parameter, 808 a
+  parameter (a generic `T`, `Single<D>`, whose target is an associated type),
+  669 a `for`, 562 a `match` arm; the rest unread by it. Not read: a macro of
+  another crate, two `macro_rules!` of a name under `#[cfg]`s (bevy_render's
+  `wgpu_wrapper!`), one that a macro writes, a macro's `$x:expr`, `meta`, `vis`
+  or `literal`, a guard of a path that is std's or another crate's by a `#[cfg]`
+  (bevy_platform's `RwLockReadGuard`), a field reached through `Deref`, an
+  alias's own parameter.
+
 - **A C# `C.M()` on a class of the host goes by `M` alone.** [T-0201] (T-0197's
   measure, 2026-12-27) Taking `C` as the class, as Java's and Rust's sends do
   (T-0080), gains 5060 `calls` more on efcore, 3338 on Newtonsoft.Json, 1697 on
