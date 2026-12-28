@@ -17,7 +17,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.request
 from collections import defaultdict
@@ -111,7 +110,8 @@ def tickets(root: Path) -> list[dict]:
     if cache is None or now - cache["fetched"] > REFRESH:
         try:
             cache = _fetch(repo, cache, now)
-            _write(path, cache)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            graphe_root.write(path, json.dumps(cache, ensure_ascii=False))
         except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException) as e:  # URLError is an OSError
             if cache is None:
                 _say(f"the issues of {repo} not fetched ({e}), and no cache: built without them")
@@ -133,14 +133,6 @@ def _read(path: Path, repo: str) -> dict | None:
         return cache if valid else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
-
-
-def _write(path: Path, cache: dict) -> None:
-    """Alongside, then replaced: two builds in the background never leave half a cache."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("wb", dir=path.parent, delete=False, suffix=".tmp") as f:
-        f.write(json.dumps(cache, ensure_ascii=False).encode("utf-8"))
-    os.replace(f.name, path)
 
 
 def _fetch(repo: str, cache: dict | None, now: float) -> dict:
