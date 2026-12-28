@@ -536,6 +536,25 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 ## Settled
 
+Settled by tickets (2026-12-28):
+
+- **A C# file with a parameter named `async` is misread.** [T-0207] (efcore,
+  sample host, 2026-12-28, T-0205) T-0205 left 12094 `base.M()`
+  `ambiguous`, most behind a file with code out of any class. Counting the
+  error nodes: 509 of efcore's 5957 files have one, 129 with code out of any
+  class, `QueryTestBase.cs` among them. The first error of each is an
+  `async` that is a name, EF Core's `bool async`, taken for the keyword.
+  Settled by T-0207 (2026-12-28): told by what follows it, and parsed as
+  another name (`renamed`, PHP's). 33 files keep an error, none code out of
+  a class; `base.M()` still `ambiguous`: 1757. Some 90 right calls linked by
+  the name alone are `ambiguous`, the other methods of their name now read:
+  41 `base.M()` of a class whose base is in a file of several namespaces
+  (`AdHocMiscellaneousQueryRelationalTestBase.cs`), which does not say which
+  one it is in, and sends such as `ToPageAsync`. Left too: a lambda whose
+  written parameters are generic (`(A a, List<B> b) => ..`), 27 of the 33
+  files; a base with a copy in `eng/harness-evaluation` (341 `base.M()`,
+  which went to another provider's test).
+
 Settled by tickets (2026-12-27):
 
 - **A C# `C.M()` on a class of the host goes by `M` alone.** [T-0201] (T-0197's

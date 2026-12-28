@@ -2057,6 +2057,46 @@ def test_a_csharp_base_this_or_bare_call_goes_to_the_nearest_method_of_its_class
     assert {line for line, v in verdicts.items() if v == "ambiguous"} == {8, 9, 11, 12, 13, 14, 20}
 
 
+def test_a_csharp_file_with_a_parameter_named_async_is_read(tmp_path: Path):
+    """T-0207: `async` is a keyword before a lambda, a method or a `delegate` only; EF Core's `bool async` is a name,
+    which the grammar takes for the keyword: the class was lost, or cut."""
+    source = """\
+        public class Base
+        {
+            public virtual Task Run(bool async) => async ? Go(async, s => s.Id) : Go(!async, async s => await s.Id);
+            public async Task Go(bool async, Func<S, int> f)
+            {
+                if (async) { await One(async: async); } else { Two(); }
+                Assert.Equal(async && f != null, async == true);
+                Task.Run(async () => { await One(async); });
+                Task.Run(async delegate { await One($"{async}"); });
+            }
+            static async Task One(object async) { }
+            void Two() { }
+        }
+        public class Low : Base
+        {
+            public override async Task Run(bool async)
+            {
+                await base.Run(async);
+
+                AssertSql();
+            }
+            void AssertSql() { }
+        }
+        """
+    definitions, uses = _read(CSHARP, "Base.cs", source)
+    assert {(k, n) for k, n, _ in definitions} == {
+        ("class", "Base"), ("method", "Base.Run"), ("method", "Base.Go"), ("method", "Base.One"), ("method", "Base.Two"),
+        ("class", "Low"), ("method", "Low.Run"), ("method", "Low.AssertSql")}
+    assert not {u for u in uses if "_____" in u[1] or u[3] is None and u[0] in ("call", "send")}
+    contribution = READERS["csharp"](Project(tmp_path, {"Base.cs": source}))
+    names = {n["id"]: n["name"] for n in contribution["nodes"]}
+    assert {(names[e["source"]], names[e["target"]]) for e in contribution["links"] if e["relation"] == "calls"} == {
+        ("Base.Run", "Base.Go"), ("Base.Go", "Base.One"), ("Base.Go", "Base.Two"), ("Low.Run", "Base.Run"),
+        ("Low.Run", "Low.AssertSql")}
+
+
 def test_a_csharp_inherited_method_is_told_from_a_namesake_an_overload_and_an_interface_s(tmp_path: Path):
     """T-0205: what the walk up the bases takes for the call's: not another class's of the base's name (`Foo<T>`, a nested
     one, one of a namespace not seen, a library's by an alias), not an overload of another count, nor one of two bases'
