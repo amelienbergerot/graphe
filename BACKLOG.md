@@ -515,7 +515,16 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `None` first and a class after (`x = None`, then `self.x = C()`; 9 calls),
   `obj.__class__ = C` (tried: some 20 links, but wrong under an `if`, on an
   imported object and in a closure), an attribute another object sets
-  (`t.db = F()`, against a wrapper's), star imports.
+  (`t.db = F()`, against a wrapper's).
+  T-0204 (2026-12-27): star imports are read, by `__all__` (a literal, `+=`,
+  another module's) or the public names, in Python's order. On Django the
+  sites `absent` go from 9891 to 4001, `models.CharField(..)` and its kin
+  for most; 2296 `calls` and 6355 `uses` gained, recall 64% to 74%. Not
+  read: an `__all__` built otherwise (`.append`, a comprehension), a star
+  import under a `with`, a chain of some 300 of them. Left as before: a model's `categories =
+  ManyToManyField(..)` read on an instance is typed as the field, not the
+  manager its descriptor gives, so `self.a1.categories.values_list()` is
+  `absent`.
 
 ## Settled
 
