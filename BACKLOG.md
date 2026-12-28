@@ -575,6 +575,31 @@ Settled by tickets (2026-12-28):
   type, 620 on a host's extension method. On Newtonsoft.Json, 469 on an
   `M` of the type that is abstract (`JsonReader.Read`) or has several
   overloads of the call's count of arguments (`JsonWriter.WriteValue`).
+- **A bare C# call that only `object` or a library's base can answer goes to a
+  host's method of that name.** [T-0211] (efcore, Newtonsoft.Json, protobuf,
+  sample hosts, 2026-12-28) Against Roslyn's answers for every C# call: 450
+  sites were `object`'s (`Equals(a, b)`, `GetType()`), 431 a class's with no
+  relation to the caller's. Of the 431, 261 are a `using static`'s (`Assign`,
+  `Condition` of `Expression`), 17 a library's base's (`Visit`, `Dispose`), 146
+  a delegate's, linked to the property that holds it, as meant, and 7 an
+  `x.M()` misread in the count.
+  Settled by T-0211 (2026-12-28): `external` when nothing of the host can
+  answer. All 450 lost their link, and 274 of the 278 a library's; no right
+  link lost. The other 4 are in a class with an `M` of the call's count whose
+  types do not suit (`SqlNullabilityProcessor.Visit`), or with a namesake in
+  `eng/harness-evaluation`.
+  Still wrong by the name in C#, sites on the three hosts, by Roslyn: 4749 of
+  an `UnsafeAccessors` class of efcore, whose `extern` methods have no node;
+  2051 `x.M()` of an interface, linked to the one class with a body for it
+  (`IInternalEntry`); 1321 `x.M()` of a library (`SelectMany`,
+  `GetConstructor`, `TryParse`); 198 bare calls of a local function, which has
+  no node (`GetMethod` in `EnumerableMethods`); 30 `x.M()` of another class of
+  the host, most an extension method; 21 bare ones of a base's overload, told
+  by the types only (`JArray.Add`); the 4 above. Left by the name too, 25
+  `base.M()` (8 on efcore, 17 on Newtonsoft.Json) whose class extends a
+  library's class and is the one of the host with an `M`
+  (`base.InsertItem(..)` in `InsertItem`): T-0211 reads a library's answer for
+  a bare call only; most name the method they are in, so 2 make a wrong link.
 
 Settled by tickets (2026-12-27):
 
