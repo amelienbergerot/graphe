@@ -135,7 +135,8 @@ class Use(NamedTuple):
     qualifier: str | None = None  # the last name it is sent on (`T` for `a::T::f`, `Inner` for `Outer.Inner.f()`)
     heir: str | None = None  # a base list's: the class that inherits the name (`C` for `class C extends B`, T-0081)
     arity: int | None = None  # a call's or a send's arguments' count, None when unread (T-0157); a C# base's types'
-    labels: tuple[str, ...] | None = None  # a Swift send's arguments': "_" without one, "{" a trailing closure (T-0206)
+    labels: tuple[str, ...] | None = None  # a Swift send's arguments': "_" without one, "{" a trailing closure (T-0206);
+    # `<` alone for a C# call with type arguments, `M<int>(..)` (T-0211)
     bound: str | None = None  # `_cs_type` of the C# local or parameter a send starts with, None when it is none (T-0208)
 
 
@@ -194,7 +195,8 @@ def _arguments(node: tree_sitter.Node) -> int | None:
     holder = found.parent if found is not None else _child(node, {"call_suffix"}, 1)
     if holder is None:
         return None
-    arguments = [c for c in found.named_children if c.type != "comment"] if found is not None else []
+    arguments = [c for c in found.named_children if not c.type.startswith(("comment", "preproc"))] \
+        if found is not None else []  # `preproc_`: C#'s `#pragma`, `#region`
     if any("spread" in a.type or a.text.startswith(b"*") for a in arguments):
         return None
     lambdas = sum("lambda" in c.type for c in holder.named_children) if holder is not node else 0
@@ -209,6 +211,19 @@ def _type_arguments(name: tree_sitter.Node) -> int | None:
     whole = name.parent
     return len([c for c in whole.children[-1].named_children if c.type != "comment"]) \
         if whole.type == "generic_name" else None
+
+
+def _branched(node: tree_sitter.Node, original: bytes) -> bool:
+    """T-0211: whether an `#if` is among a C# call's own arguments, not in a block or a call in one of them: both its
+    branches are read, so their count is not known."""
+    found = node.child_by_field_name("arguments")
+    for m in IF.finditer(original, found.start_byte, found.end_byte) if found is not None else ():
+        inner = found.descendant_for_byte_range(m.start(), m.start())
+        while inner != found and inner.type not in ("argument_list", "block", "initializer_expression", "switch_expression"):
+            inner = inner.parent
+        if inner == found:
+            return True
+    return False
 
 
 def _labels(node: tree_sitter.Node) -> tuple[str, ...]:
@@ -288,6 +303,7 @@ ROLES = {r: i for i, r in enumerate(DEFINITIONS + USES + SCOPES)}
 HEADER = {"modifier", "type_parameter_list", "explicit_interface_specifier"}
 # T-0205: in a class's header, an `#if` branch that is not one more interface (`, IFoo`, `: IFoo`)
 VARIED = re.compile(rb"(?m)^[ \t]*#[ \t]*(?:if|elif|else)\b.*\n\s*(?!:\s*I[A-Z][a-z])[^,\s{#]")
+IF = re.compile(rb"(?m)^[ \t]*#[ \t]*if\b")  # T-0211: in a method's, its parameters' count is not known
 # T-0092: a language's files are read over 8 processes from 4 MB, as their parse weighs more than their count. On an
 # idle machine, a host of a language's first k files, the split off then on (medians of five to seven): 8 workers
 # started from the build's process cost about 0.55 s; Go broke even between 2.94 and 4.58 MB (800 and 1200 of gitea's
@@ -1106,6 +1122,7 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
     # parameter's by `<T`, of no type. `met`: those not asked for yet, as most never are and a scope is long to find
     bound: dict[str, list[tuple[int, str]]] = defaultdict(list)
     met: dict[str, list[tuple[int, tree_sitter.Node]]] = defaultdict(list)
+    branches = language.name == "csharp" and IF.search(original)
 
     def nearest(name: str, start: int) -> str | None:
         """The type of the C# name so declared nearest, None when no local, parameter or type parameter is."""
@@ -1169,7 +1186,8 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
                 whole = node.parent
                 parts = [c.text.decode("utf-8", "replace") for c in whole.children if c.type in HEADER]
                 body = whole.child_by_field_name("body")
-                if VARIED.search(original[name_node.end_byte:body.start_byte if body else whole.end_byte]):
+                before = original[name_node.end_byte:body.start_byte if body else whole.end_byte]
+                if VARIED.search(before) or branches and whole.type == "method_declaration" and IF.search(before):
                     parts.append("#if")
                 arity = stack[-1][1].arity if stack and stack[-1][1].kind == "overload" else _parameters(whole)
                 if arity is None and whole.type == "method_declaration":
@@ -1194,9 +1212,12 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
                     owner.name if owner and owner.kind == "class" else None) if base else None
             used = re.sub(r"\s+", "", used)  # a reference's whole path, which T-0140 reads (`a.b.C`), else 60 characters
             uses.append(Use(role, name, line, owner, used if role == "reference" else used[:TEXT],
-                            last[1] if last else None, heir, _arguments(node) if role != "reference" else
+                            last[1] if last else None, heir, None if branches and role != "reference" and
+                            _branched(node, original) else _arguments(node) if role != "reference" else
                             _type_arguments(name_node) if base else None,
-                            _labels(node) if role == "send" and language.name == "swift" else None,
+                            _labels(node) if role == "send" and language.name == "swift" else ("<",) if
+                            language.name == "csharp" and role != "reference" and
+                            original[name_node.end_byte:name_node.end_byte + 1] == b"<" else None,
                             nearest(used.partition(".")[0].rstrip("?!"), start) if (met or bound) and role == "send" else
                             None))
             continue

@@ -2207,6 +2207,144 @@ def test_a_csharp_base_is_told_from_a_namesake_and_object_s_methods_are_every_cl
                     ("Alias2:Alias2.A", "Far:Both.Run")}
 
 
+def _csharp_verdicts(tmp_path: Path, files: dict[str, str]) -> dict[str, list[str]]:
+    """The verdicts of the calls of each line that has a `// name`, by it."""
+    named = {(rel, i): line.rpartition("// ")[2] for rel, text in files.items()
+             for i, line in enumerate(text.splitlines(), 1) if "// " in line}
+    verdicts = defaultdict(list)
+    for s in READERS["csharp"](Project(tmp_path, files))["sites"]:
+        if (s["file"], s["line"]) in named:
+            verdicts[named[s["file"], s["line"]]].append(s["verdict"])
+    return verdicts
+
+
+def test_a_csharp_call_that_only_object_s_method_suits_is_external(tmp_path: Path):
+    """T-0211: when no `M` of the host suits the count and `object`'s does, in a class whose bases are read; an outer
+    class's is never reached. Else by the name, as before: `Else` has each name once."""
+    verdicts = _csharp_verdicts(tmp_path, {
+        "Object.cs": """\
+            namespace N;
+            class Key : Low
+            {
+                public bool Equals(Key o) => Equals(A, o.A); // other count
+                public static bool ReferenceEquals(int a, int b) => ReferenceEquals(1, 2); // own of the count
+                static string GetType(Key k) => GetType().Name; // zero
+                object C() => this.MemberwiseClone(); // this
+                int D() => base.GetHashCode(); // base's own
+            }
+            class Lists { static bool Equals<T>(T a, T b) => true; class In { bool A() => Equals<int>(1, 2); // type arguments
+            } }
+            class Low { public override int GetHashCode() => base.GetHashCode(); // base
+            }
+            class Outer { static bool Equals(int a, int b) => true; class In { bool A() => Equals(1, 2); // outer
+            } }
+            struct Point { bool Equals(Point p) => Equals(1, 2); // struct
+            }
+            interface IKey { bool A() => Equals(1, 2); // interface
+            }
+            record Pair(int I) { bool A() => Equals(1, 2); // record
+                string B() => ToString(); // record's own
+            }
+            record Sealed(int I) { public sealed override string ToString() => ""; }
+            record Heir(int I) : Sealed(I) { string A() => ToString(); // record's base
+            }
+            class Ext { void A() => this.Equals(1, 2); // extension
+            }
+            static class Exts { public static bool Equals(this Ext e, int a, int b) => true; }
+            """,
+        "Split.cs": "namespace N { partial class Split { int A() => base.GetHashCode(); // split\n} }\nnamespace M { }\n"})
+    assert verdicts == {
+        "other count": ["external"], "own of the count": ["ours?"], "zero": ["external"], "this": ["external"],
+        "base's own": ["ours"], "base": ["external"], "outer": ["external"], "struct": ["external"],
+        "interface": ["ambiguous"], "record": ["external"], "record's own": ["external"], "record's base": ["ours?"],
+        "extension": ["common"], "split": ["common"], "type arguments": ["ours?"]}
+
+
+def test_a_csharp_bare_call_that_nothing_of_the_host_can_answer_is_external(tmp_path: Path):
+    """T-0211: when one of the classes around has a library's base, or the file opens a library's class by `using
+    static`. By the name, as before, when something is not read: a base's namesake, a misread file, an alias."""
+    verdicts = _csharp_verdicts(tmp_path, {
+        "Use.cs": """\
+            using static N.Tools;
+            using static N.Gen<Lib.X<int>>.Deep<string>;
+            using Named = Lib.Named;
+            namespace N;
+            class Else { void Visit(int a) { } void Only(int a) { } void Far(int a) { } void Fire(int a) { }
+                void Par(int a) { } }
+            class Heir : Library { void Visit() { }
+                void A() { Visit(1); // other count
+                    Only(1); // no one's
+                    Go(1); // using static
+                    this.Only(1); // this
+                    Visit( // pragma
+            #pragma warning disable
+                        );
+                    Visit( // an argument by a branch
+            #if X
+                        1
+            #else
+                        2
+            #endif
+                        );
+                    Visit(() => { // a branch in a block
+            #if X
+                        F();
+            #endif
+                    });
+                    Own(1); // using static, nested
+                    Listed(1); // a project's list
+                }
+                void B(Action<int> Par) { Par(1); // parameter
+                }
+                event Action<int> Fire; void C() { Fire(1); // delegate
+                }
+                class In { void A() { Far(1); // outer's library
+                    Visit(); // outer's own
+                } }
+                void Two(int a
+            #if X
+                    , int b
+            #endif
+                    ) { }
+                void D() { Two(1); // branch
+                }
+            }
+            class Low : Heir { void A() { Only(1); // farther base
+            } }
+            class Outer { static void Under(int a) { } class In : Library { void A() { Under(1); // hidden by a library's
+            } } }
+            interface ITop { class In { void A() { Only(1); // in an interface
+            } } }
+            class Plain { void A() { Only(1); // no library
+            } }
+            class Same : Lib.Else { void A() { Only(1); // namesake
+            } }
+            class Alias : Named { void A() { Only(1); // alias
+            } }
+            class Lost : Missing { void A() { Only(1); // misread
+            } }
+            class Project : Aliased { void A() { Only(1); // a project's alias
+            } }
+            class Record : Lost2 { void A() { Only(1); // misread record
+            } }
+            static class Tools { public static void Go(int a) { } }
+            class Gen<T> { public static class Deep<U> { public static void Own(int a) { } } }
+            static class More { public static void Listed(int a) { } }
+            """,
+        "P.csproj": '<Project><Using Include="N.Else" Alias="Aliased" />'
+                    '<Using Include="N.More;N.None" Static="true" /></Project>\n',
+        "Static.cs": "using static System.Math;\nclass Static { void A() { Only(1); // static\n} }\n",
+        "Bad.cs": "void Oops( {\nclass Missing { { }\nrecord class Lost2 { { }\nRun();\n"})
+    assert verdicts == {
+        "other count": ["external"], "no one's": ["external"], "using static": ["ours?"], "this": ["ours?"],
+        "pragma": ["ours?"], "parameter": ["ours?"], "delegate": ["ours?"], "outer's library": ["external"],
+        "outer's own": ["ours?"], "branch": ["ours?"], "farther base": ["external"],
+        "hidden by a library's": ["ours?"], "in an interface": ["ours?"], "no library": ["ours?"],
+        "namesake": ["ours?"], "alias": ["ours?"], "misread": ["ours?"], "static": ["external"],
+        "an argument by a branch": ["ours?"], "a branch in a block": ["external"], "using static, nested": ["ours?"],
+        "a project's list": ["ours?"], "a project's alias": ["ours?"], "misread record": ["ours?"]}
+
+
 # What no `M` nor `S` is alone in the host for: a send the reader leaves to the name links nothing
 _CSHARP_TWO = """\
 namespace N;
