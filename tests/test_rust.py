@@ -669,13 +669,13 @@ def test_a_rust_send_goes_through_deref(tmp_path: Path):
     assert calls == {(f, to): "EXTRACTED" for f, to in [
         ("generic", "assets_rs_assets_add"), ("default_s", "change_rs_changes_both"),
         ("returned", "assets_rs_assets_mesh"), ("returned", "assets_rs_mesh_size"),
-        ("nested", "assets_rs_mesh_size"), ("one", "assets_rs_mesh_size"),
+        ("nested", "assets_rs_mesh_size"), ("one", "assets_rs_mesh_size"), ("index", "assets_rs_mesh_size"),
         ("own", "assets_rs_one_own"), ("marked", "assets_rs_mesh_size"), ("chain", "assets_rs_mesh_size"),
         ("chain_own", "assets_rs_one_own"), ("beside", "assets_rs_mesh_size"), ("object", "change_rs_changes_both"),
         ("guarded", "assets_rs_mesh_size")]}
     verdicts = _verdicts(rust)
     assert verdicts["src/user.rs:17"] == "external"
-    left = {f"src/user.rs:{n}" for n in (4, 12, 15, 16, 18, 19, 20, 21, 23, 24, 25, 26, 29)}
+    left = {f"src/user.rs:{n}" for n in (4, 12, 15, 16, 18, 19, 20, 21, 23, 24, 26, 29)}
     assert {at: v for at, v in verdicts.items() if at in left} == dict.fromkeys(left, "ambiguous")
 
 
@@ -793,3 +793,176 @@ names!(V W);
 fn go(x: V, y: Box<W<V>>) { x.f(); (**y).g(); println!("{}", V); }
 """}))
     assert {t for s, t in _calls(rust) if s.endswith("_go")} == {"src_lib_rs_in_f", "src_lib_rs_in_g"}
+
+
+VALUES = """\
+use std::ops::Deref;
+pub struct A; impl A { pub fn f(&self) {} pub fn b(&self) -> B { B } pub fn many(&self) -> Vec<A> { vec![] } }
+pub struct B; impl B { pub fn f(&self) {} }
+pub enum K { S(A), T(B), N { a: A, b: B }, U, V(A, u8, B), G(Box<A>) }
+impl K { pub fn f(&self) {} pub const C: B = B; }
+pub struct St { pub a: A, pub b: B }
+pub struct Tu(/* first */ pub A, pub B);
+pub enum Ge<T> { X(T), Y { t: T } }
+pub struct W<T>(T); impl<T> Deref for W<T> { type Target = T; }
+impl<T> W<T> {
+    pub fn inner(self) -> T { todo!() }
+    pub fn me(&self) -> Self { todo!() }
+    pub fn map<U>(self) -> W<U> { todo!() }
+}
+pub struct World;
+impl World {
+    pub fn res<R>(&self) -> W<R> { todo!() }
+    pub fn get<R>(&self) -> Option<&R> { None }
+    pub fn val<R>(&self) -> R { todo!() }
+    pub fn with<R>(&self, x: impl Fn()) -> R { todo!() }
+    pub fn sized<const N: usize, R>(&self) -> R { todo!() }
+}
+pub trait Tr { type O; type P<A>; fn f(&self) {} fn o(&self) -> Self::O; fn p(&self) -> Self::P<B>; }
+impl Tr for St { type O = B; type P<A> = A; fn o(&self) -> Self::O { B } fn p(&self) -> Self::P<B> { B } }
+pub fn pair() -> (A, B) { (A, B) }
+pub static ST: A = A;
+"""
+
+
+CASES = {  # the types whose `f` the calls go to, a line each, `-` for one left to its name
+    "some": ("A", "fn go(o: Option<A>, x: B) { if let Some(x) = o { x.f(); } }"),
+    "else": ("B", "fn go(o: Option<A>, x: B) { if let Some(x) = o { } else { x.f(); } }"),
+    "after": ("B", "fn go(o: Option<A>, x: B) { if let Some(x) = o { }\nx.f(); }"),
+    "else-if": ("B A", "fn go(o: Option<A>, x: A) { if let Some(x) = o { } else if let K::T(x) = K::U { x.f(); }\n"
+                       "else { x.f(); } }"),
+    "while": ("A B", "fn go(o: Option<A>, x: B) { while let Some(x) = o { x.f(); }\nx.f(); }"),
+    "let-else": ("B A", "fn go(o: Option<A>, x: B) { let Some(x) = o else { x.f(); return };\nx.f(); }"),
+    "ok": ("A", "fn go(o: Result<A, B>, x: B) { if let Ok(x) = o { x.f(); } }"),
+    "err": ("-", "fn go(o: Result<A, B>, x: A) { if let Err(x) = o { x.f(); } }"),
+    "chain": ("A B", "fn go(o: Option<A>, p: Option<B>, x: K) { if let Some(x) = o && x.f() &&\n"
+                     "let Some(x) = p && x.f() { } }"),
+    "arms": ("A B K", "fn go(k: K, x: K) { match k { K::S(x) => x.f(),\nK::T(x) => x.f(),\n_ => x.f() } }"),
+    "arm-self": ("A", "impl K { fn go(&self) { match self { Self::S(x) => x.f(), _ => {} } } }"),
+    "arm-struct": ("B A", "fn go(k: &K) { match k { K::N { ref a, b: ref mut x } => { x.f();\na.f(); } _ => {} } }"),
+    "arm-places": ("A B B", "fn go(k: K) { match k { K::V(x, ..) => x.f(),\nK::V(_, _, x) => x.f(),\n"
+                            "K::V(.., x) => x.f(), _ => {} } }"),
+    "arm-box": ("A", "fn go(k: K) { match k { K::G(x) => x.f(), _ => {} } }"),
+    "arm-guard": ("A B", "fn go(k: K, x: B) { match k { K::S(x) if x.f() => {}\n_ if x.f() => {} _ => {} } }"),
+    "arm-guard-let": ("B", "fn go(k: K, o: Option<B>) { match k { K::S(x) if let Some(x) = o => x.f(), _ => {} } }"),
+    "arm-at": ("K", "fn go(k: K, x: A) { match k { x @ K::S(_) => x.f(), _ => {} } }"),
+    "arm-or": ("A", "fn go(e: Ge<A>, x: B) { match e { Ge::X(x) | Ge::Y { t: x } => x.f() } }"),
+    "arm-nested": ("A", "fn go(o: Option<K>, x: B) { match o { Some(K::S(x)) => x.f(), _ => {} } }"),
+    "arm-whole": ("K", "fn go(k: K, x: B) { match k { x => x.f() } }"),
+    # no names of the pattern, though they look so: an outer `x` is still seen
+    "arm-unit": ("B K", "fn go(k: K, x: B) { use K::U; match k { U => x.f(),\nK::C => {} U => U.f() } }"),
+    "arm-constant": ("B", "const M: B = B;\nfn go(k: B, x: B) { match k { M => x.f(), _ => {} } }"),
+    "match-tuple": ("A B", "fn go(o: Option<A>, b: B, x: K) { match (o, b) { (Some(x), y) => {\n"
+                         "x.f();\ny.f(); } _ => {} } }"),
+    "match-tuple-rest": ("B", "fn go(a: A, b: B) { match (a, 1, b) { (.., x) => x.f() } }"),
+    "tuple-hole": ("B", "fn go() { let (/* a */ _, x) = pair(); x.f(); }"),
+    "tuple-swap": ("B A", "fn go(a: A, b: B) { let (a, b) = (b, a); a.f();\nb.f(); }"),
+    "tuple-short": ("-", "fn go(x: A) { let (_, _, x) = pair(); x.f(); }"),
+    # a path, a literal, a range or a macro binds nothing and holds a place
+    "tuple-path": ("A A B A", "fn go(k: K, a: A, b: B, x: K) { match (k, a, b) { (K::U, x, _) => x.f(),\n"
+                              "(self::K::U, x, ..) => x.f(),\n(.., x) => x.f(), _ => {} }\n"
+                              "if let (.., x, K::U) = (b, a, k) { x.f(); } }"),
+    "tuple-literal": ("B B B B B", "fn go(n: i8, b: B, x: A) { match (n, b) { (-1, x) => x.f(),\n(1..=5, x) => x.f(),\n"
+                                   "(i8::MAX, x) => x.f(),\n(m!(), x) => x.f(),\n(LO..=HI, x) => x.f() } }"),
+    "variant-path": ("B B A", "pub enum Q { V(K, B) }\npub struct T(K, B);\nfn go(q: Q, t: T, o: Option<(K, A)>, x: K) {\n"
+                              "if let Q::V(K::U, x) = q { x.f(); }\nif let T(K::U, x) = t { x.f(); }\n"
+                              "if let Some((K::U, x)) = o { x.f(); } }"),
+    "parenthesized": ("- A", "fn go(t: Tu, k: Ge<A>, x: B) { let (x) = t; x.f();\n"
+                             "if let (Ge::X(x) | Ge::Y { t: x }) = k { x.f(); } }"),
+    "struct": ("B A", "fn go(s: St, a: K) { let St { a, b } = s; b.f();\na.f(); }"),
+    "tuple-struct": ("B", "fn go(s: Tu) { let Tu(_, x) = s; x.f(); }"),
+    "parameter": ("A", "fn go(Tu(x, _): Tu) { x.f(); }"),
+    "generic": ("B", "fn go(e: Ge<B>, x: A) { if let Ge::X(x) = e { x.f(); } }"),
+    "generic-unknown": ("-", "fn go<T>(e: Ge<T>, x: A) { if let Ge::X(x) = e { x.f(); } }"),
+    "slice": ("-", "fn go(s: &[A], x: B) { if let [_, x @ ..] = s { x.f(); } }"),
+    "reference": ("A", "fn go(o: Option<&A>, x: B) { if let Some(&x) = o { x.f(); } }"),
+    "closure": ("-", "fn go(o: Option<A>, x: B) { o.map(|Some(x)| x.f()); }"),
+    "closure-typed": ("A", "fn go(x: B) { let c = |St { a: x, .. }: St| x.f(); }"),
+    "for": ("-", "fn go(s: Vec<A>, x: B) { for (_, x) in s { x.f(); } }"),
+    "shadow": ("B", "fn go(x: A) { let x = x.b(); x.f(); }"),
+    "own-enum": ("-", "fn go(x: B) { enum K { S(B) } if let K::S(x) = y() { x.f(); } }"),
+    "variants-glob": ("-", "fn go(k: K, x: B) { use K::*; if let S(x) = k { x.f(); } }"),
+    "variant-used": ("A", "use K::S;\nfn go(k: K, x: B) { if let S(x) = k { x.f(); } }"),
+    "own-ok": ("B", "pub enum Mine { Ok(B) }\nfn go(k: Mine, x: A) { if let Mine::Ok(x) = k { x.f(); } }"),
+    "matches": ("B", "fn go(o: Option<A>, x: B) { matches!(o, Some(x) if x.f());\nx.f(); }"),
+    "macro": ("A", "fn go(o: Option<A>, x: B) { if let Some(x) = o { assert!(x.f()); } }"),
+    # a type parameter's value
+    "turbofish": ("A A B", "fn go(w: World) { w.val::<A>().f();\nlet r = w.res::<A>(); r.f();\n"
+                           "if let Some(r) = w.get::<B>() { r.f(); } }"),
+    "turbofish-counts": ("- - A B A", "fn go<'a>(w: World) { w.val::<_>().f();\nw.val::<A, B>().f();\n"
+                                      "w.val::<'a, A>().f();\nw.sized::<3, B>().f();\nw.with::<A>(|| {}).f(); }"),
+    "turbofish-generic": ("- -", "fn go<A, Q: Tr>(w: World) { w.val::<A>().f();\nw.val::<Q>().f(); }"),
+    "turbofish-free": ("B", "fn free<T>() -> T { todo!() }\nfn go() { free::<B>().f(); }"),
+    "no-turbofish": ("-", "fn go(w: World) { w.val().f(); }"),
+    "of-the-impl": ("A A B -", "fn go(w: W<A>) { w.inner().f();\nw.me().inner().f();\nw.map::<B>().inner().f();\n"
+                               "w.map().inner().f(); }"),
+    "associated": ("B -", "fn go(s: St) { s.o().f();\ns.p().f(); }"),
+    "associated-no-alias": ("-", "fn go(x: O) { x.f(); }"),
+    "alias": ("A", "type Al<U, T> = W<T>;\nfn go(x: Al<B, A>) { x.f(); }"),
+    "alias-impl": ("B A", "pub struct D<X, Y>(X, Y); type Al<T> = D<A, T>; type Sw<P, Q> = D<Q, P>;\n"
+                          "impl<T> Al<T> { fn one(self) -> T { todo!() } } impl<P, Q> Sw<P, Q> { fn q(self) -> Q { todo!() } }\n"
+                          "fn go(d: D<A, B>, e: D<A, B>) { d.one().f();\ne.q().f(); }"),
+    "alias-cycle": ("-", "type Al<T> = Al<Al<T>>;\nfn go(x: Al<A>) { x.f(); }"),
+    # a value
+    "derived": ("D", "#[derive(Default)] pub struct D; impl D { pub fn f(&self) {} }\nfn go() { D::default().f(); }"),
+    "variant": ("K K", "fn go(a: A) { K::S(a).f();\nK::U.f(); }"),
+    "constant": ("B A B", "fn go() { K::C.f();\nST.f();\nstatic ST: B = B; ST.f(); }"),
+    "constant-shadowed": ("B -", "fn go(ST: B) { ST.f();\n(|ST| ST.f())(); }"),
+    "unsafe": ("B -", "fn go(x: A) { unsafe { x.b() }.f();\nlet y = { let x = B; x }; y.f(); }"),
+    "option": ("A A -", "fn go(o: Option<Box<A>>, p: Option<A>) { o.as_deref().unwrap().f();\np.ok_or(1)?.f();\n"
+                        "p.map(|a| a.b()).unwrap().f(); }"),
+    "field-deref": ("B -", "fn go<T>(x: W<St>, y: W<T>) { x.b.f();\ny.b.f(); }"),
+    "field-twice": ("- A", "mod m { pub struct H { v: super::A } impl std::ops::Deref for H { type Target = super::I; }\n"
+                           "impl H { fn a() {} } }\npub struct I { pub v: B }\nfn go(x: m::H) { x.v.f(); }\n"
+                           "mod n { pub struct H { v: super::A } impl std::ops::Deref for H { type Target = super::I; }\n"
+                           "impl H { fn go(&self) { self.v.f(); } } }"),
+    "declared-twice": ("-", "#[cfg(x)] pub struct D(A);\n#[cfg(y)] pub struct D(B);\nfn go(d: D) { d.0.f(); }"),
+    "variant-twice": ("- B", "pub enum D { #[cfg(x)] V(A, B), #[cfg(y)] V(K, B) }\nfn go(d: D) { let D::V(x, y) = d; x.f();\n"
+                             "y.f(); }"),
+    "thread-local": ("- A", "thread_local! { static X: A = A; }\ncfg_x! { static Y: A = A; }\nfn go() { X.f();\nY.f(); }"),
+    "option-trait": ("- A", "trait Ext { fn ok(self) -> Option<B>; }\n"
+                            "impl Ext for Option<A> { fn ok(self) -> Option<B> { None } }\n"
+                            "fn go(p: Option<A>) { p.ok().unwrap().f();\np.take().unwrap().f(); }"),
+}
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_a_rust_send_goes_by_a_patterns_names_and_a_type_parameter_s_value(tmp_path: Path, name: str):
+    """T-0212 (bevy): the names of a pattern are typed by what it is matched to, seen in their arm or block only, and
+    hide an outer one, typed or not; a type parameter is the turbofish's or the receiver's; a constant is as declared."""
+    expected, code = CASES[name]
+    rust = READERS["rust"](Project(tmp_path, {
+        "Cargo.toml": CARGO.format(name="a", dependencies=""), "src/lib.rs": VALUES + code}))
+    to = {(e["source"], int(e["source_location"][1:])): e["target"] for e in rust["links"]
+          if e["relation"] == "calls" and e["confidence"] == "EXTRACTED" and e["target"].endswith("_f")}
+    after = VALUES.count("\n")
+    sent = sorted({s["line"] for s in rust["sites"] if s["name"] == "f" and s["line"] > after})
+    held = {line: target.removeprefix("src_lib_rs_").removesuffix("_f").upper() for (_, line), target in to.items()}
+    assert [held.get(line, "-") for line in sent] == expected.split()
+
+
+
+
+def test_a_rust_static_of_an_outside_type_that_holds_a_hosts_is_left_to_the_name(tmp_path: Path):
+    """T-0212 (tokio's `static EXECUTOR: Lazy<ThreadPool>`): once_cell's `Lazy<A>` may deref to `A`, no `Vec<A>`."""
+    rust = READERS["rust"](Project(tmp_path, {
+        "Cargo.toml": CARGO.format(name="a", dependencies='once_cell = "1"'),
+        "src/lib.rs": VALUES + "use once_cell::sync::Lazy;\nstatic X: Lazy<A> = Lazy::new(|| A);\nstatic Y: Vec<A> = vec![];\n"
+                               "static Z: Lazy<World> = todo!();\nfn go() { X.f(); Y.f(); Z.f(); }\n"}))
+    verdicts = {s["text"]: s["verdict"] for s in rust["sites"] if s["name"] == "f"}
+    assert verdicts["X.f"] != "external" and verdicts["Y.f"] == verdicts["Z.f"] == "external"
+
+
+@pytest.mark.parametrize("body", [
+    "x" + ".b()" * 1200 + ".f();", "x" + ".b()" * 205 + ".f();", "let y = " + "(" * 1200 + "x" + ")" * 1200 + "; y.f();",
+    "match x { " + " | ".join(["K::S(y)"] * 1200) + " => y.f(), _ => {} }",
+    "let " + "(" * 1200 + "y" + ", _)" * 1200 + " = x; y.f();",
+    "let y: " + "W<" * 1200 + "A" + ">" * 1200 + " = x; y.f();",
+    "use " + "a::{" * 1200 + "b" + "}" * 1200 + ";"],
+    ids=["sends", "sends-205", "parentheses", "alternatives", "tuples", "types", "uses"])
+def test_a_rust_file_nested_deep_does_not_stop_the_reader(tmp_path: Path, body: str):
+    """T-0212: Python has 1000 frames, and a lookup past 200 deep is unknown."""
+    rust = READERS["rust"](Project(tmp_path, {
+        "Cargo.toml": CARGO.format(name="a", dependencies=""),
+        "src/lib.rs": VALUES + "fn go(x: K) { " + body + " }\nfn after(a: A) { a.f(); }\n"}))
+    assert ("src_lib_rs_after", "src_lib_rs_a_f") in {(e["source"], e["target"]) for e in rust["links"]}
