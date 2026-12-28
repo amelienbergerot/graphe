@@ -543,6 +543,14 @@ Settled by tickets (2026-12-27):
   receivers too (`pair.Value.Clone()`). Left to the name on efcore: 6908 sends
   on a name a property bears (`RelationalModel`), 1552 in a class with a base
   outside the host, 969 in a misread file.
+  T-0205 (2026-12-27): `base.M()`, `this.M()` and a bare `M()` are read too, up
+  the class's host bases, a bare one then in its outer classes. `calls` gained
+  on efcore 11890, Newtonsoft.Json 392, protobuf 3; the 73 and 2 lost went to
+  the class's own `M`, or its overloads' group, not to the one called. Left to the name on efcore: 12094
+  `base.M()` still `ambiguous`, most behind a file the grammar misreads, whole
+  (`QueryTestBase.cs`) or in part (`GearsOfWarQueryTestBase.cs`), some 730
+  behind a base with a copy in `eng/harness-evaluation`; and, not read at all,
+  `x.M()`, `x` of a declared type: 116331 `ambiguous` sites.
 - **A Rust name behind a cycle of globs is unknown.** [T-0200] (libsignal, sample
   host, 2026-12-19, T-0184) T-0184 was to detach libsignal's 12 `impl`s
   for `uuid::Uuid` from its FFI `struct Uuid`; it detached 2. The 10 of

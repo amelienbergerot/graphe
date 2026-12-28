@@ -134,7 +134,7 @@ class Use(NamedTuple):
     text: str  # what is used, up to its name (`x.y.m`)
     qualifier: str | None = None  # the last name it is sent on (`T` for `a::T::f`, `Inner` for `Outer.Inner.f()`)
     heir: str | None = None  # a base list's: the class that inherits the name (`C` for `class C extends B`, T-0081)
-    arity: int | None = None  # a call's or a send's arguments' count, None when unread (T-0157)
+    arity: int | None = None  # a call's or a send's arguments' count, None when unread (T-0157); a C# base's types'
 
 
 DEFINITIONS = ("function", "method", "class", "action", "abstract")
@@ -188,12 +188,25 @@ def _arguments(node: tree_sitter.Node) -> int | None:
     if outer is not None and outer.type == node.type and outer.named_children[0] == node:
         lambdas += sum("lambda" in c.type for c in outer.named_children)
     return len(arguments) + lambdas
+
+
+def _type_arguments(name: tree_sitter.Node) -> int | None:
+    """T-0205: a C# base's type arguments' count (`C<int>`), None without any, and in another language."""
+    whole = name.parent
+    return len([c for c in whole.children[-1].named_children if c.type != "comment"]) \
+        if whole.type == "generic_name" else None
+
+
 USES = ("call", "send", "reference")
 # T-0140: a file's package and imports, uses of no owner that link nothing; T-0197: an `alias` too (C#'s `using X = Y;`),
-# and, for the C# reader (T-0198), a class opened (`static`; with an owner, that method is static, T-0201), the name a
-# `member` declares (with its owner), a base no class of the host's (`foreign`), and a namespace opened (`using`,
-# T-0201); a `static` and a `using` for every file by their qualifier, `global`
-SCOPES = ("package", "import", "alias", "static", "using", "member", "foreign")
+# and, for the C# reader (T-0198), a class opened (`static`), the name a `member` declares (with its owner), a base no
+# class of the host's (`foreign`), a namespace opened (`using`, T-0201) and a declaration's `header` (T-0205: its node's
+# type and the `HEADER` parts of it, with its parameters' count, its owner itself, or its class when it has no body); a
+# `static` and a `using` for every file by their qualifier, `global`
+SCOPES = ("package", "import", "alias", "static", "using", "member", "foreign", "header")
+HEADER = {"modifier", "type_parameter_list", "explicit_interface_specifier"}
+# T-0205: in a class's header, an `#if` branch that is not one more interface (`, IFoo`, `: IFoo`)
+VARIED = re.compile(rb"(?m)^[ \t]*#[ \t]*(?:if|elif|else)\b.*\n\s*(?!:\s*I[A-Z][a-z])[^,\s{#]")
 # T-0092: a language's files are read over 8 processes from 4 MB, as their parse weighs more than their count. On an
 # idle machine, a host of a language's first k files, the split off then on (medians of five to seven): 8 workers
 # started from the build's process cost about 0.55 s; Go broke even between 2.94 and 4.58 MB (800 and 1200 of gitea's
@@ -370,11 +383,14 @@ CSHARP_QUERY = f"""
 [(namespace_declaration name: (_) @name @package) (file_scoped_namespace_declaration name: (_) @name @package)]
 (using_directive name: (identifier) (_) @name) @alias
 (using_directive "global"? @qualifier "static" (_) @name) @static
-[(method_declaration (modifier "static") name: (identifier) @name @static)
- (property_declaration (modifier "static") name: (identifier) @name @static)]
+[(class_declaration name: (identifier) @name @header) (interface_declaration name: (identifier) @name @header)
+ (struct_declaration name: (identifier) @name @header) (record_declaration name: (identifier) @name @header)
+ (method_declaration name: (identifier) @name @header)
+ (property_declaration (modifier "static") name: (identifier) @name @header)]
 (using_directive "global"? @qualifier !name [(identifier) (qualified_name) (alias_qualified_name)] @name) @using
 ([(variable_declarator name: (identifier) @name) (property_declaration name: (identifier) @name)
-  (event_declaration name: (identifier) @name) (parameter name: (identifier) @name) (implicit_parameter) @name
+  (event_declaration name: (identifier) @name) (local_function_statement name: (identifier) @name)
+  (parameter name: (identifier) @name) (implicit_parameter) @name
   (type_parameter name: (identifier) @name) (foreach_statement left: (identifier) @name)
   (declaration_pattern name: (identifier) @name) (recursive_pattern name: (identifier) @name)
   (declaration_expression name: (identifier) @name)
@@ -972,10 +988,19 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
             if role == "member":
                 uses.append(Use(role, name, line, stack[-1][1] if stack else None, name))
                 continue
+            if role == "header":
+                whole = node.parent
+                parts = [c.text.decode("utf-8", "replace") for c in whole.children if c.type in HEADER]
+                body = whole.child_by_field_name("body")
+                if VARIED.search(original[name_node.end_byte:body.start_byte if body else whole.end_byte]):
+                    parts.append("#if")
+                uses.append(Use(role, name, line, stack[-1][1] if stack else None, " ".join([whole.type, *parts]),
+                                arity=_parameters(whole)))
+                continue
             rest = source[name_node.end_byte:end].decode("utf-8", "replace")
             alias = re.search(r"\bas\s+(\w+)", rest)
             uses.append(Use(role, "*" if "*" in rest else alias[1] if alias else name.rsplit(".", 1)[-1],
-                            line, stack[-1][1] if stack and role == "static" else None, re.sub(r"\s+", "", name),
+                            line, None, re.sub(r"\s+", "", name),
                             "global" if qualifier else None))
             continue
         if role in USES:
@@ -989,7 +1014,8 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
                     owner.name if owner and owner.kind == "class" else None) if base else None
             used = re.sub(r"\s+", "", used)  # a reference's whole path, which T-0140 reads (`a.b.C`), else 60 characters
             uses.append(Use(role, name, line, owner, used if role == "reference" else used[:TEXT],
-                            last[1] if last else None, heir, None if role == "reference" else _arguments(node)))
+                            last[1] if last else None, heir, _arguments(node) if role != "reference" else
+                            _type_arguments(name_node) if base else None))
             continue
         if role == "action" and stack:
             continue  # a function's own `switch`, or one nested in an action: no entry point's, its calls stay there
