@@ -81,8 +81,8 @@ class Language(NamedTuple):
     erased: re.Pattern[bytes] | None = None  # what it matches is blanked before parsing (one line, columns kept)
     # T-0143: what it matches is blanked, its lines kept, when the file and it alone in `wrapped` do not parse (C's)
     unread: re.Pattern[bytes] | None = None
-    # a name the grammar takes for a keyword (PHP's `class readonly`, T-0145): what it matches but spaces is parsed as
-    # `_`s, read as itself
+    # a name the grammar takes for a keyword (PHP's `class readonly`, T-0145; C#'s `bool async`, T-0207): what it
+    # matches but spaces is parsed as `_`s, read as itself
     renamed: re.Pattern[bytes] | None = None
     apart: bool = False  # a call is linked to a function only, a send to a method only (PHP)
     # T-0199: a function directly in such a node (a `block`) of a function or a method is a function of its own and
@@ -443,7 +443,9 @@ CSHARP = Language("csharp", {".cs": (tree_sitter.Language(tree_sitter_c_sharp.la
                   # method lost its class. shortcut: both branches are read (their calls counted twice, their
                   # definitions one); to keep one branch if a host's definitions differ between them. shortcut: a C#
                   # file that does not parse is no longer named on stderr; to name it if a host's garbage shows.
-                  tolerant=True, erased=re.compile(rb"(?m)^[ \t]*#[ \t]*(?:if|elif|else|endif)\b.*$"))
+                  tolerant=True, erased=re.compile(rb"(?m)^[ \t]*#[ \t]*(?:if|elif|else|endif)\b.*$"),
+                  # `async` a name (EF Core's `bool async`), by what follows it: no lambda, method nor `delegate` (T-0207)
+                  renamed=re.compile(rb"\basync\b(?=\s*(?:[),;?:.\]}&|^!]|=(?!>)))"))
 
 
 # Ruby (T-0036): the upstream `tags.scm` takes a bare identifier for a call, which may be a local variable: ours
