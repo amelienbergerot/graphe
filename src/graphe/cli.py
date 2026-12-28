@@ -1372,8 +1372,8 @@ def _callers_of(graph: nx.DiGraph, y: str) -> list[str]:
     reached = _reached(graph, y)
     own = {s for s in graph.predecessors(y) if "method" in graph[s][y]["relations"]} if len(reached) > 1 else set()
     above = _bases(graph, own)
-    return [s for t in reached for s in graph.predecessors(t)
-            if CALLS & set(graph[s][t]["relations"]) and (t == y or _may_run(graph, graph[s][t]["contexts"], own, above))]
+    return [s for t in reached for s, _, link in graph.in_edges(t, data=True)  # no `graph[s][t]`: 5 million on efcore
+            if not CALLS.isdisjoint(link["relations"]) and (t == y or _may_run(graph, link["contexts"], own, above))]
 
 
 def _may_run(graph: nx.DiGraph, contexts: list[str], own: set[str], above: set[str]) -> bool:

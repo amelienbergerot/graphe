@@ -1855,9 +1855,10 @@ def test_a_csharp_send_on_a_library_s_class_is_external(tmp_path: Path):
 
 def test_a_csharp_send_on_a_class_of_the_host_is_that_class_s_method(tmp_path: Path):
     """T-0201: `C.M()`, `C` the one class of the host so named and no name the send sees, is `C`'s `M`, a common name
-    too, or the one of its nearest host base; left to the name when `C` is a property (of its type or another), when
-    several classes are `C`, when the send's class has a base outside the host, when `C` has no `M`, and when the send
-    does not reach `C` (a namespace the file does not open, a nested class of another), a library's then."""
+    too, or the one of its nearest host base, `C` its class's property of that type too; left to the name when `C` is a
+    property of another, when several classes are `C`, when the send's class has a base outside the host, when `C` has no
+    `M`, and when the send does not reach `C` (a namespace the file does not open, a nested class of another), a
+    library's then."""
     contribution = READERS["csharp"](Project(tmp_path, {
         "Lib.cs": """\
             namespace N;
@@ -1907,9 +1908,10 @@ def test_a_csharp_send_on_a_class_of_the_host_is_that_class_s_method(tmp_path: P
                      ("user_cs_user_d", "part_cs_part_split"), ("user_cs_user_e", "lib_cs_heir_run"),
                      ("bridge_cs_linq_a", "bridge_cs_linq_in_up"), ("bridge_cs_below_a", "lib_cs_tool_run"),
                      ("near_cs_near_a", "bridge_cs_linq_run"), ("away_cs_away_c", "shared_cs_shared_run"),
+                     ("user_cs_colour_a", "lib_cs_tool_run"),  # a property of its type's name (T-0208)
                      ("away_cs_away_c", "built_cs_built_run")}
     left = {s["line"]: s["verdict"] for s in contribution["sites"] if s["file"] == "User.cs" and s["line"] > 8}
-    assert left == dict.fromkeys((9, 10, 11, 12, 14, 15, 16), "ambiguous")
+    assert left == dict.fromkeys((9, 10, 11, 12, 15, 16), "ambiguous") | {14: "ours"}
 
 
 def test_a_csharp_send_on_a_class_reaches_a_static_method_by_bases_and_names_its_file_sees(tmp_path: Path):
@@ -2203,6 +2205,267 @@ def test_a_csharp_base_is_told_from_a_namesake_and_object_s_methods_are_every_cl
     assert sure == {("Object:Long.A", "Object:Text.ToString"), ("Open:Open.A", "Far:Both.Run"),
                     ("One:Test.X.A", "One:Base.Run"), ("Part:Part.A", "Part:Root.Run"), ("If:Add.A", "If:Base1.Run"),
                     ("Alias2:Alias2.A", "Far:Both.Run")}
+
+
+# What no `M` nor `S` is alone in the host for: a send the reader leaves to the name links nothing
+_CSHARP_TWO = """\
+namespace N;
+public class C { public void M() { } public static void S() { } public D Next { get; } public D far; }
+public class D { public void M() { } public static void S() { } public C Next { get; } }
+public class Gen<T> { public void M() { } public T Item { get; } }
+"""
+
+
+def _csharp_calls(tmp_path: Path, files: dict[str, str]) -> dict[str, set[str]]:
+    """What each C# method calls, by its bare name: the whole name of its targets, `?` after one by name."""
+    contribution = READERS["csharp"](Project(tmp_path, files))
+    names = {n["id"]: n["name"] for n in contribution["nodes"]}
+    calls = defaultdict(set)
+    for e in contribution["links"]:
+        if e["relation"] == "calls":
+            calls[names[e["source"]].rsplit(".", 1)[-1]].add(
+                names[e["target"]] + "?" * (e["confidence"] == "INFERRED"))
+    return calls
+
+
+def test_a_csharp_send_goes_to_the_method_of_its_receivers_type(tmp_path: Path):
+    """T-0208: `x.M()` goes to the `M` of the type written where `x` is declared: a parameter, a local, a field, a
+    property, `new C(..)`, `foreach`, `out`, a pattern, `using`, a lambda's; and so do `this.x.M()` and `x.y.M()`."""
+    assert _csharp_calls(tmp_path, {"Two.cs": _CSHARP_TWO, "Use.cs": """\
+        using System;
+        using Short = N.C;
+        namespace N;
+        class Use(C primary)
+        {
+            private readonly C _field = new C();
+            C Prop { get; set; }
+            C C { get; }
+            static Use One { get; }
+            Gen<C> Box;
+            void Parameter(C x) { x.M(); }
+            void Nullable(C? x) { x?.M(); }
+            void Forgiven(C? x) { x!.M(); }
+            void Local() { C x = Get(); x.M(); }
+            void Built() { var x = new C() { }; x.M(); }
+            void Using() { using var x = new C(); x.M(); }
+            void UsingBlock() { using (C x = Get()) { x.M(); } }
+            void Each(C[] all) { foreach (C x in all) x.M(); }
+            void Out() { Try(out C x); x.M(); }
+            void Is(object o) { if (o is not C x) return; x.M(); }
+            void Case(object o) { switch (o) { case C x when x.Next != null: x.M(); break; case D x: x.M(); break; } }
+            void Arm(object o) { var y = o switch { C x => x.Do(x), D x => x.Do(x) }; }
+            void Lambda() { Run((C x) => x.M()); }
+            void Query(object[] all) { var y = from C x in all select x.M(); }
+            void Path(N.C x) { x.M(); }
+            void Global(global::N.C x) { x.M(); }
+            void Alias(Short x) { x.M(); }
+            void Generic(Gen<int> x) { x.M(); }
+            void Params(int a, params Gen<int>[] x) { x.M(); }
+            void Field() { _field.M(); }
+            void This() { this._field.M(); }
+            void Property() { Prop.M(); }
+            void Same() { C.M(); }
+            void Primary() { primary.M(); }
+            void Chain(C x) { x.Next.M(); }
+            void Longer(C x) { x.Next.Next.M(); }
+            void Fields() { _field.far.M(); }
+            void Maybe(C x) { x?.Next?.M(); }
+            void Static() { Use.One._field.M(); }
+            void Unknown() { Box.Item.M(); }
+            void Library(Stream x) { x.M(); }
+            void Array(C[] x) { x.M(); }
+            void Dynamic(dynamic x) { x.M(); }
+            void Element(C[] x) { x[0].M(); }
+            void Returned(C x) { x.Get().M(); }
+        }
+        record Pair(C Left) { void Positional(Pair x) { x.Left.M(); } }
+        """}) == {
+        **{k: {"C.M"} for k in ("Parameter", "Nullable", "Forgiven", "Local", "Built", "Using", "UsingBlock", "Each",
+                                "Out", "Is", "Lambda", "Query", "Path", "Global", "Alias", "Field", "This", "Property",
+                                "Same", "Primary", "Longer", "Static", "Positional")},
+        "Case": {"C.M", "D.M"}, "Generic": {"Gen.M"}, "Chain": {"D.M"}, "Fields": {"D.M"}, "Maybe": {"D.M"}}
+
+
+def test_a_csharp_receiver_is_its_nearest_declaration(tmp_path: Path):
+    """T-0208: a local, a parameter or a lambda's hides a field in its scope and no farther, and one with no type to read
+    is unknown, not the field; a type parameter, two branches of an `#if`, a setter's `value` are unknown too."""
+    assert _csharp_calls(tmp_path, {"Two.cs": _CSHARP_TWO, "Use.cs": """\
+        namespace N;
+        class Use
+        {
+            C x;
+            C value;
+            void Hidden(D x) { x.M(); }
+            void Var() { var x = Get(); x.M(); }
+            void Lambda() { Run(x => x.M()); }
+            void Lambdas() { Run((x, y) => x.M()); }
+            void After() { Run((D x) => 1); x.M(); }
+            void Each() { foreach (var x in All) x.M(); }
+            void Pair() { foreach (var (x, y) in All) x.M(); }
+            void Pairs() { var (x, y) = Get(); x.M(); }
+            void Typed() { (D x, var y) = Get(); x.M(); }
+            void Nested() { (var a, var (x, y)) = Get(); x.M(); }
+            void Designated(object o) { if (o is var (x, y)) x.M(); }
+            void Case(object o) { switch (o) { case var (x, y): x.M(); break; } }
+            void Arm(object o) { var y = o switch { var (x, z) => x.M(), _ => 1 }; }
+            void Out() { Try(out var x); x.M(); }
+            void Query() { var y = from x in All select x.M(); }
+            void Join() { var y = from z in All join D w in x.M() on z equals w select z; }
+            void Into() { var y = from z in All group z by z into x select x.M(); }
+            void Pattern(object o) { if (o is { } x) { } x.M(); }
+            void Leaked(object o) { if (o is D x) { } x.M(); }
+            void Embedded(object o) { if (o == null) { } else if (o is D x) { } x.M(); }
+            void While(object o) { while (o is D x) { } x.M(); }
+            void For() { for (D x = null; ; ) { } x.M(); }
+            void Catch() { try { } catch (D x) { } x.M(); }
+            void Block() { { D x = null; x.M(); } { C x = null; x.M(); } }
+            void Section(int i) { switch (i) { case 1: D x = null; break; default: x.M(); break; } }
+            void Generic<C>(C x) { x.M(); }
+            void Method<D>() { D y = default; y.M(); x.M(); }
+            void Inner() { void L(D x) { x.M(); } }
+            D Setter { get { return null; } set { value.M(); } }
+            void Value() { value.M(); }
+            void If()
+            {
+        #if A
+                C y = null;
+        #else
+                D y = null;
+        #endif
+                y.M();
+            }
+        }
+        """}) == {
+        **{k: {"D.M"} for k in ("Hidden", "Typed", "Leaked", "Section", "Inner")},
+        **{k: {"C.M"} for k in ("After", "Embedded", "While", "For", "Catch", "Method", "Value", "Join")},
+        "Block": {"C.M", "D.M"}}
+
+
+def test_a_csharp_receiver_s_method_is_its_type_s_or_its_nearest_base_s(tmp_path: Path):
+    """T-0208: an override, a base's, by its count of arguments; sure when every base is the host's, by name past one
+    that is not. Left to the name: a base outside the host first, an interface's method with no body, a type with a
+    namesake, a private or a protected method, a delegate, a static method, an extension's."""
+    assert _csharp_calls(tmp_path, {"Two.cs": _CSHARP_TWO, "Types.cs": """\
+        namespace N;
+        public abstract class Top
+        {
+            public virtual void Run() { }
+            public void Up(int a) { }
+            public void Up(int a, int b) { }
+            protected void Mine() { }
+            private void Hid() { }
+            protected D it;
+            public Action Act;
+            public D Prop { get; }
+        }
+        public class Low : Top { public override void Run() { } private C it; public new C Prop { get; } }
+        public class Lower : Low { void Seen() { it.M(); } void Protected(Lower x) { x.Mine(); } }
+        public class Out : Library { public void Run() { } }
+        public interface IFace : IOver { void Run(); void Body() { } void IOver.Over() { } Low Prop { get; } }
+        public interface IOver { void Over(); }
+        public class Face : IFace { void IFace.Run() { } public void Run() { } C IFace.Prop => null; public D Prop { get; } }
+        public class Other { void Up() { } void Mine() { } void Hid() { } void Act() { } void Far() { } void Body() { } }
+        public class More { void Up() { } void Mine() { } void Hid() { } void Act() { } void Far() { } void Over() { } }
+        public enum Kind { One }
+        public static class Extensions { public static void Far(this Low x) { } public static void Act(this Kind x) { } }
+        """, "Same1.cs": "namespace N1;\npublic class Same { public void Run() { } }\n",
+        "Same2.cs": "namespace N2;\npublic class Same { public void Run() { } }\n",
+        "Use.cs": """\
+        using N1;
+        using N2;
+        namespace N;
+        class Use
+        {
+            void Override(Low x) { x.Run(); }
+            void Based(Low x) { x.Up(1); }
+            void Counted(Low x) { x.Up(1, 2); }
+            void New(Low x) { x.Prop.M(); }
+            void Cast(Out x) { x.Run(); }
+            void Library(Out x) { x.Up(1); }
+            void Interface(IFace x) { x.Run(); }
+            void Default(IFace x) { x.Body(); x.Over(); }
+            void Through(IFace x) { x.Prop.Run(); }
+            void Explicit(Face x) { x.Run(); x.Prop.M(); }
+            void Namesake(Same x) { x.Run(); }
+            void Accessible(Low x) { x.Mine(); }
+            void Privately(Top x) { x.Hid(); }
+            void Delegate(Low x) { x.Act(); }
+            void Static(C x) { x.S(); }
+            void Extension(Low x) { x.Far(); }
+            void Enum(Kind x) { x.Act(); }
+        }
+        """}) == {
+        "Override": {"Low.Run"}, "Based": {"Top.Up"}, "Counted": {"Top.Up"}, "New": {"C.M"}, "Cast": {"Out.Run?"},
+        "Default": {"IFace.Body?"}, "Through": {"Low.Run"}, "Explicit": {"Face.Run", "D.M"}, "Seen": {"D.M"},
+        "Protected": {"Top.Mine"}}
+
+
+def test_a_csharp_receiver_s_type_is_the_one_its_file_sees(tmp_path: Path):
+    """T-0208: a nested type before a namespace's, `Outer.C` and `N.C` by what is seen of them, a namespace's alias; a
+    class nested nearer than a property hides it; an open parameter list takes its counts of arguments and no other."""
+    assert _csharp_calls(tmp_path, {"Two.cs": _CSHARP_TWO, "Far.cs": """        namespace Far.Away;
+        public class Outer { public class K { public void M() { } } void Bare(K x) { x.M(); } }
+        """, "Own.cs": """        namespace Far.Own;
+        class Own { void Relative(Away.Outer.K x) { x.M(); } void Unseen(Outer.K x) { x.M(); } }
+        """, "Use.cs": """        using pb = global::Far.Away;
+        namespace N;
+        class Use
+        {
+            class C { public void M() { } }
+            void Nested(C x) { x.M(); }
+            void Whole(N.C x) { x.M(); }
+            void Aliased(pb::Outer.K x) { x.M(); }
+            void Dotted(pb.Outer.K x) { x.M(); }
+            void Elsewhere(Away.Outer.K x) { x.M(); }
+            D Hidden { get; }
+            class In { class Hidden { public static void M() { } } void Nearer() { Hidden.M(); } }
+            D Held { get; }
+            class Base { private class D { public void M() { } } public class Held { public static void M() { } } }
+            class Heir : Base { D x; void Private() { x.M(); } void Inherited() { Held.M(); } }
+        }
+        class Logger { public void Log(string a, int b = 0) { } public void All(int a, params int[] b) { } }
+        class Other { void Log() { } void All() { } }
+        class Open
+        {
+            void Fewer(Logger x) { x.Log("a"); }
+            void Every(Logger x) { x.Log("a", 1); }
+            void Many(Logger x) { x.All(1, 2, 3); }
+            void Beyond(Logger x) { x.Log("a", 1, 2); }
+            void Under(Logger x) { x.All(); }
+        }
+        """}) == {
+        **{k: {"Outer.K.M"} for k in ("Bare", "Relative", "Aliased", "Dotted")}, "Nested": {"Use.C.M"}, "Whole": {"C.M"},
+        "Private": {"D.M"}, "Fewer": {"Logger.Log"}, "Every": {"Logger.Log"}, "Many": {"Logger.All"}}
+
+
+def test_a_csharp_extension_of_the_same_count_leaves_a_send_unsure(tmp_path: Path):
+    """T-0208: `x.M(..)` is the extension's when no `M` of the class suits the arguments, whose types are not read: by
+    name when one of the host takes that count, `this.M(..)` too; a bare or a `base.` call never reaches one."""
+    assert _csharp_calls(tmp_path, {"Use.cs": """\
+        class Message
+        {
+            public void Write(int a) { }
+            void This() { this.Write("a"); }
+            void Bare() { Write(1); }
+        }
+        class Heir : Message { void Base() { base.Write(1); } }
+        class Other { void Write() { } void Clear() { } }
+        class Cleared { public void Clear(int a) { } }
+        static class Extensions
+        {
+            public static void Write(this Message m, string a, int b = 0) { }
+            public static void Clear(this Cleared c, int a, int b) { }
+        }
+        class Use
+        {
+            void Same(Message x) { x.Write("a"); }
+            void Path(Use x) { x.Held.Write("a"); }
+            Message Held { get; }
+            void Another(Cleared x) { x.Clear(1); }
+        }
+        """}) == {
+        **{k: {"Message.Write?"} for k in ("This", "Same", "Path")}, "Bare": {"Message.Write"},
+        "Base": {"Message.Write"}, "Another": {"Cleared.Clear"}}
 
 
 def _swift_calls(tmp_path: Path, files: dict[str, str]) -> dict[str, set[str]]:

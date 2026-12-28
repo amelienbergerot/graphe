@@ -136,6 +136,7 @@ class Use(NamedTuple):
     heir: str | None = None  # a base list's: the class that inherits the name (`C` for `class C extends B`, T-0081)
     arity: int | None = None  # a call's or a send's arguments' count, None when unread (T-0157); a C# base's types'
     labels: tuple[str, ...] | None = None  # a Swift send's arguments': "_" without one, "{" a trailing closure (T-0206)
+    bound: str | None = None  # `_cs_type` of the C# local or parameter a send starts with, None when it is none (T-0208)
 
 
 DEFINITIONS = ("function", "method", "class", "action", "abstract")
@@ -174,10 +175,22 @@ def _parameters(node: tree_sitter.Node) -> int | None:
     return len(counted)
 
 
+def _takes(node: tree_sitter.Node) -> str:
+    """T-0208: the arguments' counts a C# method with an open list takes: `1-3`, or `1-` with a `params`; ` this` after
+    an extension method's, the one it extends counted."""
+    found = node.child_by_field_name("parameters")
+    counted = [p for p in found.named_children if p.type == "parameter"] if found is not None else []
+    least = sum(all(c.type != "=" for c in p.children) for p in counted)
+    most = "" if found is None or any(c.type == "params" for c in found.children) else len(counted)
+    return f"{least}-{most}" + " this" * (counted != [] and any(c.text == b"this" for c in counted[0].children))
+
+
 def _arguments(node: tree_sitter.Node) -> int | None:
     """T-0157: a call's arguments' count, a trailing lambda one of them (Kotlin's `f(a) { }`, Swift's); None when
     unread or spread (`*xs`)."""
-    found = _child(node, _ARGUMENT_LISTS, 2)
+    found = node.child_by_field_name("arguments")
+    if found is None or found.type not in _ARGUMENT_LISTS:
+        found = _child(node, _ARGUMENT_LISTS, 2)
     holder = found.parent if found is not None else _child(node, {"call_suffix"}, 1)
     if holder is None:
         return None
@@ -215,14 +228,63 @@ def _labels(node: tree_sitter.Node) -> tuple[str, ...]:
     return tuple(labels)
 
 
+# T-0208: where a C# class's member is declared, the last four with the parameters of a primary constructor
+_CS_MEMBERS = {"field_declaration", "event_field_declaration", "property_declaration", "event_declaration",
+               "class_declaration", "struct_declaration", "record_declaration", "interface_declaration"}
+# where a local is seen, a parameter's declaration included; a statement alone (`if (a) b(out var x);`) is one too
+_CS_SCOPES = _CS_MEMBERS | {
+    "compilation_unit", "declaration_list", "block", "switch_section", "switch_expression_arm", "lambda_expression",
+    "anonymous_method_expression", "for_statement", "foreach_statement", "while_statement", "do_statement",
+    "using_statement", "fixed_statement", "catch_clause", "query_expression", "arrow_expression_clause",
+    "accessor_declaration", "local_function_statement", "method_declaration", "constructor_declaration",
+    "destructor_declaration", "operator_declaration", "conversion_operator_declaration", "indexer_declaration",
+    "delegate_declaration"}
+
+
+def _cs_scope(node: tree_sitter.Node) -> tree_sitter.Node:
+    """T-0208: the node a C# local, parameter or type parameter is seen in: a pattern's or an `out`'s is its statement's
+    block, but in a loop; a `switch`'s sections are one block, but for a `case`'s pattern."""
+    while node.type not in _CS_SCOPES:
+        above = node.parent
+        if above is None:  # a misread file's root
+            break
+        if node.type.endswith("_statement") and above.type not in ("block", "labeled_statement", "global_statement"):
+            return above.parent if above.type == "switch_section" else node
+        node = above
+    return node
+
+
+def _cs_type(node: tree_sitter.Node) -> str:
+    """T-0208: the type a C# declaration writes, or its `new C(..)`: `N.C`, `C`2` with two type arguments, `C?`; "" when
+    there is none to read, an array's, a tuple's, `Outer<T>.C`."""
+    built = node.type == "variable_declarator"
+    found = (node.parent if built else node).child_by_field_name("type")
+    if found is not None and found.type == "implicit_type" and built:
+        value = [c for c in node.named_children if c.type != "comment"][-1]
+        found = value.child_by_field_name("type") if value.type == "object_creation_expression" else None
+    optional = ""
+    while found is not None and found.type in ("nullable_type", "ref_type", "scoped_type"):
+        optional = optional or "?" * (found.type == "nullable_type")
+        found = found.child_by_field_name("type")
+    if found is None or found.type not in ("identifier", "generic_name", "qualified_name", "alias_qualified_name"):
+        return ""
+    name = found if found.type in ("identifier", "generic_name") else found.child_by_field_name("name") or found
+    rank = f"`{_type_arguments(name.named_children[0]) or 0}" if name.type == "generic_name" else ""
+    end = name.named_children[0].end_byte if rank else found.end_byte
+    path = re.sub(r"\s+", "", found.text[:end - found.start_byte].decode("utf-8", "replace"))
+    return "" if "<" in path else path + rank + optional
+
+
 USES = ("call", "send", "reference")
 # T-0140: a file's package and imports, uses of no owner that link nothing; T-0197: an `alias` too (C#'s `using X = Y;`),
 # and, for the C# reader (T-0198), a class opened (`static`), the name a `member` declares (with its owner), a base no
 # class of the host's (`foreign`), a namespace opened (`using`, T-0201) and a declaration's `header` (T-0205: its node's
 # type and the `HEADER` parts of it, with its parameters' count, its owner itself, or its class when it has no body); a
 # `static` and a `using` for every file by their qualifier, `global`
-# `member` with its type, `parameter`, a function's, and `modifier`, a word on its owner: the Swift reader's (T-0206)
+# `member` with its type, `parameter`, a function's, and `modifier`, a word on its owner: the Swift reader's (T-0206);
+# C#'s `member` has its type too, its text where it is declared and its `HEADER` parts (T-0208)
 SCOPES = ("package", "import", "alias", "static", "using", "member", "foreign", "header", "parameter", "modifier")
+ROLES = {r: i for i, r in enumerate(DEFINITIONS + USES + SCOPES)}
 HEADER = {"modifier", "type_parameter_list", "explicit_interface_specifier"}
 # T-0205: in a class's header, an `#if` branch that is not one more interface (`, IFoo`, `: IFoo`)
 VARIED = re.compile(rb"(?m)^[ \t]*#[ \t]*(?:if|elif|else)\b.*\n\s*(?!:\s*I[A-Z][a-z])[^,\s{#]")
@@ -404,7 +466,7 @@ CSHARP_QUERY = f"""
 (using_directive "global"? @qualifier "static" (_) @name) @static
 [(class_declaration name: (identifier) @name @header) (interface_declaration name: (identifier) @name @header)
  (struct_declaration name: (identifier) @name @header) (record_declaration name: (identifier) @name @header)
- (method_declaration name: (identifier) @name @header)
+ (enum_declaration name: (identifier) @name @header) (method_declaration name: (identifier) @name @header)
  (property_declaration (modifier "static") name: (identifier) @name @header)]
 (using_directive "global"? @qualifier !name [(identifier) (qualified_name) (alias_qualified_name)] @name) @using
 ([(variable_declarator name: (identifier) @name) (property_declaration name: (identifier) @name)
@@ -415,7 +477,12 @@ CSHARP_QUERY = f"""
   (declaration_expression name: (identifier) @name)
   (tuple_pattern name: (identifier) @name) (catch_declaration name: (identifier) @name)
   (from_clause name: (identifier) @name) (let_clause . (identifier) @name)
-  (join_clause (identifier) @name) (join_into_clause (identifier) @name) (query_expression (identifier) @name)] @member (#match? @name "^[A-Z]"))
+  (join_clause (identifier) @name . "in") (join_into_clause (identifier) @name) (query_expression (identifier) @name)
+  (parameter_list name: (identifier) @name) (parenthesized_variable_designation name: (identifier) @name)
+  (invocation_expression function: (is_expression right: (implicit_type))
+   arguments: (argument_list (argument (identifier) @name)))] @member)
+(invocation_expression function: (identifier) @_var arguments: (argument_list (argument (identifier) @name))
+ (#eq? @_var "var")) @member
 """
 
 CSHARP = Language("csharp", {".cs": (tree_sitter.Language(tree_sitter_c_sharp.language()), CSHARP_QUERY)},
@@ -983,7 +1050,7 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
             if "suite" in captures and not (language.tests and language.tests.fullmatch(
                     captures["_test"][0].text.decode("utf-8", "replace"))):
                 continue  # not a test macro: its other captures read it (the function `TEST_2D`)
-            role = next(r for r in DEFINITIONS + USES + SCOPES if r in captures)
+            role = min(captures.keys() & ROLES.keys(), key=ROLES.get)
             node, name = captures[role][0], captures["name"][0]
             # a macro's arguments: their uses only, but the items of one at an item's place; never the wrapper
             if depth and role not in USES and (not items or node.start_byte < len(language.wrapped[0])):
@@ -1035,6 +1102,28 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
     members = set()  # the (kind, name) a capture other than a `@local` defines: a method beside a nested namesake
     lines: dict[tuple[str, str], list[int]] = defaultdict(list)
     overloads: dict[tuple[str, str], list[Definition]] = defaultdict(list)  # (kind, name) -> each declaration
+    # T-0208: a C# name's declarations met so far, the last one's scope the innermost: (its end, `_cs_type`); a type
+    # parameter's by `<T`, of no type. `met`: those not asked for yet, as most never are and a scope is long to find
+    bound: dict[str, list[tuple[int, str]]] = defaultdict(list)
+    met: dict[str, list[tuple[int, tree_sitter.Node]]] = defaultdict(list)
+
+    def nearest(name: str, start: int) -> str | None:
+        """The type of the C# name so declared nearest, None when no local, parameter or type parameter is."""
+        for at, node in met.pop(name, ()):
+            typed = written(node, at)
+            up = _cs_scope(node)
+            if nearest(name, at) not in (None, typed) and bound[name][-1][0] == up.end_byte:
+                typed = ""  # in each branch of an `#if`, two types
+            bound[name].append((up.end_byte, typed))
+        while bound.get(name) and bound[name][-1][0] <= start:
+            bound[name].pop()
+        return bound[name][-1][1] if bound.get(name) else None
+
+    def written(node: tree_sitter.Node, start: int) -> str:
+        """`_cs_type`, but "" for a type parameter."""
+        typed = _cs_type(node)
+        return "" if typed and nearest("<" + re.match(r"\w*", typed)[0], start) is not None else typed
+
     for start, end, role, name_node, receiver, node, qualifier, extension, base, local, (delta, rows), suite, foreign \
             in sorted(found.values(), key=lambda f: (f[0], -f[1], f[2] in USES)):
         while stack and stack[-1][0] <= start:
@@ -1050,6 +1139,19 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
                     "utf-8", "replace"), re.S)
                 uses.append(Use(role, given[2], line, None, re.sub(r"\s+|^global::|<.*", "", name),
                                 "global" if given[1] else None))
+                continue
+            if role == "member" and language.name == "csharp":
+                up = node if node.type in _CS_MEMBERS else node.parent.parent
+                if node.type == "type_parameter" or up is None or up.type not in _CS_MEMBERS:
+                    met["<" * (node.type == "type_parameter") + name].append((start, node))
+                    if not "A" <= name[:1] <= "Z":  # what a capitalised name hides, `X.m()` asks (T-0198)
+                        continue
+                    text = typed = "local"
+                else:
+                    typed = written(node, start)
+                    parts = up.children if up.type.startswith(("field", "event", "property")) else ()
+                    text = " ".join([up.type, *(c.text.decode("utf-8", "replace") for c in parts if c.type in HEADER)])
+                uses.append(Use(role, name, line, stack[-1][1] if stack else None, text, typed))
                 continue
             if role in ("member", "parameter", "modifier"):
                 text = name
@@ -1069,8 +1171,11 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
                 body = whole.child_by_field_name("body")
                 if VARIED.search(original[name_node.end_byte:body.start_byte if body else whole.end_byte]):
                     parts.append("#if")
+                arity = stack[-1][1].arity if stack and stack[-1][1].kind == "overload" else _parameters(whole)
+                if arity is None and whole.type == "method_declaration":
+                    parts.append(_takes(whole))
                 uses.append(Use(role, name, line, stack[-1][1] if stack else None, " ".join([whole.type, *parts]),
-                                arity=_parameters(whole)))
+                                arity=arity))
                 continue
             rest = source[name_node.end_byte:end].decode("utf-8", "replace")
             alias = re.search(r"\bas\s+(\w+)", rest)
@@ -1091,7 +1196,9 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
             uses.append(Use(role, name, line, owner, used if role == "reference" else used[:TEXT],
                             last[1] if last else None, heir, _arguments(node) if role != "reference" else
                             _type_arguments(name_node) if base else None,
-                            _labels(node) if role == "send" and language.name == "swift" else None))
+                            _labels(node) if role == "send" and language.name == "swift" else None,
+                            nearest(used.partition(".")[0].rstrip("?!"), start) if (met or bound) and role == "send" else
+                            None))
             continue
         if role == "action" and stack:
             continue  # a function's own `switch`, or one nested in an action: no entry point's, its calls stay there
@@ -1157,12 +1264,13 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
 GENERATED = re.compile(rb"Generated by the protocol buffer compiler\.\s+DO NOT EDIT!|^// Code generated .* DO NOT EDIT\.\r?$"
                        rb"|^/\* Amalgamated source file \*/\r?$"
                        rb"|automatically generated by the FlatBuffers compiler, do not modify", re.M)
+GENERATED_WORDS = (b"DO NOT EDIT", b"Amalgamated", b"FlatBuffers")  # one is in each, found 25 times faster (T-0208)
 
 
 def _marked(root: tree_sitter.Node, source: bytes) -> bool:
     """True if a known marker is in the file's leading comments (GLOSSARY.md, generated file): on the tree `read`
     parsed (T-0087), the text taken from the source before erasure."""
-    if not GENERATED.search(source):  # most files: no walk
+    if not any(w in source for w in GENERATED_WORDS) or not GENERATED.search(source):  # most files: no walk
         return False
     leading = []
     for child in root.children:
