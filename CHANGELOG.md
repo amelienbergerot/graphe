@@ -6,6 +6,8 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
+A build takes less time once its readers are done (T-0217), with the same graph: efcore's 29.4 -> 22.4 s, Django's 26.8 -> 22.4 s, protobuf's 20.7 -> 14.4 s, bevy's 12.9 -> 10.3 s, gitea's 7.2 -> 5.5 s.
+
 A build on Windows no longer stops when a file it replaces is open elsewhere for a moment, by an editor, an antivirus or graphe's own hook (T-0210): it tries again for 2.5 s, and when the file stays refused it fails as before but leaves no temporary file in `graphe/`.
 
 `explain` and `callers` of a Python constant or module variable list its readers in other modules (T-0194): `NAME` after `from m import NAME` is a `reads` link, renamed, relative or through a package's re-export too, and `m.NAME = x` a `writes`, where it was a `reads`. The Python reader resolves the name, so a parameter, a local or a string of that name is none (a few scopes are not read: its `shortcut:`). On Django, 4552 `reads` gained (40 drawn at random and read by hand, all right), 52 `writes`, 33 of them `reads` until then; 488 links by the name alone become sure, 8 the reverse, words of a string or a docstring for most; no other relation moves. The build takes 3.6% longer, 33.1 -> 34.3 s warm.

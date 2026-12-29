@@ -58,6 +58,8 @@ def _moved(links: list[dict[int, int]], rng: random.Random) -> list[int]:
                         c = community[v]
                         weights[c] = weights.get(c, 0) + weight
                 weights.setdefault(own, 0)
+            if len(weights) == 1:  # T-0217: every neighbour in its community, most nodes after the first passes
+                continue
             total[own] -= d
             leaving = -weights[own] / size + total[own] * d / square
             best, best_gain = own, 0

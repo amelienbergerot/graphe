@@ -92,7 +92,7 @@ import time
 import webbrowser
 from collections import Counter, defaultdict
 from collections.abc import Set
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
@@ -250,13 +250,15 @@ def _insert(graph: nx.DiGraph, contributions: list[tuple[str, dict]], dangling: 
         if missing := [k for k in required if k not in n]:
             raise RuntimeError(f"{who}: node {n.get('id')!r} lacks {', '.join(missing)}")
         graph.add_node(n["id"], **n)
+    known, required = set(graph), frozenset(LINK_FIELDS)
     for who, c in contributions:
         for e in c.get("links", []):
-            if missing := [k for k in LINK_FIELDS if k not in e]:
+            if not required <= e.keys():
+                missing = [k for k in LINK_FIELDS if k not in e]
                 raise RuntimeError(f"{who}: link {e.get('source')!r} -> {e.get('target')!r} lacks "
                                    f"{', '.join(missing)}")
             s, target = e["source"], e["target"]
-            if s not in graph or target not in graph:
+            if s not in known or target not in known:
                 dangling.append(e)
                 continue
             location = f"{e['source_file']}:{e['source_location'].lstrip('L')}"
@@ -381,11 +383,19 @@ def _location_key(location: str) -> tuple[str, int]:
 
 
 def _sorted(graph: nx.DiGraph) -> nx.DiGraph:
-    """T-0381: nodes, links and locations in the order of their content - that of the readers (and of hashing) moved graphe.html."""
+    """T-0381: nodes, links and locations in the order of their content - that of the readers (and of hashing) moved graphe.html.
+    `graph` is spent: its links' lists are sorted in place, and are the new one's (T-0217)."""
     sorted_ = nx.DiGraph()
     sorted_.add_nodes_from(sorted(graph.nodes(data=True), key=lambda n: n[0]))
-    for s, t, d in sorted(graph.edges(data=True), key=lambda e: (e[0], e[1])):
-        sorted_.add_edge(s, t, **{**d, "locations": sorted(d["locations"], key=_location_key), "contexts": sorted(d["contexts"])})
+    links = dict(graph.adjacency())
+    for s in sorted_:
+        near = links[s]
+        for t in sorted(near):
+            d = near[t]
+            if len(d["locations"]) > 1:  # one, as most: no key to make
+                d["locations"].sort(key=_location_key)
+            d["contexts"].sort()
+            sorted_.add_edge(s, t, **d)
     return sorted_
 
 
@@ -568,6 +578,9 @@ def _uncollected():
     try:
         yield
     finally:
+        # T-0217: what is left is not looked through either (1 s on Django): a build ends its process, or a query loads
+        # its graph, smaller than the build was.
+        gc.freeze()
         gc.enable()
 
 
@@ -588,9 +601,11 @@ def build(quiet: bool = False, listed: set[str] | None = None) -> int:
         "links": [{"source": s, "target": t, "relations": sorted(d["relations"]), "confidence": d["confidence"],
                    "locations": d["locations"], "contexts": d["contexts"]} for s, t, d in graph.edges(data=True)],
     }
-    write(JSON, json.dumps(data, ensure_ascii=False))
-    write(OUTPUT / "REPORT.md", report(graph, data, community_of, names, generated))
-    write(OUTPUT / INDEX, json.dumps(hook_index(graph, unattributed), ensure_ascii=False))
+    with ThreadPoolExecutor(1) as pool:  # T-0217: a disk's 1.3 s on efcore, meanwhile the report and the index
+        written = pool.submit(write, JSON, json.dumps(data, ensure_ascii=False))
+        write(OUTPUT / "REPORT.md", report(graph, data, community_of, names, generated))
+        write(OUTPUT / INDEX, json.dumps(hook_index(graph, unattributed), ensure_ascii=False))
+    written.result()  # its error, if any
     os.utime(JSON, (began, began))  # T-0153: as old as its start, so a file edited during the build is newer than it
     if not quiet:
         print(f"{graph.number_of_nodes()} nodes, {graph.number_of_edges()} links, {len(names)} communities, "
@@ -621,13 +636,13 @@ CONTAINMENT = {"contains", "method"}  # file, class -> function: no link between
 
 def _real(relations) -> bool:
     """A link other than containment; a loaded graph's relations are a list."""
-    return bool(set(relations) - CONTAINMENT)
+    return not CONTAINMENT.issuperset(relations)
 
 
 def _apart(d: dict, patterns: tuple[re.Pattern, re.Pattern]) -> bool:
     """T-0164: the tests apart from the cut, as `affected` detects them: a test file's nodes, and a test elsewhere (a JS
     `test(...)` beside its code)."""
-    return bool(patterns[0].search(d["source_file"])) or _is_test(d, *patterns)
+    return _in_tests(patterns[0].pattern, d["source_file"]) or _is_test(d, *patterns)
 
 
 def _area_of(d: dict, area: dict[str, str], patterns: tuple[re.Pattern, re.Pattern]) -> str:
@@ -810,30 +825,46 @@ def hook_index(graph: nx.DiGraph, unattributed: dict[str, dict[str, int]]) -> di
     # Who calls a node and its area, read once; the tests that reach each node (`_back`'s) as the bits of an int, a
     # level from the one before, each test folder's bits from a byte of their own: guava's denser calls since T-0180
     # (60k pairs) walked back from each node: the index 16 s, 7 s so.
-    callers_of = functools.cache(functools.partial(_callers_of, graph))
+    # T-0217: read off the links in one pass, but for a node that reaches others (`_reached`), an overload or its group,
+    # an override: `_callers_of`'s.
+    calling, beyond = defaultdict(list), {n for n, kind in graph.nodes(data="kind") if kind == "overload"}
+    beyond |= {s for n in beyond for s in graph.predecessors(n)}
+    for s, t, relations in graph.edges(data="relations"):
+        if not CALLS.isdisjoint(relations):
+            calling[t].append(s)
+        if "overrides" in relations:
+            beyond.add(s)
+    callers_of = functools.cache(lambda n: _callers_of(graph, n) if n in beyond else calling.get(n, []))
     area_of = functools.cache(lambda c: _area_of(graph.nodes[c], area, patterns))
     folder = {t: posixpath.dirname(graph.nodes[t]["source_file"]) + "/" for t in tests}  # the folder to run
     bit, spans, at = {}, [], 0  # a test's bit; each folder's bytes
-    for f in sorted(set(folder.values())):
-        members = sorted(t for t in tests if folder[t] == f)
+    by_folder = defaultdict(list)
+    for t in sorted(tests):
+        by_folder[folder[t]].append(t)
+    for f, members in sorted(by_folder.items()):
         bit.update((t, 1 << (at + i)) for i, t in enumerate(members))
         spans.append((f, at // 8, (at + len(members) + 7) // 8))
         at += (len(members) + 7) // 8 * 8
     reach = {n: bit.get(n, 0) for n in graph}
+    called = [(n, who) for n in graph if (who := callers_of(n))]
     for _ in range(TEST_DEPTH):
-        reach = {n: functools.reduce(operator.or_, map(reach.__getitem__, callers_of(n)), reach[n]) for n in graph}
+        reach |= {n: functools.reduce(operator.or_, map(reach.__getitem__, who), reach[n]) for n, who in called}
+
+    @functools.cache  # T-0217: many nodes are reached by the same tests, or by none
+    def folders(bits: int) -> str:
+        held = bits.to_bytes(at // 8, "little")
+        return _ranked(Counter({f: c for f, a, b in spans if (c := int.from_bytes(held[a:b]).bit_count())}), SHOWN_LINKS)
+
     for n in code:
         d, line = graph.nodes[n], _line(graph, n)
-        callers = next(_levels(graph, [n], 1, callers_of), [])
+        callers = [s for s in dict.fromkeys(callers_of(n)) if s != n]
         # As `explain` takes it: its name when no other node bears that name, else `file::name` (hook.py, T-0085)
         designation = d["name"] if len(names[d["name"]]) == 1 else f"{d['source_file']}::{d['name']}"
         apart = _apart(d, patterns)
         bits = 0 if apart else reach[n]
-        held = bits.to_bytes(at // 8, "little")
         rows.append([designation, d["source_file"], line, int(d.get("end") or line), len(callers),
                      _ranked(Counter(map(area_of, callers)), SHOWN_LINKS), None if apart else bits.bit_count(),
-                     _ranked(Counter({f: c for f, a, b in spans if bits and (c := int.from_bytes(held[a:b]).bit_count())}),
-                             SHOWN_LINKS),
+                     folders(bits),
                      sum(unattributed.get(core.called_name(d), {}).values()) if d["kind"] in (*CALLABLE, "overload")
                      else 0])
     return {"nodes": rows, "names": names}
@@ -865,10 +896,11 @@ def report(graph: nx.DiGraph, data: dict, community_of: dict, names: dict,
         "## Areas", "", *overview(graph), "",
         "## Most connected", "",
     ]
-    def real(links) -> int:
-        return sum(1 for *_, d in links if _real(d["relations"]))
-    incoming = {n: real(graph.in_edges(n, data=True)) for n in graph.nodes}
-    outgoing = {n: real(graph.out_edges(n, data=True)) for n in graph.nodes}
+    incoming, outgoing = Counter(), Counter()
+    for s, t, relations in graph.edges(data="relations"):
+        if _real(relations):
+            outgoing[s] += 1
+            incoming[t] += 1
     central = sorted((n for n in graph.nodes if graph.nodes[n]["kind"] != "file"),
                      key=lambda n: (-incoming[n] - outgoing[n], n))[:20]
     for n in central:
@@ -1366,7 +1398,7 @@ def _reached(graph: nx.DiGraph, n: str) -> list[str]:
     """n, and the declarations it overrides (T-0081): a call to `Shape.area` may run `Circle.area`; an overload's group,
     whose calls no arguments' count told apart, and a group's overloads (T-0157)."""
     overload = graph.nodes[n]["kind"] == "overload"
-    return [n] + [d for d in graph.successors(n) if "overrides" in graph[n][d]["relations"]
+    return [n] + [d for _, d, relations in graph.out_edges(n, data="relations") if "overrides" in relations
                   or graph.nodes[d]["kind"] == "overload"] +         [g for g in graph.predecessors(n) if overload and "contains" in graph[g][n]["relations"]
          and graph.nodes[g]["kind"] in CALLABLE]
 
@@ -1399,15 +1431,13 @@ def _bases(graph: nx.DiGraph, classes: set[str]) -> set[str]:
     return found
 
 
-def _levels(graph: nx.DiGraph, start, depth: int, callers_of=None):
-    """What calls `start`, level by level, `depth` levels at most: each a list, each node on its first level only.
-    `callers_of`, `_callers_of` memoized by a caller that walks from many nodes (`hook_index`)."""
-    callers_of = callers_of or functools.partial(_callers_of, graph)
+def _levels(graph: nx.DiGraph, start, depth: int):
+    """What calls `start`, level by level, `depth` levels at most: each a list, each node on its first level only."""
     seen, front = set(start), list(start)
     for _ in range(depth):
         following = []
         for y in front:
-            for s in callers_of(y):
+            for s in _callers_of(graph, y):
                 if s not in seen:
                     seen.add(s)
                     following.append(s)
@@ -1496,13 +1526,20 @@ def _test_patterns() -> tuple[re.Pattern, re.Pattern]:
             core._pattern(table.get("names", TEST_NAMES), "[tests] names", None))
 
 
+@functools.cache
+def _in_tests(files: str, file: str) -> bool:
+    """T-0217: asked of each node several times a build, answered once a file. `files`, a pattern's text: a compiled one
+    is hashed anew each time."""
+    return re.search(files, file) is not None
+
+
 def _is_test(d: dict, files: re.Pattern, names: re.Pattern) -> bool:
     """gtest's `test` node; else a function at the top of its file, or a method, whose file and name say a test. A
     fixture in pytest's `conftest.py` is none (`test_db`)."""
     if d["kind"] == "test":
         return True
     named = d["kind"] == "method" or (d["kind"] == "function" and "." not in d["name"])
-    return named and bool(files.search(d["source_file"])) and not d["source_file"].endswith("conftest.py") and \
+    return named and _in_tests(files.pattern, d["source_file"]) and not d["source_file"].endswith("conftest.py") and \
         bool(names.search(d["name"].rpartition(".")[2]))
 
 

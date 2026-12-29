@@ -11,6 +11,7 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+import networkx as nx
 import pytest
 
 from graphe import cli, python
@@ -1766,3 +1767,38 @@ def test_the_js_reader_reads_the_script_and_template_of_a_vue_component(tmp_path
     assert lines[f"{vue}_ton"] == "L12"
     verdicts = {(s["file"], s["text"]): s["verdict"] for s in read.sites}
     assert verdicts[("src/Carte.vue", "defineProps")] == "global"  # a compiler macro: Vue's
+
+
+def test_the_hooks_index_counts_a_nodes_callers_as_callers_does():
+    """T-0217: the index reads the callers off the links in one pass, and walks as `callers` does for an override, an
+    overload and its group alone: the same callers, a method's called through its base's and a self-call included."""
+    g = nx.DiGraph()
+    kinds = {"base": "method", "over": "method", "group": "function", "one": "overload", "two": "overload",
+             "plain": "function", "user": "function", "other": "function"}
+    for n, kind in kinds.items():
+        g.add_node(n, id=n, name=n, label=f"{n}()", kind=kind, source_file=f"{n}.py", source_location="L1")
+    for s, t, relation in (("over", "base", "overrides"), ("group", "one", "contains"), ("group", "two", "contains"),
+                           ("user", "base", "calls"), ("other", "over", "calls"), ("user", "group", "calls"),
+                           ("other", "one", "calls"), ("user", "plain", "calls"), ("plain", "plain", "calls"),
+                           ("other", "plain", "imports")):
+        g.add_edge(s, t, relations=[relation], contexts=[], confidence="EXTRACTED", locations=["x.py:1"])
+    counted = {row[1].removesuffix(".py"): row[4] for row in cli.hook_index(g, {})["nodes"]}
+    assert counted == {n: len(next(cli._levels(g, [n], 1), [])) for n in g}
+    assert counted["over"] == 2 and counted["one"] == 2 and counted["plain"] == 1
+
+
+def test_a_graph_that_cannot_be_written_stops_the_build(tmp_path: Path, monkeypatch):
+    """T-0217: graphe.json is written while the report and the hook's index are computed; its error is the build's."""
+    g = nx.DiGraph()
+    g.add_node("a", id="a", name="a", label="a.py", kind="file", source_file="a.py", source_location="L1")
+    monkeypatch.setattr(cli, "assemble", lambda listed: (g, {"dangling": 0, "python": {}, "godot": {}}, [], {}, [], {}))
+    monkeypatch.setattr(cli, "OUTPUT", tmp_path)
+    monkeypatch.setattr(cli, "JSON", tmp_path / "graphe.json")
+
+    def write(path: Path, text: str) -> None:
+        if path.name == "graphe.json":
+            raise PermissionError(5, "Access is denied")
+
+    monkeypatch.setattr(cli, "write", write)
+    with pytest.raises(PermissionError):
+        cli.build(quiet=True, listed=set())
