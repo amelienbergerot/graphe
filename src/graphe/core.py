@@ -46,6 +46,7 @@ And:
 
 from __future__ import annotations
 
+import os
 import re
 from collections import defaultdict
 from pathlib import Path
@@ -176,7 +177,7 @@ def extent(lines: list[str], start: int) -> int:
             _, quote = _scan(line, quote)
             end = i + 1
             continue
-        indent = _indent(line) if s else 0
+        indent = (line.expandtabs(4) if "\t" in line else line).index(s[0]) if s else 0  # `_indent`, `s` known
         # a signature over several lines; a line back at its indentation ends it, unless it closes a bracket
         if open_ > 0 and not (s and indent <= base and s[0] not in "})]"):
             depth, quote = _scan(line, "")
@@ -193,7 +194,8 @@ def extent(lines: list[str], start: int) -> int:
             if s[0] in "})]" and indent == base:
                 end = i + 1
             break
-        _, quote = _scan(line, "")  # a docstring that opens here
+        if '"""' in line or "'''" in line:  # T-0217: no other line leaves a string open
+            _, quote = _scan(line, "")  # a docstring that opens here
         end, body = i + 1, True
     return end
 
@@ -275,7 +277,7 @@ def _key_patterns(root: Path) -> tuple[re.Pattern, re.Pattern, re.Pattern | None
 
 def _grouped(graph: nx.DiGraph) -> set[str]:
     """T-0157: the groups of overloads, a node containing an `overload`."""
-    return {s for s, t in graph.edges() if graph.nodes[t]["kind"] == "overload"}
+    return {s for n, kind in graph.nodes(data="kind") if kind == "overload" for s in graph.predecessors(n)}
 
 
 def enrich(graph: nx.DiGraph, root: Path, listed: set[str] | None = None) -> None:
@@ -287,9 +289,10 @@ def enrich(graph: nx.DiGraph, root: Path, listed: set[str] | None = None) -> Non
         by_file[d["source_file"]].append(n)
     file_lines: dict[str, list[str]] = {}
     for rel in by_file:
-        path = root / rel
-        if path.is_file():
-            file_lines[rel] = path.read_bytes().decode("utf-8", "replace").splitlines()
+        path = os.path.join(root, rel)
+        if os.path.isfile(path):
+            with open(path, "rb") as f:
+                file_lines[rel] = f.read().decode("utf-8", "replace").splitlines()
 
     # The bodies: end, texts, notes. T-0157: an overloaded group is none, its `overload`s are.
     grouped = _grouped(graph)
@@ -336,8 +339,7 @@ def enrich(graph: nx.DiGraph, root: Path, listed: set[str] | None = None) -> Non
     # use.
     owners: dict[str, dict[int, str]] = defaultdict(dict)
     for n, rel, start, end in sorted(spans, key=lambda s: s[3] - s[2], reverse=True):
-        for i in range(start + 1, end + 1):
-            owners[rel][i] = n
+        owners[rel].update(dict.fromkeys(range(start + 1, end + 1), n))
 
     # Module variables and constants.
     file_id = {graph.nodes[n]["source_file"]: n for n in graph.nodes if graph.nodes[n]["kind"] == "file"}
@@ -365,6 +367,7 @@ def enrich(graph: nx.DiGraph, root: Path, listed: set[str] | None = None) -> Non
     unique = {name: ids[0] for name, ids in module_names.items() if len(ids) == 1 and len(name) >= NAME_MIN}
     elsewhere = re.compile(r"\b\w+\.(" + "|".join(sorted(map(re.escape, unique), key=len, reverse=True)) + r")\b") \
         if unique else None
+    held = {Path(graph.nodes[vid]["source_file"]).suffix for vid in unique.values()}  # the languages `elsewhere` reads
     write = r"\s*(?:[-+*/]?=(?!=)|\.(?:append|extend|clear|pop|update|insert|remove|add|discard|erase)\()"
     uses: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
     strings: dict[str, set[str]] = defaultdict(set)  # body -> its string literals (T-0113)
@@ -378,11 +381,14 @@ def enrich(graph: nx.DiGraph, root: Path, listed: set[str] | None = None) -> Non
         # GDScript: `Script.CONSTANT`, where Script preloads a script (res://: godot/, godot.GODOT).
         alias = {name: godot.res(target) for name, target in PRELOAD.findall("\n".join(lines))} \
             if rel.endswith(".gd") else {}
+        suffix = Path(rel).suffix
+        follows = elsewhere is not None and suffix in held
         here = re.compile(r"(?<![\w.])(" + "|".join(sorted(map(re.escape, local), key=len, reverse=True)) + r")\b") \
             if local else None
         for i, n in owners.get(rel, {}).items():
             line = lines[i - 1]
-            if line.strip().startswith(COMMENTS):
+            quoted = '"' in line or "'" in line
+            if not (quoted or here or alias or follows) or line.strip().startswith(COMMENTS):
                 continue
             location = f"{rel}:{i}"
             if here is not None:
@@ -394,21 +400,22 @@ def enrich(graph: nx.DiGraph, root: Path, listed: set[str] | None = None) -> Non
                     vid = variables.get(alias.get(head, ""), {}).get(name)
                     if vid:
                         _add_link(graph, n, vid, "reads", location, "EXTRACTED")
-            elif elsewhere is not None and "." in line:
+            elif follows and "." in line:
                 # T-0091: `elsewhere` tried only where a word after `x.` is one of its names, its alternation slow.
                 found = set(elsewhere.findall(line)) if not unique.keys().isdisjoint(AFTER_DOT.findall(line)) else set()
                 for name in found:
                     vid = unique[name]
                     # `examen.graine` in Python does not read a GDScript variable.
                     other = graph.nodes[vid]["source_file"]
-                    if other != rel and Path(other).suffix == Path(rel).suffix \
+                    if other != rel and Path(other).suffix == suffix \
                             and location not in graph.get_edge_data(n, vid, {}).get("locations", ()):  # T-0194's
                         _add_link(graph, n, vid, "reads", location, "INFERRED")
             # T-0354: values written in one language and read in the other.
             if '"' in line and rel.endswith((".py", ".gd")):
                 for v in set(VALUE.findall(line)):
-                    uses[v].append((n, location, Path(rel).suffix))
-            strings[n] |= _literals([line])
+                    uses[v].append((n, location, suffix))
+            if quoted and (words := LITERAL.findall(line)):  # `_literals`', the line no comment
+                strings[n].update(word for _, word in words)
 
     # A body's head line is no use, but its literals are its own (`def f(): return "x"`, a Go one-liner).
     for n, rel, start, _ in spans:
@@ -560,8 +567,9 @@ def _link_documents(graph: nx.DiGraph, root: Path, bodies: dict, others: list[tu
     somewhere = {rel: "T-" in (text := "\n".join(lines)) and pattern.search(text) is not None
                  for rel, lines in texts.items()} if pattern.pattern == IDENTIFIER else {}
     for n, (rel, start, end) in bodies.items():
-        lines = texts.get(rel, []) if somewhere.get(rel, True) else []
-        cited = _cited(pattern, "\n".join(lines[start - 1:end])) | _cited(pattern, graph.nodes[n].get("notes", ""))
+        cited = _cited(pattern, "\n".join(texts.get(rel, [])[start - 1:end])) if somewhere.get(rel, True) else set()
+        if note := graph.nodes[n].get("notes"):
+            cited |= _cited(pattern, note)
         for ident in sorted(cited):
             if ident in tickets:
                 _add_link(graph, n, tickets[ident], "cites", f"{rel}:{start}", "EXTRACTED")

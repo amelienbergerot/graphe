@@ -248,6 +248,23 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   Set aside (T-0167, 2026-12-09) until the agent-gain measure's first win
   (T-0175): large hosts and many agents come with strangers, who are not
   courted before it. It becomes a grilling ticket then.
+  Fired by T-0188's win: T-0218 (#316) asks whether, and how far, a build
+  redoes only what a change reaches; it holds the measures, the
+  constraints and the limits known on 2026-12-29.
+  T-0217 (2026-12-29) cut what follows the readers, the floor of a partial
+  build: medians of three alternated builds, efcore 18.9 -> 11.8 s, Django
+  10.8 -> 6.6; one pair, protobuf 13.8 -> 7.6, bevy 6.1 -> 3.6, gitea 4.6
+  -> 2.9. `graphe.json`, REPORT.md and the hook's index are the same. It
+  was work done again: a file's path tested for each of its nodes, a line
+  read for a language that has no variable, the callers walked node by
+  node, a last collection of all the build made. Left on efcore, in
+  seconds: the enrichment 3.3, the communities 2.2, the index 2.0,
+  `json.dumps` 1.1, the insertion 0.8, the report 0.8, the sort 0.6, spread
+  thin. Limits: one machine, Windows; the garbage of a rebuild stays in
+  memory until the query that asked for it ends (Django 1.2 GB for 0.3,
+  under the build's own peak of 1.4). REPORT.md and the index are not the
+  same from one build to the next, before as after: some of their lines
+  follow the order of a set.
 - **A Go generic method is no node.** [T-0127] (gitea, sample host, 2026-11-19,
   T-0031, T-0039) `tree-sitter-go` 0.25.0, the last on PyPI, knows neither
   `new(expr)` nor generic methods (`func (f *Flash) Error[T ...]`). Since
