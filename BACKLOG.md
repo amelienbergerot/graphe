@@ -630,6 +630,25 @@ Settled by tickets (2026-12-28):
   `extern`, 10311 reach theirs. Left: 4100 `X.M(a) = v;`, which the
   grammar reads as a declaration (`X.M` a type, `(a)` a pattern), so no call
   is seen; 1599 on a generic class, `X<int>.M(a)`.
+- **A C# send on a call's value goes by its name alone.** [T-0214] (efcore,
+  sample host, 2026-12-29) By a count on the tree and Roslyn's answers, 29763
+  chained sends (`x.F().M()`) that reach a method of the host are
+  `ambiguous`, 4635 of them an abstract or an interface's method, which has no
+  node. Nearly every `F` declares a class of the host (25800 sites); one that
+  returns its own type parameter is rare (100).
+  Settled by T-0214 (2026-12-29): the value has the type `F` declares, through
+  a `var`, an `await`, a cast. 8871 of the 29763 now reach it, 6722 sure and
+  2149 by name, under the 10000 asked: 12057 start at an untyped lambda's
+  parameter (`b => b.Property(..).HasColumnName(..)`), which the ticket left
+  out. With the other sends the same types settle, efcore's `ambiguous` go
+  from 182774 to 133044. By Roslyn, no sure link gained is wrong on efcore,
+  Newtonsoft.Json and protobuf, and 13 by name are, all on efcore.
+  Left, of those that have a node: the 12057, by the `Action<C>` of the method
+  the lambda is given to, as T-0215 does for Rust, the largest step yet; 4198
+  others, most an extension of an interface (`DbSet<T>` is an `IQueryable<T>`:
+  `Include`, `ToListAsync`), a value of a type parameter
+  (`Fixture.CreateContext()`), a method an interface inherits
+  (`IEntityType.FindNavigation`).
 
 Settled by tickets (2026-12-27):
 

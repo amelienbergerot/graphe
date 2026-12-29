@@ -11,7 +11,8 @@ may have one so named (LINQ's `Enumerable`): in the namespace of the file or one
 a `global using` or a project's `<Using Include>`, but where the file opens a library's inside its own; a nested class
 from its outer class, its heirs and a `using static`. Otherwise, and when several classes of the host are `X` or `X` has
 several `m` (copies of a class), the send is left to the name, but where the file sees one of them only (T-0213). Classes
-of one name in one namespace are in as many assemblies: the one of the file's folder is meant.
+of one name in one namespace are in as many assemblies: the one of the file's folder is meant, else, from a file in a
+project's folder, one in a project's too (T-0214).
 
 `x.M()`, `this.x.M()` and `x.y.M()` (T-0208) go to the `M` of the type of the last name, found as `this.M()`'s below,
 but an instance's, unless `x` is named as its type. `x` is what binds it nearest: a local or a parameter in scope
@@ -39,9 +40,15 @@ whose class has an `M` of other counts only, and a library's base; and a bare on
 nor a host's class opened by `using static`, when one of them has a library's base or the file opens a library's class
 so. A library's base is one whose name no class of the host has, in any namespace, nor a misread file's text.
 
-shortcut: a chained send (`x.F().M()`, `x[0].M()`), a cast, a property an interface inherits, a send over
-`generic.TEXT`, one only an extension method can answer are left to the name; to read what a method returns if a host's
-sends stay `ambiguous`.
+The value of a call, `x.F()`, `F()`, `C.F()`, has the type `F` declares (T-0214), so `x.F().G().M()`, `var y = x.F()` and
+`(await x.F()).M()` are read, `((C)x).M()` too. Overloads of one count are told by the arguments that show what they are,
+a lambda, a string, a number, a `typeof` (`Method.fits`); those left must return one type, but `Entry<T>(T a)` goes before
+`Entry(object a)`. An `M` no class of the type has is the host's one extension method for that type, or its nearest base,
+by name. Past an interface, an extension or a library's base, the type is no longer sure, nor is the link.
+shortcut: `x[0].M()`, `x as C`, a type parameter's value (`T F<T>()`, `Fixture.CreateContext()`), an untyped lambda's
+parameter (`b => b.F().M()`), a method or a property an interface inherits, an extension of an interface
+(`IQueryable<T>`), a path over `generic.TEXT` are left to the name; to type a lambda's parameter by the `Action<C>` it is
+given to if a host's sends stay `ambiguous`: 12000 of efcore's.
 shortcut: for `X.m()`, a class is known by its bare name, so the names of all its namesakes are seen, and a local is seen
 in its whole class: a send is left to the name too often; to scope them if a host's sends stay `ambiguous`.
 shortcut: a library's class opened by `using static` is taken to bring no property; to read it as an outside base if a
@@ -84,6 +91,8 @@ OBJECT = {"Equals": (1, 2), "ReferenceEquals": (2,), "GetHashCode": (0,), "GetTy
 HELD = {"member", *generic.USES}
 INTERFACE = re.compile(r"(?:.*\.)?I[A-Z]\w*")
 DECLARED = re.compile(r"\b(?:class|struct|record(?:\s+(?:class|struct))?)\s+(\w+)")
+# T-0214: by what an argument is, the parameters it is never given to (`generic._cs_arguments`, `_cs_kinds`)
+NEVER = {"=>": {'"', "0", "object", "Type"}, '"': {"=>", "0", "Type"}, "0": {"=>", '"', "Type"}, "Type": {"=>", '"', "0"}}
 LIBRARY = ""  # a class's base outside the host
 
 
@@ -107,9 +116,15 @@ class Method(NamedTuple):
     group: str | None  # its overloads' node
     arity: int | None
     words: frozenset[str]  # its modifiers, `I.` when it is an interface's (`void I.M()`), `generic._takes`
+    file: str
+    type: str  # `generic._cs_returned`
+    kinds: tuple[str, ...]  # `generic._cs_kinds`
 
-    def fits(self, count: int | None) -> bool:
-        """Whether it takes a call's count of arguments."""
+    def fits(self, count: int | None, labels: tuple[str, ...] | None) -> bool:
+        """Whether it takes a call's count of arguments, and those a call shows to be a lambda, a string.."""
+        if labels and count is not None and any(k in NEVER.get(a, ()) for a, k in zip(
+                labels[labels[0] == "<":], self.kinds, strict=False)):
+            return False
         if None in (self.arity, count):
             least, _, most = next((w for w in self.words if w[0].isdigit()), "0-").partition("-")
             return count is None or int(least) <= count <= int(most or count)
@@ -170,7 +185,7 @@ def resolve(project, files: list):
     aliases = {}  # by file (every one's: "") and name: the path a `using X = N.C;` names
     spaces_of, files_of = defaultdict(set), defaultdict(set)  # by class: its namespaces, its files
     own = defaultdict(list)  # by class and name: its methods
-    extending = defaultdict(list)  # by name: the extension methods
+    extending = defaultdict(list)  # by name: the extension methods, each with its class
     shown = set()  # the nested classes an heir of their outer one sees, not private
     # by class and name: its fields, properties, events (a delegate maybe) and primary constructor's parameters
     fields = defaultdict(lambda: defaultdict(list))
@@ -258,9 +273,11 @@ def resolve(project, files: list):
             elif not u.text.startswith(CLASSES):
                 body, words = held[u.owner] if u.owner.kind != "class" else None, words_of(u.text)
                 if "method_declaration" in words:
-                    own[cls, u.name].append(Method(body, body and groups.get(("method", u.owner.name)), u.arity, words))
+                    own[cls, u.name].append(Method(
+                        body, body and groups.get(("method", u.owner.name)), u.arity, words, rel, u.qualifier,
+                        u.labels))
                     if "this" in words:
-                        extending[u.name].append(own[cls, u.name][-1])
+                        extending[u.name].append((cls, own[cls, u.name][-1]))
                 if body and "static" in words:
                     static.add(tuple(u.owner.name.rsplit(".", 2)[-2:]))
         for (cls, _), u in firsts.items():
@@ -384,7 +401,16 @@ def resolve(project, files: list):
             of = closest or near or of
         if len({(c.name, *spaces_of[c]) for c in of}) == 1 < len(of):  # T-0213: one an assembly
             of = {c for c in of if any(f.rpartition("/")[0] == rel.rpartition("/")[0] for f in files_of[c])} or of
+            if compiled(rel):  # not a copy in no project: efcore's `DbContext` in its `eng/../fixtures` (T-0214)
+                of = {c for c in of if any(map(compiled, files_of[c]))} or of
         return path, of
+
+    projects = {p.relative_to(project.root).parent.as_posix() for p in project.files(".csproj")}
+
+    @functools.cache
+    def compiled(rel: str) -> bool:
+        """Whether a file is in a project's folder."""
+        return any(f in projects for f in [rel[:i] for i, c in enumerate(rel) if c == "/"] + ["."])
 
     @functools.cache
     def typed(rel: str, scope: Class, text: str) -> tuple[Class, bool] | None:
@@ -393,7 +419,8 @@ def resolve(project, files: list):
             return None
         head, sep, rest = re.fullmatch(r"(\w+)(::|\.|)(.*)", text).groups()
         if sep and (target := aliases.get((rel, head)) or aliases.get(("", head))):  # `using pb = N;`: `pb::C`, `pb.C`
-            m = TYPE.fullmatch(f"{target}.{rest}")
+            if not (m := TYPE.fullmatch(f"{target}.{rest}")):  # a tuple's, a generic one's
+                return None
         path, of = find(rel, scope, m[1], m[2], int(m[3] or 0))
         if not of or len(of) > 1 or m[1] not in (None, "global::"):
             return None
@@ -442,12 +469,12 @@ def resolve(project, files: list):
         """Whether a class's methods, or its base, may not all be told."""
         return cls in unsure or cls.kind == "interface" or not files_of[cls].isdisjoint(broken)
 
-    def member(cls: Class | None | bool | str, name: str, arity: int | None, around: tuple[Class, ...], static: bool = True,
-               given: bool = False):
+    @functools.cache
+    def member(cls: Class | None | bool | str, name: str, arity: int | None, labels: tuple[str, ...] | None,
+               around: tuple[Class, ...], static: bool = True):
         """What `name(..)` is, looked for in a class of the host then its bases, from a class in `around` (its own, then
         those that enclose it), a static one too or not: `(target, verdict)`, `external` when only `object`'s or a
-        library's base's suits the count, but no call's with type arguments (`given`), which passes over any that takes
-        none; None when none has the name, `LIBRARY` when a base outside the host may, False when it cannot be told."""
+        library's base's suits the count, but no call's with type arguments, which passes over any that takes none; None when none has the name, `LIBRARY` when a base outside the host may, False when it cannot be told."""
         found, rivals, heard, written, done = None, 0, False, False, set()
         while cls:
             if cls in done or unread(cls):
@@ -459,7 +486,7 @@ def resolve(project, files: list):
             here = [m for m in own.get((cls, name), ()) if not _explicit(m.words)
                     and accessible(cls, m.words, around) and (static or "static" not in m.words)]
             heard = heard or bool(here)
-            fits = [m for m in here if m.fits(arity)]
+            fits = [m for m in here if m.fits(arity, labels)]
             if found:  # an overload a base adds may be the one meant
                 rivals += sum("override" not in m.words for m in fits)
             elif written and fits or not fits and any("#if" in m.words for m in here):  # its count, by a branch
@@ -474,22 +501,50 @@ def resolve(project, files: list):
             cls = parent(cls)
         counts = [n for n in OBJECT.get(name, ()) if arity in (None, n)]  # `object` is every class's last base
         if not found:
-            if cls is not False and not given and (counts or heard and cls == LIBRARY):
+            if cls is not False and (labels or "")[:1] != ("<",) and (counts or heard and cls == LIBRARY):
                 return (), "external"
             return False if heard else cls
         rivals += len(counts)
         return False if rivals > 0 else ([found], "ours" if cls is None else "ours?")
 
-    def doubted(name: str, arity: int | None, found):
+    @functools.cache
+    def extended(name: str, arity: int | None, labels: tuple[str, ...] | None) -> list[tuple[Class, Method]]:
+        """The host's extension methods that take such a call, their first parameter the receiver."""
+        labels = labels and ("", *labels[labels[0] == "<":])
+        return [(c, m) for c, m in extending.get(name, ()) if m.fits(None if arity is None else arity + 1, labels)]
+
+    def extension(cls: Class, name: str, arity: int | None, labels: tuple[str, ...] | None) -> list[tuple[Class, Method]]:
+        """T-0214: those of the class, else of its nearest base."""
+        of, done = defaultdict(list), set()
+        for c, m in extended(name, arity, labels):
+            if on := typed(m.file, c, m.kinds[0]):
+                of[on[0]].append((c, m))
+        while of and cls and cls not in done:
+            if cls in of:
+                return of[cls]
+            done.add(cls)
+            cls = parent(cls)
+        return []
+
+    @functools.cache
+    def by_extension(cls: Class, name: str, arity: int | None, labels: tuple[str, ...] | None):
+        """`x.name(..)` by the one extension method of the host for the type of `x`, when it has no such method."""
+        if name not in extending or any(name in fields[c] or any(m.fits(arity, labels) for m in own.get((c, name), ()))
+                                        for c in ancestry(cls)):
+            return None
+        found = {m.id for _, m in extension(cls, name, arity, labels)}
+        return (list(found), "ours?") if len(found) == 1 and None not in found else None
+
+    def doubted(name: str, arity: int | None, labels: tuple[str, ...] | None, found):
         """What `x.name(..)` is (`member`), by name when an extension method of the host takes that count: C# takes it
         when no method of the class suits the arguments, whose types are not read. Whatever type it extends: to read it
         would leave sure one in ten of those links (T-0208)."""
-        count = None if arity is None else arity + 1
-        if found and any(m.fits(count) for m in extending.get(name, ())):
+        if found and extended(name, arity, labels):
             return (found[0], "ours?") if found[0] else None
         return found
 
-    def called(rel: str, around: tuple[Class | None, ...], on: str, name: str, arity: int | None, given: bool):
+    def called(rel: str, around: tuple[Class | None, ...], on: str, name: str, arity: int | None,
+               labels: tuple[str, ...] | None):
         """`base.M()`, `this.M()` and a bare `M()` (T-0205), `external` when nothing of the host can be it (T-0211)."""
         if None in around or not "A" <= name[0] <= "Z":
             return None
@@ -497,11 +552,11 @@ def resolve(project, files: list):
             start = parent(around[0]) if on == "base" else around[0]
             if not start and unread(around[0]):  # its base may be in what is not read
                 return None
-            found = member(start, name, arity, around, given=given) or None
-            return doubted(name, arity, found) if on == "this" else found
+            found = member(start, name, arity, labels, around) or None
+            return doubted(name, arity, labels, found) if on == "this" else found
         hidden = False  # whether a library's base may have it, before the classes farther out
         for cls in around:
-            if (found := member(cls, name, arity, around, given=given)) == LIBRARY:
+            if (found := member(cls, name, arity, labels, around)) == LIBRARY:
                 hidden = True
             elif found is not None:
                 return None if hidden else found or None
@@ -510,20 +565,92 @@ def resolve(project, files: list):
             return None if any(name in fields[c] or (c, name) in own for c in statics) else ((), "external")
         return None
 
+    @functools.cache
+    def returned(cls: Class | None | bool | str, step: generic.Step, around: tuple[Class, ...],
+                 static: bool) -> tuple[Class, bool, bool] | None | tuple[()]:
+        """T-0214: what a method of a class returns (`typed`, then whether it is sure), its own or its nearest base's of
+        that count; None when its overloads do not agree or one a library's base may add, () when no class has one."""
+        found, rivals, others, heard, told, done = None, 0, set(), False, True, set()
+        while cls:
+            if cls in done or cls in unsure or not files_of[cls].isdisjoint(broken):
+                return None
+            done.add(cls)
+            if not found and step.name in fields[cls]:
+                return None
+            here = [m for m in own.get((cls, step.name), ()) if not _explicit(m.words)
+                    and accessible(cls, m.words, around) and (static or "static" not in m.words)]
+            fits = [m for m in here if m.fits(step.arity, step.labels)]
+            if not fits and any("#if" in m.words for m in here):
+                return None
+            heard = heard or bool(here)
+            if not found:  # `Entry<T>(T a)`, not `Entry(object a)`
+                near = [m for m in fits if not any(n.kinds != m.kinds and len(n.kinds) == len(m.kinds) and all(
+                    a == b or (a, b) == ("T", "object") for a, b in zip(n.kinds, m.kinds, strict=True)) for n in fits)]
+                fits, told = near, len(near) == len(fits)
+            types = {typed(m.file, cls, m.type.partition(" ")[2] if step.awaited else m.type) for m in fits}
+            if found:
+                rivals += sum("override" not in m.words for m in fits)
+                others |= types
+            elif fits:
+                if len(types) > 1 or None in types:
+                    return None
+                found, rivals = types.pop(), -sum(bool(m.words & {"override", "new"}) for m in fits)
+            if cls.kind == "interface":  # its bases are not read
+                cls = False
+                break
+            cls = parent(cls)
+        if not found:
+            return () if cls is None and not heard else None
+        if rivals > 0 and others != {found}:
+            return None
+        return *found, told and cls is None and not extended(step.name, step.arity, step.labels)
+
+    @functools.cache
+    def valued(rel: str, around: tuple[Class, ...], accessor: str, value: generic.Value) -> tuple[Class, bool, bool] | None:
+        """The type of a value (`typed`), and whether it is sure."""
+        if not value.steps:
+            if not value.text:
+                return (on := typed(rel, around[0], value.bound)) and (*on, True)
+            return named_on(rel, around, accessor, value.bound, value.text)
+        before, step = value.steps[:-1], value.steps[-1]
+        if not before and not value.text and value.bound is None:  # a bare call
+            for cls in () if step.name in inside_of[rel, around[0].name] else around:
+                if (found := returned(cls, step, around, True)) != ():
+                    return found
+            return None
+        on, static = valued(rel, around, accessor, generic.Value(value.text, value.bound, before)), False
+        if on == () and not before and step.call:  # `C.F()`
+            on, static = typed(rel, around[0], value.text), True
+            on = on and (*on, True)
+        if not on or on[1] and on[0].kind in VALUES:
+            return None
+        found = returned(on[0], step, around, static) if step.call else field(on[0], step.name, around)
+        if step.call and not static and (found == () or on[0].kind == "interface" and not found):
+            types = {typed(m.file, c, m.type.partition(" ")[2] if step.awaited else m.type)
+                     for c, m in extension(on[0], step.name, step.arity, step.labels)}
+            found = (*types.pop(), False) if len(types) == 1 and None not in types else None
+        return found and (*found[:2], on[2] and (found[2] if step.call else True)) or None
+
     held_names = {"this", "base"}.union(*fields.values())
 
     @functools.cache
-    def hosted(text: str) -> bool:
+    def hosted(text: str | generic.Value) -> bool:
         """Whether a declaration's type may be a class of the host, or an alias: most are not."""
+        if isinstance(text, generic.Value):
+            return True
         m = TYPE.fullmatch(text)
         return m is not None and (m[2].rpartition(".")[2] in named or any(name == m[2] for _, name in aliases))
 
-    def sent(rel: str, around: tuple[Class | None, ...], accessor: str, bound: str | None, text: str, arity: int | None):
-        """`x.M()`, `this.x.M()` and `x.y.M()` (T-0208), by the type of the last name before `M`."""
-        if None in around or not SENT.fullmatch(text):
-            return None
-        (first, mark), *rest = STEP.findall(text)
-        if bound is not None:
+    def named_on(rel: str, around: tuple[Class, ...], accessor: str, bound: str | generic.Value | None,
+                 path: str) -> tuple[Class, bool, bool] | None | tuple[()]:
+        """The type of the last name of `x`, `this.x`, `x.y` (`typed`, but no `C?` one reads a member of by `?.`), and
+        whether it is sure."""
+        (first, mark), *rest = STEP.findall(f"{path}.")
+        sure = True
+        if isinstance(bound, generic.Value):
+            on = valued(rel, around, accessor, bound)
+            on, sure = on and on[:2], bool(on and on[2])
+        elif bound is not None:
             on = typed(rel, around[0], bound)
         elif first == "this":
             on = around[0], False
@@ -544,37 +671,61 @@ def resolve(project, files: list):
             if not on or on[1] and "?" not in mark and on[0].kind in VALUES:
                 return None
             on, mark = field(on[0], name, around), after
-        if not on or on[1] and "?" not in mark and on[0].kind in VALUES:
+        return on and (on[0], on[1] and "?" not in mark, sure)
+
+    def sent(rel: str, around: tuple[Class | None, ...], accessor: str, value: generic.Value, name: str,
+             arity: int | None, labels: tuple[str, ...] | None):
+        """`x.M()`, `this.x.M()`, `x.y.M()` (T-0208) and `x.F().M()` (T-0214), by the type of what is before `M`."""
+        on = None if None in around else valued(rel, around, accessor, value)
+        if not on or on[1] and on[0].kind in VALUES:
             return None
-        cls, name = on[0], text.rpartition(".")[2]
+        cls = on[0]
         if cls.kind != "interface":  # `C C { get; }`: `C.M()` may be static
-            return doubted(name, arity, member(
-                cls, name, arity, around, not rest and first == cls.name.rpartition(".")[2]) or None)
-        fits = [m for m in own.get((cls, name), ()) if m.fits(arity) and not _explicit(m.words)]
+            named = not value.steps and value.text.rstrip("?!") == cls.name.rpartition(".")[2]
+            found = member(cls, name, arity, labels, around, named)
+            if not found:
+                return by_extension(cls, name, arity, labels)
+            found = doubted(name, arity, labels, found)
+            return found if on[2] or not found else (found[0], "ours?") if found[0] else None
+        fits = [m for m in own.get((cls, name), ()) if m.fits(arity, labels) and not _explicit(m.words)]
+        if not fits:
+            return by_extension(cls, name, arity, labels)
         return ([fits[0].id], "ours?") if len(fits) == 1 and fits[0].id else None
 
+    methodical = {name for _, name in own}.union(OBJECT)
     several = {rel for (rel, _), places in placed.items() if len(places) > 1}  # where a class's name is not enough
 
     def settle(rel: str, use: generic.Use):
         if rel in broken or use.kind not in ("call", "send") or use.bound == "" and not use.text[0].isupper():
             return None  # the last: a local of no written type
+        if (use.on or "(" in use.text) and (use.on is None or use.name not in methodical):
+            return None  # a chain not read, or to no method of the host's
+        if use.on:
+            return chained(rel, _class(use.owner), use.line if rel in several else 0, use.on, use.name, use.arity,
+                           use.labels, use.owner.name if use.on.text.startswith(("value", "field")) else "")
         return settled(rel, _class(use.owner), use.line if rel in several else 0, use.text, use.name, use.arity,
-                       use.bound, use.kind == "call", use.labels is not None, use.qualifier,
+                       use.bound, use.kind == "call", use.labels, use.qualifier,
                        use.owner.name if use.text.startswith(("value", "field")) else "")
 
     @functools.cache
-    def settled(rel: str, whole: str, line: int, text: str, method: str, arity: int | None, bound: str | None,
-                bare: bool, given: bool, qualifier: str | None, accessor: str):
+    def chained(rel: str, whole: str, line: int, on: generic.Value, method: str, arity: int | None,
+                labels: tuple[str, ...] | None, accessor: str):
+        return sent(rel, enclosing(rel, whole, line), accessor, on, method, arity, labels)
+
+    @functools.cache
+    def settled(rel: str, whole: str, line: int, text: str, method: str, arity: int | None,
+                bound: str | generic.Value | None, bare: bool, labels: tuple[str, ...] | None, qualifier: str | None, accessor: str):
         """What settles a use, of what tells it from another only: a class repeats its own."""
         if bare or text.startswith(("base.", "this.")) and text[5:] == method[:generic.TEXT - 5]:
             return None if bare and method in inside_of[rel, whole] else called(
-                rel, enclosing(rel, whole, line), "" if bare else text[:4], method, arity, given)
+                rel, enclosing(rel, whole, line), "" if bare else text[:4], method, arity, labels)
         if qualifier:
             return None
         name = text.partition(".")[0]
         if (hosted(bound) if bound is not None else (first := name.rstrip("?!")) in held_names or first in named) \
-                and len(text) < generic.TEXT \
-                and (found := sent(rel, enclosing(rel, whole, line), accessor, bound, text, arity)):
+                and method in methodical and len(text) < generic.TEXT and SENT.fullmatch(text) and (found := sent(
+                    rel, enclosing(rel, whole, line), accessor, generic.Value(text.rpartition(".")[0], bound), method,
+                    arity, labels)):
             return found
         if not (name.isidentifier() and name[0].isupper()) or text != f"{name}.{method}"[:generic.TEXT]:
             return None
@@ -596,6 +747,6 @@ def resolve(project, files: list):
         _, of = find(rel, around[0] if around else None, None, name, 0)
         if None in around or not of or len(of) > 1:
             return None
-        return member(of.pop(), method, arity, around, given=given) or None
+        return member(of.pop(), method, arity, labels, around) or None
 
     return settle

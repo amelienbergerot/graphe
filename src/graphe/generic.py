@@ -126,6 +126,11 @@ class Definition(NamedTuple):
 TEXT = 60  # a call's or a send's text is cut there (the Java reader finds a send's receiver by it, T-0181)
 
 
+STEPS = 50  # T-0214: a longer chain (a generated file's) is not read
+CS_VARS = 10  # nor a `var` of a `var`'s value, so many times
+CS_PATH = re.compile(r"(?:\w+[?!]*\.)*\w+[?!]*")
+
+
 class Use(NamedTuple):
     kind: str  # call, send, reference; dispatches: from an action without a body (owner) to the next one (name)
     name: str  # the bare name used
@@ -136,8 +141,26 @@ class Use(NamedTuple):
     heir: str | None = None  # a base list's: the class that inherits the name (`C` for `class C extends B`, T-0081)
     arity: int | None = None  # a call's or a send's arguments' count, None when unread (T-0157); a C# base's types'
     labels: tuple[str, ...] | None = None  # a Swift send's arguments': "_" without one, "{" a trailing closure (T-0206);
-    # `<` alone for a C# call with type arguments, `M<int>(..)` (T-0211)
-    bound: str | None = None  # `_cs_type` of the C# local or parameter a send starts with, None when it is none (T-0208)
+    # `_cs_arguments` of a C# call, `_cs_kinds` of a C# method's `header` (T-0214)
+    # what binds the C# local or parameter a send starts with, None when it is none (T-0208): its `_cs_type`, or the
+    # value a `var` is given (T-0214)
+    bound: str | Value | None = None
+    on: Value | None = None  # what a C# send is on, when that is no path of names: `x.F()` for `x.F().M()` (T-0214)
+
+
+class Value(NamedTuple):
+    """T-0214: a C# value by what it is read from, `x.y` in `x.y.F(1)?.p.G()`, then a step for each `.F(..)` and `.p`."""
+    text: str  # `x`, `this.x.y`, `C`; "" for a bare call's, or when `bound` is its type: `new C()`, `(C)x`
+    bound: str | Value | None  # of the first name of `text`, as a use's
+    steps: tuple[Step, ...] = ()
+
+
+class Step(NamedTuple):
+    name: str
+    call: bool
+    arity: int | None = None  # and `labels`, as a use's
+    labels: tuple[str, ...] | None = None
+    awaited: bool = False
 
 
 DEFINITIONS = ("function", "method", "class", "action", "abstract")
@@ -277,6 +300,11 @@ def _cs_type(node: tree_sitter.Node) -> str:
     if found is not None and found.type == "implicit_type" and built:
         value = [c for c in node.named_children if c.type != "comment"][-1]
         found = value.child_by_field_name("type") if value.type == "object_creation_expression" else None
+    return _cs_named(found)
+
+
+def _cs_named(found: tree_sitter.Node | None) -> str:
+    """`_cs_type` of a type's node."""
     optional = ""
     while found is not None and found.type in ("nullable_type", "ref_type", "scoped_type"):
         optional = optional or "?" * (found.type == "nullable_type")
@@ -288,6 +316,67 @@ def _cs_type(node: tree_sitter.Node) -> str:
     end = name.named_children[0].end_byte if rank else found.end_byte
     path = re.sub(r"\s+", "", found.text[:end - found.start_byte].decode("utf-8", "replace"))
     return "" if "<" in path else path + rank + optional
+
+
+CS_ARGUMENTS = {"lambda_expression": "=>", "anonymous_method_expression": "=>", "string_literal": '"',
+                "verbatim_string_literal": '"', "raw_string_literal": '"', "interpolated_string_expression": '"',
+                "integer_literal": "0", "real_literal": "0", "boolean_literal": "0", "character_literal": "0",
+                "typeof_expression": "Type"}
+CS_PARAMETERS = {"Expression": "=>", "Func": "=>", "Action": "=>", "Predicate": "=>", "string": '"', "String": '"',
+                 "object": "object", "Type": "Type"}
+
+
+def _cs_arguments(call: tree_sitter.Node, given: bool) -> tuple[int, tuple[str, ...] | None]:
+    """T-0214: what tells the overload a C# call is of: its arguments' count, then `<` when it has type arguments,
+    `M<int>(..)` (T-0211), and what each argument is, `=>` a lambda, `"` a string, `0` a number or a boolean, `Type` a
+    `typeof(..)`, "" any other; None when there is nothing to tell."""
+    kinds, known = [], False
+    for a in call.child_by_field_name("arguments").named_children:
+        if (kind := a.type) != "argument":
+            if not kind.startswith(("comment", "preproc")):  # misread
+                kinds.append("")
+            continue
+        parts = a.children
+        kinds.append(CS_ARGUMENTS.get(parts[-1].type, "") if parts else "")
+        known = known or kinds[-1] != ""
+    if known and any(a.child_by_field_name("name") is not None for a in call.child_by_field_name("arguments").named_children):
+        known = False
+    return len(kinds), ("<",) * given + tuple(kinds) * known or None
+
+
+def _cs_own(method: tree_sitter.Node) -> set[str]:
+    """The names of a C# method's type parameters."""
+    own = method.child_by_field_name("type_parameters")
+    return {p.child_by_field_name("name").text.decode("utf-8", "replace") for p in own.named_children
+            if p.type == "type_parameter"} if own is not None else set()
+
+
+def _cs_kinds(method: tree_sitter.Node) -> tuple[str, ...]:
+    """T-0214: what each parameter of a C# method takes, as `_cs_arguments` says it, `object` and `T`, a type parameter of
+    its own, too, "" for any other type; an extension's receiver by its `_cs_type`."""
+    found, kinds, own = method.child_by_field_name("parameters"), [], _cs_own(method)
+    for p in found.named_children if found is not None else ():
+        if p.type == "parameter":
+            of = p.child_by_field_name("type")
+            if not kinds and any(c.text == b"this" for c in p.children):
+                kinds.append(_cs_named(of))
+                continue
+            while of is not None and of.type == "nullable_type":
+                of = of.child_by_field_name("type")
+            name = "" if of is None else (of.named_children[0] if of.type == "generic_name" else of).text.decode(
+                "utf-8", "replace").rpartition(".")[2]
+            kinds.append("T" if name in own else CS_PARAMETERS.get(name, "0" if of is not None and of.type == "predefined_type" else ""))
+    return tuple(kinds)
+
+
+def _cs_returned(method: tree_sitter.Node) -> str:
+    """T-0214: `_cs_type` of what a C# method returns, after a `Task<C>`'s own that of its `C`: "Task`1 C"; "" for a type
+    parameter of its own."""
+    found = method.child_by_field_name("returns")
+    typed = _cs_named(found)
+    if re.fullmatch(r"(?:[\w.]*\.)?(?:Value)?Task`1", typed):
+        typed += f" {_cs_named(found.named_children[-1].named_children[0])}" if found.type == "generic_name" else ""
+    return "" if re.split(r"[ ?]", typed.rstrip("?"))[-1] in _cs_own(method) else typed
 
 
 USES = ("call", "send", "reference")
@@ -1125,10 +1214,17 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
     met: dict[str, list[tuple[int, tree_sitter.Node]]] = defaultdict(list)
     branches = language.name == "csharp" and IF.search(original)
 
-    def nearest(name: str, start: int) -> str | None:
-        """The type of the C# name so declared nearest, None when no local, parameter or type parameter is."""
+    def nearest(name: str, start: int) -> str | Value | None:
+        """What binds the C# name so declared nearest, None when no local, parameter or type parameter is."""
         for at, node in met.pop(name, ()):
             typed = written(node, at)
+            if not typed and node.type == "variable_declarator" and len(node.named_children) > 1 \
+                    and node.parent.child_by_field_name("type").type == "implicit_type":
+                typed = value([c for c in node.named_children if c.type != "comment"][-1]) or ""
+                deep = typed
+                for _ in range(CS_VARS):
+                    deep = deep.bound if isinstance(deep, Value) else None
+                typed = "" if isinstance(deep, Value) else typed
             up = _cs_scope(node)
             if nearest(name, at) not in (None, typed) and bound[name][-1][0] == up.end_byte:
                 typed = ""  # in each branch of an `#if`, two types
@@ -1141,6 +1237,52 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
         """`_cs_type`, but "" for a type parameter."""
         typed = _cs_type(node)
         return "" if typed and nearest("<" + re.match(r"\w*", typed)[0], start) is not None else typed
+
+    def value(node: tree_sitter.Node) -> Value | None:
+        """T-0214: a C# expression's, None when it is no call's, no path's, no `new C()`'s nor a `(C)x`'s."""
+        steps, awaited = [], False
+        while len(steps) < STEPS:
+            kind = node.type
+            if kind in ("parenthesized_expression", "await_expression") or kind == "postfix_unary_expression" \
+                    and node.children[-1].type == "!":
+                awaited = awaited or kind == "await_expression"
+                node = next((c for c in node.named_children if c.type != "comment"), None)
+                if node is None:
+                    return None
+                continue
+            if kind in ("cast_expression", "object_creation_expression"):
+                typed = "" if awaited else written(node, node.start_byte)
+                return Value("", typed, tuple(reversed(steps))) if typed else None
+            call = kind == "invocation_expression"
+            of = node.child_by_field_name("function") if call else node
+            text = "" if call or of.end_byte - of.start_byte > TEXT else re.sub(r"\s+", "", of.text.decode("utf-8", "replace"))
+            if CS_PATH.fullmatch(text) and of.type in (
+                    "identifier", "this", "base", "member_access_expression", "conditional_access_expression"):
+                first = None if awaited else nearest(re.match(r"\w+", text)[0], of.start_byte)
+                return None if awaited or first == "" else Value(text, first, tuple(reversed(steps)))
+            on = of.child_by_field_name("expression") or of.child_by_field_name("condition")
+            named = of if on is None else of.child_by_field_name("name") or of.named_children[-1].child_by_field_name("name")
+            if named is None or named.type not in ("identifier", "generic_name") or on is None and not call:
+                return None
+            generics = named.type == "generic_name"
+            name = (named.named_children[0] if generics else named).text.decode("utf-8", "replace")
+            if awaited and name == "ConfigureAwait" and call and on is not None:  # of the same value
+                node = on
+                continue
+            steps.append(Step(name, call, *(None, None) if not call or branches and _branched(node, original) else
+                              _cs_arguments(node, generics), awaited))
+            node, awaited = on, False
+            if on is None:
+                return Value("", None, tuple(reversed(steps)))
+        return None
+
+    def bindings(node: tree_sitter.Node, used: str, start: int) -> tuple[str | Value | None, Value | None]:
+        """`Use.bound` and `Use.on` of a C# send, of its text."""
+        if CS_PATH.fullmatch(used):
+            return nearest(used.partition(".")[0].rstrip("?!"), start) if met or bound else None, None
+        of = node.child_by_field_name("function")
+        on = of.child_by_field_name("expression") or of.child_by_field_name("condition")
+        return None, on and value(on)
 
     for start, end, role, name_node, receiver, node, qualifier, extension, base, local, (delta, rows), suite, foreign \
             in sorted(found.values(), key=lambda f: (f[0], -f[1], f[2] in USES)):
@@ -1193,8 +1335,12 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
                 arity = stack[-1][1].arity if stack and stack[-1][1].kind == "overload" else _parameters(whole)
                 if arity is None and whole.type == "method_declaration":
                     parts.append(_takes(whole))
+                returned = _cs_returned(whole) if whole.type == "method_declaration" else ""
+                if returned and nearest("<" + re.match(r"\w*", returned)[0], start) is not None:
+                    returned = ""
                 uses.append(Use(role, name, line, stack[-1][1] if stack else None, " ".join([whole.type, *parts]),
-                                arity=arity))
+                                returned, arity=arity,
+                                labels=_cs_kinds(whole) if whole.type == "method_declaration" else None))
                 continue
             rest = source[name_node.end_byte:end].decode("utf-8", "replace")
             alias = re.search(r"\bas\s+(\w+)", rest)
@@ -1212,15 +1358,17 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
             heir = (receiver.text.decode("utf-8", "replace") if receiver is not None else
                     owner.name if owner and owner.kind == "class" else None) if base else None
             used = re.sub(r"\s+", "", used)  # a reference's whole path, which T-0140 reads (`a.b.C`), else 60 characters
+            if role == "reference":
+                arity, labels = _type_arguments(name_node) if base else None, None
+            elif language.name == "csharp":
+                arity, labels = _cs_arguments(node, original[name_node.end_byte:name_node.end_byte + 1] == b"<")
+                arity = None if branches and _branched(node, original) else arity
+            else:
+                arity, labels = _arguments(node), _labels(node) if role == "send" and language.name == "swift" else None
             uses.append(Use(role, name, line, owner, used if role == "reference" else used[:TEXT],
-                            last[1] if last else None, heir, None if branches and role != "reference" and
-                            _branched(node, original) else _arguments(node) if role != "reference" else
-                            _type_arguments(name_node) if base else None,
-                            _labels(node) if role == "send" and language.name == "swift" else ("<",) if
-                            language.name == "csharp" and role != "reference" and
-                            original[name_node.end_byte:name_node.end_byte + 1] == b"<" else None,
-                            nearest(used.partition(".")[0].rstrip("?!"), start) if (met or bound) and role == "send" else
-                            None))
+                            last[1] if last else None, heir, arity, labels,
+                            *(bindings(node, used, start) if language.name == "csharp"
+                              and role == "send" else ())))
             continue
         if role == "action" and stack:
             continue  # a function's own `switch`, or one nested in an action: no entry point's, its calls stay there
