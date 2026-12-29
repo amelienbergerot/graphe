@@ -1013,6 +1013,79 @@ def test_a_rust_crate_without_a_cargo_toml_has_its_root_where_its_modules_are_be
         "rust/b.rs": "use crate::A;\nfn go(x: A) { x.f(); }\n"}))
     assert ("rust_b_rs_go", "rust_a_rs_a_f", "EXTRACTED") in {(e["source"], e["target"], e["confidence"]) for e in rust["links"]}
 
+GIVEN = VALUES + """\
+pub struct G<T>(T);
+impl<T> G<T> {
+    pub fn imp(&self, f: impl FnOnce(&mut A)) {}
+    pub fn own<F: FnMut(&T, B) -> u8>(&self, n: u8, f: F) {}
+    pub fn wher<F>(&self, f: F) where F: for<'a> Fn(&'a B) + Send {}
+    pub fn dynamic(&self, f: &dyn Fn(A), g: fn(B)) {}
+    pub fn pair(&self, f: impl Fn((A, Option<B>))) {}
+    pub fn me(&self, f: impl Fn(&Self)) {}
+    pub fn turbo<R>(&self, f: impl Fn(R)) {}
+    pub fn any<F>(&self, f: F) {}
+    pub fn f(&self) {}
+}
+impl<F: Fn(A)> H<F> { pub fn new(f: F) {} }
+pub struct H<F>(F);
+fn free(f: impl Fn(B)) {}
+pub trait Data { type Item<'w>; type Ro: Data; }
+impl<T> Data for &T { type Item<'w> = &'w T; type Ro = Self; }
+impl<T> Data for &mut T { type Item<'w> = W<T>; type Ro = &'static T; }
+impl<T: Data> Data for Option<T> { type Item<'w> = Option<T::Item<'w>>; type Ro = Option<T::Ro>; }
+macro_rules! tuple { ($($name: ident),*) => {
+    unsafe impl<$($name: Data),*> Data for ($($name,)*) { type Item<'w> = ($($name::Item<'w>,)*); type Ro = ($($name::Ro,)*); }
+} }
+all_tuples!(tuple, 0, 15, F);
+pub struct Q<D>(D);
+pub trait Sub: Data {}
+impl<D: Sub> IntoIterator for Q<D> { type Item = D::Item<'static>; type IntoIter = It<D>; }
+impl<'w, D: Data> IntoIterator for &'w Q<D> { type Item = <D::Ro as Data>::Item<'w>; type IntoIter = It<D::Ro>; }
+impl<'w, D: Sub> IntoIterator for &'w mut Q<D> { type Item = D::Item<'w>; type IntoIter = It<D>; }
+impl<D: Data> Q<D> { pub fn iter(&self) -> It<D::Ro> { todo!() } }
+pub struct It<D>(D);
+impl<D: Data> Iterator for It<D> { type Item = D::Item<'static>; }
+pub struct Bag; impl IntoIterator for &Bag { type Item = A; } impl IntoIterator for &mut Bag { type Item = B; }
+"""
+GIVEN_CASES = {
+    "impl": ("A", "fn go(g: G<A>) { g.imp(|x| { x.f(); }); }"),
+    "a bound, another argument, the type's parameter": ("A B", "fn go(g: G<A>) { g.own(1, |x, y| { x.f();\ny.f(); }); }"),
+    "where": ("B", "fn go(g: G<A>) { g.wher(move |x| x.f()); }"),
+    "dyn and fn": ("A B", "fn go(g: G<A>) { g.dynamic(|x| x.f(),\n|y| y.f()); }"),
+    "the type's own bound": ("A", "fn go() { H::new(|x| x.f()); }"),
+    "a function, a path to a method": ("B A", "fn go(g: G<A>) { free(|x| x.f());\nG::imp(&g, |x| x.f()); }"),
+    "a pattern": ("A B", "fn go(g: G<A>) { g.pair(|(x, y)| { x.f();\nif let Some(y) = y { y.f(); } }); }"),
+    "a name not wanted": ("B", "fn go(g: G<A>) { g.own(1, |_, y| y.f()); }"),
+    "nested": ("B A", "fn go(g: G<A>) { g.imp(|x| g.wher(|y| { y.f();\nx.f(); })); }"),
+    "an outer name hidden": ("- A", "fn go(g: G<A>, x: A) { g.any(|x| x.f());\nx.f(); }"),
+    "Self": ("G", "fn go(g: G<A>) { g.me(|x| x.f()); }"),
+    "a turbofish": ("B -", "fn go(g: G<A>) { g.turbo::<B>(|x| x.f());\ng.turbo(|x| x.f()); }"),
+    "a type written": ("B", "fn go(g: G<A>) { g.any(|x: B| x.f()); }"),
+    "an option": ("A A A", "fn go(o: Option<A>, d: u8) { o.map(|x| x.f());\no.as_ref().is_some_and(|x| x.f());\no.map_or(d, |x| x.f()); }"),
+    "an option's other": ("- -", "fn go(o: Result<A, B>) { o.map_err(|x| x.f());\no.map_or_else(|x| x.f(), |y| 1); }"),
+    "for, by reference": ("A B", "fn go(q: Q<(&A, &mut B)>) { for (x, y) in &q { x.f();\ny.f(); } }"),
+    "for, by a mutable one": ("A B", "fn go(mut q: Q<(&A, &mut B)>) { for (x, mut y) in &mut q { x.f();\ny.f(); } }"),
+    "for, by value": ("B A", "fn go(q: Q<&B>, i: It<&A>) { for x in q { x.f(); }\nfor x in i { x.f(); } }"),
+    "for, by the reference it is": ("A B -", "fn go(b: Bag, c: &Bag) { for x in &b { x.f(); }\nfor x in &mut b { x.f(); }\n"
+                                          "for x in c { x.f(); } }"),
+    "for, an option in a tuple": ("A", "fn go(q: Q<(Option<&A>, &B)>) { for (x, _) in &q { if let Some(x) = x { x.f(); } } }"),
+    "for hides an outer name": ("- A", "fn go(x: A, u: Unknown) { for x in u { x.f(); }\nx.f(); }"),
+    "an iterator's": ("A B A", "fn go(q: Q<(&A, &B)>, r: Q<&A>) { for (i, (x, y)) in q.iter().skip(1).enumerate() { x.f();\n"
+                               "y.f(); }\nq.iter().filter(|(x, _)| x.f()); }"),
+    "an iterator's one": ("A B", "fn go(q: Q<&A>, r: Q<&B>) { q.iter().next().unwrap().f();\n"
+                                 "for (x, y) in q.iter().zip(&r) { y.f(); } }"),
+}
+
+
+@pytest.mark.parametrize("name", GIVEN_CASES)
+def test_a_rust_closure_s_parameter_and_a_for_s_name_are_typed_by_what_gives_them(tmp_path: Path, name: str):
+    """T-0215 (bevy's `.with_children(|parent| ..)`, `for (a, mut b) in &query`): a closure's parameter is what the bound
+    of the function it is given to says, a `for`'s name the `Item` of what it goes over; unknown, it hides an outer one."""
+    expected, code = GIVEN_CASES[name]
+    rust = READERS["rust"](Project(tmp_path, {
+        "Cargo.toml": CARGO.format(name="a", dependencies=""), "src/lib.rs": GIVEN + code}))
+    assert sent_to(rust, GIVEN.count("\n")) == expected.split()
+
 
 def test_a_rust_static_of_an_outside_type_that_holds_a_hosts_is_left_to_the_name(tmp_path: Path):
     """T-0212 (tokio's `static EXECUTOR: Lazy<ThreadPool>`): once_cell's `Lazy<A>` may deref to `A`, no `Vec<A>`."""

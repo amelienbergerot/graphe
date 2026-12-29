@@ -675,6 +675,17 @@ Settled by tickets (2026-12-27):
   most are on a function's own type parameter, or on a type or an `impl` a
   macro writes. Left too: `impl Tr for A<u8>`, not told from `A<u16>`'s, and
   the `T` of `impl<T> Tr<T> for A`.
+  T-0215 (2026-12-29) types a closure's parameter by the bound of the function
+  it is given to, a `for`'s names by the `Item` of the host's `impl`: 1707 of
+  bevy's 15709 `ambiguous` calls are settled, 1553 on a host's method and 154
+  `external`, and as many again that were a common name's or a guess. By the
+  count before it, 541 hung on the tuple of a `Query<(..)>`, some 500 on a
+  host's function, some 200 on an `Option`'s method. Left, about 830 on a
+  closure: 540 a send on a value of unknown type (`xs.iter().map(|x| ..)`), 65
+  one of a type outside the host, 60 a closure in a field, 50 a bound that
+  names a type parameter or no type; and 760 on a `for`: 530 over a value of
+  unknown type, 170 over a `Vec`, a slice or an array. The item of these three
+  is the next step, if a host's `callers` miss it.
 
 - **A C# `C.M()` on a class of the host goes by `M` alone.** [T-0201] (T-0197's
   measure, 2026-12-27) Taking `C` as the class, as Java's and Rust's sends do
