@@ -623,6 +623,32 @@ Settled by tickets (2026-12-27):
   (bevy_platform's `RwLockReadGuard`), a field reached through `Deref`, an
   alias's own parameter.
 
+- **A Rust send on a pattern's name, or on the value of a call that returns its
+  type parameter, goes by its name alone.** [T-0212] (2026-12-28, bevy) 20390
+  calls are `ambiguous`. Settled by T-0212 (2026-12-28): the names of a pattern
+  are typed by the value it is matched to, a type parameter by the turbofish or
+  the receiver's type; read too are `Self::Output`, a constant, a variant, a
+  derived `default()`, a field through `Deref`, an alias's parameter. 3801 of
+  them reach a host's method, 806 are `external`; 15783 are left. By the
+  innermost expression whose type is unknown: 2200 a value of a type outside the
+  host (its method's return type is not known, or the host gives such a type a
+  method of the name), 2170 a path and no send (`Srgba::from`, several `impl`s),
+  1640 a closure's untyped parameter (`|parent| ..`, told by the bound
+  `FnOnce(&mut X)` of the function it is given to), 1350 a `for`'s names, 1180 a
+  function sent a method (`system.run_if(..)`), 840 a known type that may have
+  the method unseen (`QueryIter.count`, an `Iterator`'s), 705 a return type
+  unread (`F::Mut<'_>` of `world.entity_mut(e)`, told by the argument's type),
+  590 an `Option` of an unknown, 525 an operator, 470 a field of the type of a
+  type parameter, 440 a written type unresolved (152 an alias of an associated
+  type, `SystemParamItem`), 370 a call of a path unread (`<T as Tr>::f()`, or
+  `World::new()` under a block's glob), 370 a path unresolved (133
+  `DefaultPlugins`, which a macro writes), 255 a type parameter in scope, 245 a
+  type of no form read, 235 an index, 230 `self` in a trait, 220 a method unseen
+  on a known type, 170 the value of an `if` or a `match`; the rest, under 210
+  each, about 1550. protobuf's Rust gains 9 pairs and loses 12 right ones,
+  settled by luck until then: `Mut<'_, T>` is `<T as MutProtoObject>::Mut<'_>`,
+  unread, and the `type Mut = ..;` of an `impl` was taken for the module's.
+
 - **A C# `C.M()` on a class of the host goes by `M` alone.** [T-0201] (T-0197's
   measure, 2026-12-27) Taking `C` as the class, as Java's and Rust's sends do
   (T-0080), gains 5060 `calls` more on efcore, 3338 on Newtonsoft.Json, 1697 on
