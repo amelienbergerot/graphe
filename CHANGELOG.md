@@ -6,6 +6,8 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
+A C# `extern` method is a node and its calls reach it (T-0213): `DataUnsafeAccessors.Blob(x)` in efcore's generated models, which went to another method named `Blob`. A send on a class that has namesakes in the host goes to the one its file sees, by the namespace, then by the folder when they share one. On efcore, 1812 nodes and 9327 `calls` gained, 4749 lost, all wrong before; protobuf gains 38, Newtonsoft.Json 7, none lost.
+
 A build takes less time once its readers are done (T-0217), with the same graph: efcore's 29.4 -> 22.4 s, Django's 26.8 -> 22.4 s, protobuf's 20.7 -> 14.4 s, bevy's 12.9 -> 10.3 s, gitea's 7.2 -> 5.5 s.
 
 A build on Windows no longer stops when a file it replaces is open elsewhere for a moment, by an editor, an antivirus or graphe's own hook (T-0210): it tries again for 2.5 s, and when the file stays refused it fails as before but leaves no temporary file in `graphe/`.

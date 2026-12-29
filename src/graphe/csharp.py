@@ -10,7 +10,8 @@ are out of place (top-level statements are such too). A host's class is `X` only
 may have one so named (LINQ's `Enumerable`): in the namespace of the file or one around it, or one opened by a `using`,
 a `global using` or a project's `<Using Include>`, but where the file opens a library's inside its own; a nested class
 from its outer class, its heirs and a `using static`. Otherwise, and when several classes of the host are `X` or `X` has
-several `m` (copies of a class), the send is left to the name.
+several `m` (copies of a class), the send is left to the name, but where the file sees one of them only (T-0213). Classes
+of one name in one namespace are in as many assemblies: the one of the file's folder is meant.
 
 `x.M()`, `this.x.M()` and `x.y.M()` (T-0208) go to the `M` of the type of the last name, found as `this.M()`'s below,
 but an instance's, unless `x` is named as its type. `x` is what binds it nearest: a local or a parameter in scope
@@ -381,6 +382,8 @@ def resolve(project, files: list):
                         reached(rel, {n}) for n in spaces_of[c])) for c in of)):
                 return path, None  # a file of several namespaces does not say which one a class is in
             of = closest or near or of
+        if len({(c.name, *spaces_of[c]) for c in of}) == 1 < len(of):  # T-0213: one an assembly
+            of = {c for c in of if any(f.rpartition("/")[0] == rel.rpartition("/")[0] for f in files_of[c])} or of
         return path, of
 
     @functools.cache
@@ -587,7 +590,12 @@ def resolve(project, files: list):
         if not any(any(whole in v for v in views) if "." in whole else reached(rel, homes[name])
                    for _, whole in paths[name]):
             return None
-        target = inherited(name, method)
-        return ([target], "ours?") if target else None
+        if target := inherited(name, method):
+            return [target], "ours?"
+        around = enclosing(rel, whole, line)
+        _, of = find(rel, around[0] if around else None, None, name, 0)
+        if None in around or not of or len(of) > 1:
+            return None
+        return member(of.pop(), method, arity, around, given=given) or None
 
     return settle

@@ -446,7 +446,7 @@ JAVA = Language("java", {".java": (tree_sitter.Language(tree_sitter_java.languag
 
 # C# (T-0035): the upstream `tags.scm` captures only `x.M()`, the bare `F()` is ours. A type is named by its last name,
 # bare, generic, qualified or behind the `pb::` alias of generated code. A method without a body (abstract, an
-# interface's) is not captured, where Java's is `@abstract` (T-0081), and a constructor is the method `C.C`. A property is the method `C.P` (T-0041), so the
+# interface's) is not captured, where Java's is `@abstract` (T-0081), but an `extern` one is (T-0213), and a constructor is the method `C.C`. A property is the method `C.P` (T-0041), so the
 # calls of its `get`, `set` and `=> expr` are its own; read without a call, it has no caller but as a delegate invoked
 # (`codec.ValueWriter(..)`, 14 on protobuf), and an auto-property (`{ get; set; }`) is a node all the same. An
 # interface's or abstract property is written alike but has no body, as a signature: not captured (8 on protobuf).
@@ -466,6 +466,7 @@ CSHARP_QUERY = f"""
  (enum_declaration name: (identifier) @name)
  (record_declaration name: (identifier) @name)] @class
 (method_declaration name: (identifier) @name body: (_)) @method
+(method_declaration (modifier "extern") name: (identifier) @name !body) @method
 (constructor_declaration name: (identifier) @name) @method
 ([(class_declaration body: (declaration_list (property_declaration name: (identifier) @name) @method))
   (struct_declaration body: (declaration_list (property_declaration name: (identifier) @name) @method))

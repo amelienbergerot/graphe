@@ -2354,6 +2354,25 @@ public class Gen<T> { public void M() { } public T Item { get; } }
 """
 
 
+def test_a_csharp_extern_method_is_a_node_and_its_calls_reach_the_class_their_file_sees(tmp_path: Path):
+    """T-0213: efcore's generated `DataUnsafeAccessors`, one per model, in one namespace: a send goes to its folder's, and
+    from another folder, where nothing tells them apart, stays with the name. An abstract method is no node, as before."""
+    access = "namespace T;\nstatic class Access { public static extern ref int Id(int x); static void Own() { Id(1); } }\n"
+    use = "namespace T;\nclass Use { void A() { Access.Id(1); } }\n"
+    contribution = READERS["csharp"](Project(tmp_path, {
+        "a/Access.cs": access, "a/Use.cs": use, "b/Access.cs": access, "b/Use.cs": use, "c/Use.cs": use,
+        "o/Access.cs": 'namespace O;\nstatic class Access { [DllImport("k")] internal static extern int Id(int x); }\n',
+        "o/Use.cs": "using O;\nnamespace Z;\nclass Use { void A() { Access.Id(1); } }\n",
+        "o/Base.cs": "namespace O;\nabstract class Base { public abstract int Id(int x); }\n"}))
+    assert {n["id"] for n in contribution["nodes"] if n["name"].endswith(".Id")} == {
+        "a_access_cs_access_id", "b_access_cs_access_id", "o_access_cs_access_id"}
+    assert {(e["source"], e["target"]) for e in contribution["links"] if e["relation"] == "calls"} == {
+        ("a_access_cs_access_own", "a_access_cs_access_id"), ("b_access_cs_access_own", "b_access_cs_access_id"),
+        ("a_use_cs_use_a", "a_access_cs_access_id"), ("b_use_cs_use_a", "b_access_cs_access_id"),
+        ("o_use_cs_use_a", "o_access_cs_access_id")}
+    assert [s["verdict"] for s in contribution["sites"] if s["file"] == "c/Use.cs"] == ["ambiguous"]
+
+
 def _csharp_calls(tmp_path: Path, files: dict[str, str]) -> dict[str, set[str]]:
     """What each C# method calls, by its bare name: the whole name of its targets, `?` after one by name."""
     contribution = READERS["csharp"](Project(tmp_path, files))
