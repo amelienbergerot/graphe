@@ -4,7 +4,7 @@ One entry per release, newest first. graphe follows [SemVer](https://semver.org)
 
 A release that changes `contribute(project)`, `Project`, the shape of the nodes and links, or another field of `graphe/graphe.json` carries a **Contract** section: what breaks, and how to adapt an extension or a tool that reads the file. Such a release is at least a minor bump in `0.x` (never a patch), a major from `1.0`.
 
-## Unreleased
+## 0.16.0
 
 A Java send on a value no longer goes by its name to a function or an extension of a Kotlin file (T-0139), which Java calls as a static method, `FooKt.f(x)`: protobuf's `container.getValue().unpack(..)` was linked to the extension `ProtoAny.unpack`, libsignal's `latch.await(..)` to `CompletableFuture<T>.await`. Both are `external`; no other link of the five hosts that mix Java and Kotlin moves.
 
