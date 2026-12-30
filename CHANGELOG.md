@@ -6,6 +6,8 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
+A C# lambda's parameter without a type has the one its call gives it (T-0219): in `modelBuilder.Entity<A>(b => b.Property(..).HasColumnName(..))`, `b` is what the `Action<..>`, the `Func<..>` or the `Expression<..>` of `Entity` says, a lambda in a lambda too. Overloads are told better for every call: one without type parameters is never `M<int>(..)`'s, a class or an interface takes no lambda, and an `object` takes `() => 1`, as since C# 10. On efcore, `ambiguous` calls go from 133044 to 97825, and 30576 of the links gained are right by Roslyn, none found wrong; Newtonsoft.Json gains 15 links. efcore's build takes about 4% longer.
+
 `explain .`, REPORT.md's areas and the page no longer count a string Python and GDScript share as a link between areas (T-0222): its `value` node was in the area of the first Python file that writes it, so a new file moved the link. It is outside the code, as a document in a tests folder now is, which counted with the tests. The graph is the same.
 
 ## 0.15.0

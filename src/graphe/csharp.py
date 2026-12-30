@@ -45,10 +45,15 @@ The value of a call, `x.F()`, `F()`, `C.F()`, has the type `F` declares (T-0214)
 a lambda, a string, a number, a `typeof` (`Method.fits`); those left must return one type, but `Entry<T>(T a)` goes before
 `Entry(object a)`. An `M` no class of the type has is the host's one extension method for that type, or its nearest base,
 by name. Past an interface, an extension or a library's base, the type is no longer sure, nor is the link.
-shortcut: `x[0].M()`, `x as C`, a type parameter's value (`T F<T>()`, `Fixture.CreateContext()`), an untyped lambda's
-parameter (`b => b.F().M()`), a method or a property an interface inherits, an extension of an interface
-(`IQueryable<T>`), a path over `generic.TEXT` are left to the name; to type a lambda's parameter by the `Action<C>` it is
-given to if a host's sends stay `ambiguous`: 12000 of efcore's.
+
+An untyped lambda's parameter, `x.F(b => b.M())`, has the type `F` gives it (T-0219): the `C` of the `Action<C>`, the
+`Func<C, R>` or the `Expression` of one at the lambda's place, an `F` found as for a call's value; so a lambda in a lambda
+follows from the outer one. The overloads left must agree, those whose delegate takes another count of parameters, or that
+take a class there, passed over (`Method.given`).
+shortcut: `x[0].M()`, `x as C`, a type parameter's value (`T F<T>()`, `Fixture.CreateContext()`), a lambda given to a
+library's method (`Select`), to a delegate of the host's or to `new C(..)`, a method or a property an interface inherits,
+an extension of an interface (`IQueryable<T>`), a path over `generic.TEXT` are left to the name; to bind a type parameter
+by its receiver or its `where` if a host's sends stay `ambiguous`.
 shortcut: for `X.m()`, a class is known by its bare name, so the names of all its namesakes are seen, and a local is seen
 in its whole class: a send is left to the name too often; to scope them if a host's sends stay `ambiguous`.
 shortcut: a library's class opened by `using static` is taken to bring no property; to read it as an outside base if a
@@ -92,7 +97,8 @@ HELD = {"member", *generic.USES}
 INTERFACE = re.compile(r"(?:.*\.)?I[A-Z]\w*")
 DECLARED = re.compile(r"\b(?:class|struct|record(?:\s+(?:class|struct))?)\s+(\w+)")
 # T-0214: by what an argument is, the parameters it is never given to (`generic._cs_arguments`, `_cs_kinds`)
-NEVER = {"=>": {'"', "0", "object", "Type"}, '"': {"=>", "0", "Type"}, "0": {"=>", '"', "Type"}, "Type": {"=>", '"', "0"}}
+NEVER = {"=>": {'"', "0", "object", "Type", "class"}, "()": {'"', "0", "Type", "class"}, '"': {"=>", "0", "Type"},
+         "0": {"=>", '"', "Type"}, "Type": {"=>", '"', "0"}}
 LIBRARY = ""  # a class's base outside the host
 
 
@@ -118,10 +124,14 @@ class Method(NamedTuple):
     words: frozenset[str]  # its modifiers, `I.` when it is an interface's (`void I.M()`), `generic._takes`
     file: str
     type: str  # `generic._cs_returned`
-    kinds: tuple[str, ...]  # `generic._cs_kinds`
+    kinds: tuple[str, ...]  # `generic._cs_kinds`, "class" for a class of the host or an interface, "" for another type
+    gives: tuple[tuple[str, tuple[str, ...] | None], ...]  # `generic._cs_gives`
 
     def fits(self, count: int | None, labels: tuple[str, ...] | None) -> bool:
-        """Whether it takes a call's count of arguments, and those a call shows to be a lambda, a string.."""
+        """Whether it takes a call's count of arguments, its type arguments if it has some, and the arguments a call
+        shows to be a lambda, a string.."""
+        if labels and labels[0] == "<" and not any(w[0] == "<" for w in self.words):
+            return False
         if labels and count is not None and any(k in NEVER.get(a, ()) for a, k in zip(
                 labels[labels[0] == "<":], self.kinds, strict=False)):
             return False
@@ -129,6 +139,19 @@ class Method(NamedTuple):
             least, _, most = next((w for w in self.words if w[0].isdigit()), "0-").partition("-")
             return count is None or int(least) <= count <= int(most or count)
         return self.arity == count
+
+    def given(self, given: tuple[int | str, int, int], extends: bool = False) -> str | None:
+        """T-0219: the type it gives a lambda's parameter (`generic.Value.given`), "" when it is not told, None when it
+        takes no such lambda there."""
+        place, index, count = given
+        at = next((i for i, (name, _) in enumerate(self.gives) if name == place), len(self.gives)) \
+            if isinstance(place, str) else place + extends
+        if at >= len(self.gives):  # a `params`' second
+            return None if isinstance(place, str) else ""
+        types = self.gives[at][1]
+        if types is None:  # a delegate of the host's maybe; C# infers no `T` from an untyped lambda
+            return None if self.kinds[at] in NEVER["=>"] or self.kinds[at] == "T" else ""
+        return types[index] if len(types) == count else None
 
 
 @functools.cache
@@ -206,6 +229,14 @@ def resolve(project, files: list):
             whole = whole.rpartition(".")[0]
         return tuple(around)
 
+    declared = {d.name.rpartition(".")[2] for _, _, held, _ in files for d in held if d.kind == "class"}
+
+    @functools.cache
+    def kinds_of(kinds: tuple[str, ...]) -> tuple[str, ...]:
+        """`Method.kinds`: a delegate, which a lambda may be given to, is no class."""
+        return tuple(k if k[:1] != ":" else "class" if k[1:] in declared or INTERFACE.fullmatch(k[1:])
+                     and k[3:4].islower() else "" for k in kinds)
+
     for rel, _, held, uses in files:
         inside = False
         within[rel] = [u.text for u in uses if u.kind == "package"] or [""]
@@ -275,7 +306,7 @@ def resolve(project, files: list):
                 if "method_declaration" in words:
                     own[cls, u.name].append(Method(
                         body, body and groups.get(("method", u.owner.name)), u.arity, words, rel, u.qualifier,
-                        u.labels))
+                        kinds_of(u.labels), u.gives))
                     if "this" in words:
                         extending[u.name].append((cls, own[cls, u.name][-1]))
                 if body and "static" in words:
@@ -510,7 +541,7 @@ def resolve(project, files: list):
     @functools.cache
     def extended(name: str, arity: int | None, labels: tuple[str, ...] | None) -> list[tuple[Class, Method]]:
         """The host's extension methods that take such a call, their first parameter the receiver."""
-        labels = labels and ("", *labels[labels[0] == "<":])
+        labels = labels and (*labels[:labels[0] == "<"], "", *labels[labels[0] == "<":])
         return [(c, m) for c, m in extending.get(name, ()) if m.fits(None if arity is None else arity + 1, labels)]
 
     def extension(cls: Class, name: str, arity: int | None, labels: tuple[str, ...] | None) -> list[tuple[Class, Method]]:
@@ -565,11 +596,17 @@ def resolve(project, files: list):
             return None if any(name in fields[c] or (c, name) in own for c in statics) else ((), "external")
         return None
 
+    def value_of(cls: Class, m: Method, step: generic.Step, given: tuple | None, extends: bool = False):
+        """The type (`typed`) of what a method returns, or gives a lambda's parameter (T-0219)."""
+        return typed(m.file, cls, m.given(given, extends) if given else
+                     m.type.partition(" ")[2] if step.awaited else m.type)
+
     @functools.cache
-    def returned(cls: Class | None | bool | str, step: generic.Step, around: tuple[Class, ...],
-                 static: bool) -> tuple[Class, bool, bool] | None | tuple[()]:
+    def returned(cls: Class | None | bool | str, step: generic.Step, around: tuple[Class, ...], static: bool,
+                 given: tuple | None) -> tuple[Class, bool, bool] | None | tuple[()]:
         """T-0214: what a method of a class returns (`typed`, then whether it is sure), its own or its nearest base's of
-        that count; None when its overloads do not agree or one a library's base may add, () when no class has one."""
+        that count, or gives a lambda's parameter (T-0219); None when its overloads do not agree or one a library's base
+        may add, () when no class has one."""
         found, rivals, others, heard, told, done = None, 0, set(), False, True, set()
         while cls:
             if cls in done or cls in unsure or not files_of[cls].isdisjoint(broken):
@@ -579,7 +616,7 @@ def resolve(project, files: list):
                 return None
             here = [m for m in own.get((cls, step.name), ()) if not _explicit(m.words)
                     and accessible(cls, m.words, around) and (static or "static" not in m.words)]
-            fits = [m for m in here if m.fits(step.arity, step.labels)]
+            fits = [m for m in here if m.fits(step.arity, step.labels) and not (given and m.given(given) is None)]
             if not fits and any("#if" in m.words for m in here):
                 return None
             heard = heard or bool(here)
@@ -587,7 +624,7 @@ def resolve(project, files: list):
                 near = [m for m in fits if not any(n.kinds != m.kinds and len(n.kinds) == len(m.kinds) and all(
                     a == b or (a, b) == ("T", "object") for a, b in zip(n.kinds, m.kinds, strict=True)) for n in fits)]
                 fits, told = near, len(near) == len(fits)
-            types = {typed(m.file, cls, m.type.partition(" ")[2] if step.awaited else m.type) for m in fits}
+            types = {value_of(cls, m, step, given) for m in fits}
             if found:
                 rivals += sum("override" not in m.words for m in fits)
                 others |= types
@@ -615,7 +652,7 @@ def resolve(project, files: list):
         before, step = value.steps[:-1], value.steps[-1]
         if not before and not value.text and value.bound is None:  # a bare call
             for cls in () if step.name in inside_of[rel, around[0].name] else around:
-                if (found := returned(cls, step, around, True)) != ():
+                if (found := returned(cls, step, around, True, value.given)) != ():
                     return found
             return None
         on, static = valued(rel, around, accessor, generic.Value(value.text, value.bound, before)), False
@@ -624,10 +661,10 @@ def resolve(project, files: list):
             on = on and (*on, True)
         if not on or on[1] and on[0].kind in VALUES:
             return None
-        found = returned(on[0], step, around, static) if step.call else field(on[0], step.name, around)
+        found = returned(on[0], step, around, static, value.given) if step.call else field(on[0], step.name, around)
         if step.call and not static and (found == () or on[0].kind == "interface" and not found):
-            types = {typed(m.file, c, m.type.partition(" ")[2] if step.awaited else m.type)
-                     for c, m in extension(on[0], step.name, step.arity, step.labels)}
+            types = {value_of(c, m, step, value.given, True) for c, m in extension(
+                on[0], step.name, step.arity, step.labels) if not (value.given and m.given(value.given, True) is None)}
             found = (*types.pop(), False) if len(types) == 1 and None not in types else None
         return found and (*found[:2], on[2] and (found[2] if step.call else True)) or None
 

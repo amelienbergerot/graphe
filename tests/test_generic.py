@@ -2713,6 +2713,110 @@ def test_a_csharp_send_on_a_calls_value_goes_by_the_type_it_returns(tmp_path: Pa
         assert calls == set(expected.split())
 
 
+_CSHARP_GIVEN = """\
+namespace N;
+public class Model
+{
+    public void Plain(Action<Entity> build) { }
+    public void Nullable(string name, System.Action<Entity>? build = null) { }
+    public void Func(Func<Entity, int> read) { }
+    public void Tree(Expression<Func<Entity, int>> read) { }
+    public void Pair(Action<Entity, Other> build) { }
+    public void Named(Action<Other> first = null, Action<Entity> second = null) { }
+    public void Generic(Action<Entity> build) { }
+    public void Generic<T>(Action<Entity<T>> build) { }
+    public void Agree(int a, Action<Entity> build) { }
+    public void Agree(Name a, Action<Entity> build) { }
+    public void Differ(int a, Action<Entity> build) { }
+    public void Differ(Name a, Action<Other> build) { }
+    public void Counted(Action<Other> build) { }
+    public void Counted(Action<Entity, Other> build) { }
+    public void Class(Action<Entity> build, Action<Other> then) { }
+    public void Class(Action<Other> build, Other then) { }
+    public void Class(Action<Other> build, IReadOnlyList<Other> then) { }
+    public void Object(string name, object value) { }
+    public void Object(string name, Other value) { }
+    public void Own<T>(Action<T> build) { }
+    public void Delegate(Build build) { }
+    public void Delegate(Action<Entity> build) { }
+    public Model Self() => this;
+}
+public class Model<T> { public void Held(Action<T> build) { } }
+public class Entity { public Name Property(string a) => null; public void Owns(Action<Owned> build) { } public void End() { } }
+public class Entity<T> { public void End() { } }
+public class Owned { public void End() { } }
+public class Name { public void End() { } }
+public class Other { public void End() { } public void Property(string a) { } }
+public static class Extensions { public static void Far(this Model m, string a, Action<Entity> build) { } }
+"""
+CSHARP_GIVEN = {
+    "an Action's": ("Model.Plain Entity.End", "m.Plain(b => b.End());"),
+    "chained": ("Model.Plain Entity.Property Name.End", 'm.Plain(b => { b.Property("a").End(); });'),
+    "an optional one's": ("Model.Nullable Entity.End", 'm.Nullable("a", b => b.End());'),
+    "a Func's": ("Model.Func Entity.End", "m.Func((b) => b.End());"),
+    "an Expression's": ("Model.Tree Entity.End", "m.Tree(b => b.End());"),
+    "the first of two": ("Model.Pair Entity.End", "m.Pair((b, c) => b.End());"),
+    "the second of two": ("Model.Pair Other.End", "m.Pair((b, c) => c.End());"),
+    "an async one's": ("Model.Plain Entity.End", "m.Plain(async b => b.End());"),
+    "a named argument's": ("Model.Named Entity.End", "m.Named(second: b => b.End());"),
+    "after a comment": ("Model.Nullable Entity.End", 'm.Nullable("a", /* c */ b => b.End());'),
+    "through a var": ("Model.Plain Entity.Property Name.End", 'm.Plain(b => { var c = b.Property("a"); c.End(); });'),
+    "after a call": ("Model.Self Model.Plain Entity.End", "m.Self().Plain(b => b.End());"),
+    "a lambda in a lambda": ("Model.Plain Entity.Owns Owned.End", "m.Plain(b => b.Owns(c => c.End()));"),
+    "one of the same name in it": ("Model.Plain Entity.Owns Owned.End", "m.Plain(b => b.Owns(b => b.End()));"),
+    "an extension's": ("Extensions.Far? Entity.End?", 'm.Far("a", b => b.End());'),
+    "a bare call's": ("Use.Mine Entity.End", "Mine(b => b.End());"),
+    "the generic one": ("Model.Generic Entity.End", "m.Generic<int>(b => b.End());"),
+    "the generic one or not": ("Model.Generic?", "m.Generic(b => b.End());"),
+    "overloads that agree": ("Model.Agree? Entity.End", "m.Agree(a, b => b.End());"),
+    "overloads that do not": ("Model.Differ?", "m.Differ(a, b => b.End());"),
+    "told by the parameters' count": ("Model.Counted? Other.End", "m.Counted(b => b.End());"),
+    "told by a class, never a lambda's": ("Model.Class Entity.End", "m.Class(b => b.End(), c => { });"),
+    "a type parameter's": ("Model.Own", "m.Own(b => b.End());"),
+    "a type parameter's of the class": ("Model.Held", "g.Held(b => b.End());"),
+    "a delegate not read": ("Model.Delegate?", "m.Delegate(b => b.End());"),
+    "a library's method's": ("", "l.Do(b => b.End());"),
+    "an outer name hidden": ("Model.Own Model.Plain Entity.End", "Other b = null; m.Own(b => b.End()); m.Plain(b => b.End());"),
+    "an outer name after it": ("Model.Plain Other.End", "Other b = null; m.Plain(b => { }); b.End();"),
+    "a name the receiver has too": ("Model.Self Model.Plain", "var c = m.Self(); c.Plain(m => { }); m.Plain(c => { });"),
+}
+
+
+@pytest.mark.parametrize("name", CSHARP_GIVEN)
+def test_a_csharp_untyped_lambda_s_parameter_has_the_type_its_call_gives(tmp_path: Path, name: str):
+    """T-0219 (efcore's `modelBuilder.Entity<A>(b => b.Property(..).HasColumnName(..))`): `b` is the `C` of the `Action<C>`,
+    `Func<C, R>` or `Expression` of one at the lambda's place, when the overloads the call may be of agree on it."""
+    expected, code = CSHARP_GIVEN[name]
+    assert _csharp_calls(tmp_path, {"Given.cs": _CSHARP_GIVEN, "Use.cs": (
+        "using X = N.Other;\nnamespace N;\nclass Use { void Mine(Action<Entity> build) { }\n"
+        f"void Go(Model m, Model<int> g, Library l, int a) {{ {code} }} }}\n")})["Go"] == set(expected.split())
+
+
+def test_a_csharp_lambda_goes_to_no_class_and_to_an_object_when_its_parameters_are_typed(tmp_path: Path):
+    """T-0219: `F(string, object)` takes `() => 1` since C# 10, `F(string, Other)` never does; and no `b => 1` is an
+    `object`: neither overload then takes it, and the call goes by its name."""
+    calls = READERS["csharp"](Project(tmp_path, {"Given.cs": _CSHARP_GIVEN, "Use.cs": """\
+        namespace N;
+        class Use
+        {
+            void None(Model m) { m.Object("a", () => 1); }
+            void Typed(Model m) { m.Object("a", (int b) => 1); }
+            void Untyped(Model m) { m.Object("a", b => 1); }
+        }
+        """}))
+    assert {(e["source"].rsplit("_", 1)[-1], e["confidence"]) for e in calls["links"] if e["relation"] == "calls"} \
+        == {("none", "EXTRACTED"), ("typed", "EXTRACTED"), ("untyped", "INFERRED")}
+
+
+def test_a_csharp_deep_lambda_costs_no_depth(tmp_path: Path):
+    """T-0219: lambdas in lambdas are read no deeper than `CS_VARS`."""
+    code = "m.Plain(b0 => " + "".join(f"b{i}.Again(b{i + 1} => " for i in range(60)) + "b60.End()" + ")" * 61
+    calls = _csharp_calls(tmp_path, {
+        "Given.cs": _CSHARP_GIVEN.replace("public class Entity {", "public class Entity { public void Again(Action<Entity> a) { }"),
+        "Use.cs": f"namespace N;\nclass Use {{ void Go(Model m) {{ {code}; }} }}\n"})
+    assert calls["Go"] >= {"Model.Plain", "Entity.Again"}
+
+
 def test_a_csharp_long_chain_costs_no_depth(tmp_path: Path):
     """T-0214: a generated file's chain of thousands of calls, or `var`s each of the one before, are read no deeper than
     `STEPS` and `CS_VARS`: the calls past them stay with the name."""
