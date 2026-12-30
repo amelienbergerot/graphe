@@ -368,31 +368,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   swift-nio by the chained form alone), a closure's parameter, `if let x`,
   an implicit member `.m()`, a bare call, an alias's type, and a send whose
   type has an unseen superclass or an outside protocol the host extends.
-- **A Java send to a library is linked to a Kotlin definition of its
-  name.** [T-0139] (protobuf, sample host, 2026-11-19, T-0042) Since Java and Kotlin
-  are one entry, protobuf's Java `any.unpack(X.class)`, its generated
-  `Any`'s, is a `calls` link to its Kotlin `inline` extension
-  `ProtoAny.unpack` (3 links, 8 sites). Reading the receiver's type would
-  drop it. Kotlin's standard types in the other direction are settled
-  (T-0108, below).
-  T-0146's hosts (2026-12-08), read by target: moshi 570 Java-to-Kotlin
-  sites, 260 of them false, `reader.getPath()` (Kotlin's property `path`, no
-  node) to `JsonScope.getPath()`; okio 13, 10 false (`ByteString.encodeUtf8`
-  to a benchmark's helper, its `ByteString.kt` skipped; `channel.position()`
-  to `FileHandle.position`); libsignal 140, mostly right. Three causes: a
-  Kotlin property read as a Java getter, a skipped Kotlin file (T-0142), a
-  JDK receiver. T-0139 `ready-for-human`.
-  Settled by T-0181 (#245) when it lands (T-0179, 2026-12-16): a Java
-  receiver of a type outside the host is `external`, one of a host type
-  without the method gets no link. T-0139 `needs-info` until then.
-  T-0181 (2026-12-17): moshi's 260 `reader.getPath()` and its other
-  Kotlin properties (269 sites), libsignal's (`bundle.getRegistrationId()`),
-  okio's `channel.position()` are `external`; Java-to-Kotlin pairs moshi
-  280 -> 937, none false in those read. Protobuf's own case is not
-  settled: `container.getValue().unpack(X.class)` starts from `TestAny`,
-  a message generated at build time, absent from the repository, so
-  `getValue()`'s type is unread and the send still goes by name to
-  `ProtoAny.unpack` (3 pairs, 8 sites, unchanged).
 - **A Kotlin file with a soft keyword used as a name is skipped whole.** [T-0142]
   (protobuf, sample host, 2026-11-19, T-0038) `tree-sitter-kotlin` 1.1.0
   does not read a soft keyword used as a name (`by = "foo"`, the "evil
@@ -565,6 +540,39 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   reading the graphs of both versions, for `graphe diff` (T-0220).
   Settled by T-0222 (2026-12-30): the kinds outside the code are in no area,
   whatever their file (`_area_of`), a document in a tests folder too.
+- **A Java send to a library is linked to a Kotlin definition of its
+  name.** [T-0139] (protobuf, sample host, 2026-11-19, T-0042) Since Java and Kotlin
+  are one entry, protobuf's Java `any.unpack(X.class)`, its generated
+  `Any`'s, is a `calls` link to its Kotlin `inline` extension
+  `ProtoAny.unpack` (3 links, 8 sites). Reading the receiver's type would
+  drop it. Kotlin's standard types in the other direction are settled
+  (T-0108, below).
+  T-0146's hosts (2026-12-08), read by target: moshi 570 Java-to-Kotlin
+  sites, 260 of them false, `reader.getPath()` (Kotlin's property `path`, no
+  node) to `JsonScope.getPath()`; okio 13, 10 false (`ByteString.encodeUtf8`
+  to a benchmark's helper, its `ByteString.kt` skipped; `channel.position()`
+  to `FileHandle.position`); libsignal 140, mostly right. Three causes: a
+  Kotlin property read as a Java getter, a skipped Kotlin file (T-0142), a
+  JDK receiver. T-0139 `ready-for-human`.
+  Settled by T-0181 (#245) when it lands (T-0179, 2026-12-16): a Java
+  receiver of a type outside the host is `external`, one of a host type
+  without the method gets no link. T-0139 `needs-info` until then.
+  T-0181 (2026-12-17): moshi's 260 `reader.getPath()` and its other
+  Kotlin properties (269 sites), libsignal's (`bundle.getRegistrationId()`),
+  okio's `channel.position()` are `external`; Java-to-Kotlin pairs moshi
+  280 -> 937, none false in those read. Protobuf's own case is not
+  settled then: `container.getValue().unpack(X.class)` starts from `TestAny`,
+  a message generated at build time, absent from the repository, so
+  `getValue()`'s type is unread and the send still goes by name to
+  `ProtoAny.unpack` (3 pairs, 8 sites, unchanged).
+  Settled by T-0139 (2026-12-30), without typing the receiver: a function or
+  an extension of a Kotlin file is, to Java, a static method of the file's
+  class, so a send on a value never reaches it. On protobuf, moshi, okio,
+  libsignal and ktor, 9 sites went to one so, all wrong: protobuf's 8 and
+  libsignal's `latch.await(..)`, to `CompletableFuture<T>.await`; they are
+  `external`. The 38 others, all on moshi, by the file's class or a static
+  import, are unchanged, as every other link. Left: `ByteString.encodeUtf8(..)`
+  on okio, an extension a benchmark's object declares.
 
 Settled by tickets (2026-12-28):
 

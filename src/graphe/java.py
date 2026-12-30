@@ -47,7 +47,8 @@ its fields unread (a chain through one left to the name), an extension in its fi
 class inherited from outside the host is not looked for; to read them if a host's Java calls to its Kotlin suffer.
 shortcut: a class generated at build time, absent from the repository (protobuf's test messages), is one outside the
 host, so a send on it to a method it inherits from the host is `external` (19 on protobuf), and a chain through one is
-left to the name (`container.getValue().unpack()`, T-0139); to read the build's generated sources if a host's suffer.
+left to the name (`container.getValue().f()`), but never to a function or an extension of a Kotlin file, a static
+method to Java (T-0139, `kotlin.resolve`); to read the build's generated sources if a host's suffer.
 shortcut: a Kotlin class whose file does not parse is taken for one outside the host (moshi's `JsonReader.kt`), so a
 send on it is `external`; to add its file's name to the host's, as a Java file's, if a host's calls to it suffer.
 shortcut: an anonymous class's type is its last name (`new Outer.Inner() {..}` resolved as `Inner`), and two anonymous

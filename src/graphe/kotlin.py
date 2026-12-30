@@ -53,6 +53,7 @@ GRAMMAR = generic.KOTLIN.grammars[".kt"][0]
 PARSER = tree_sitter.Parser(GRAMMAR)
 # Libraries' interfaces that hide nothing from a bare call: their one member is the heir's to define.
 SPARE = {"Cloneable", "java.io.Closeable", "java.io.Flushable", "java.io.Serializable", "okio.Closeable"}
+CLASS_PATH = re.compile(rf"(?:\w+\.)*[A-Z]\w*\.\w+|[\w.]{{{generic.TEXT}}}")  # a Java send's text: `p.FooKt.f`, a path cut
 TYPED = {"user_type", "nullable_type", "function_type", "parenthesized_type", "non_nullable_type"}
 
 
@@ -2466,9 +2467,16 @@ def resolve(project, files: list) -> callable:
     finally:
         sys.setrecursionlimit(limit)
 
+    # T-0139: the names only functions and extensions of a file bear, static methods of its class (`FooKt`) to Java
+    static = {name for (_, name), group in resolver.functions.items() if any(not f.source.library for f in group)
+              } - resolver.members.keys() - resolver.inner
+
     def settle(rel: str, u: generic.Use) -> tuple[list[str], str] | None:
         if not rel.endswith(".kt"):
-            return tables.settle(rel, u) if tables else None
+            found = tables.settle(rel, u) if tables else None
+            if found is None and u.kind == "send" and u.name in static and not CLASS_PATH.fullmatch(u.text):
+                return [], "external"  # on a value, `x.getValue().f()`: never one of them
+            return found
         return resolver.sites.get(rel, {}).get((u.line, u.name, u.text))
 
     return settle
