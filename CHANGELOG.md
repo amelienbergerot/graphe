@@ -6,6 +6,8 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
+A local extension runs from the source `graphe trust` approved (T-0221).
+
 `graphe diff REV [REV2]` (T-0220) gives the dependencies between areas, `explain .`'s, that appear or disappear since the working tree left REV, or from REV to REV2: first between the areas both versions have, each with 3 of its links (`--all`: every one) and whether it now goes both ways, then a line per new area and per area gone; an area renamed as a whole is the same one. Both versions are read by the graphe installed, with the newer one's `graphe.toml` and local extensions, and cut into the same areas, so that a better reader, an `exclude` or a folder grown past the cut makes no dependency appear or disappear.
 
 A C# `extern` method is a node and its calls reach it (T-0213): `DataUnsafeAccessors.Blob(x)` in efcore's generated models, which went to another method named `Blob`. A send on a class that has namesakes in the host goes to the one its file sees, by the namespace, then by the folder when they share one. On efcore, 1812 nodes and 9327 `calls` gained, 4749 lost, all wrong before; protobuf gains 38, Newtonsoft.Json 7, none lost.

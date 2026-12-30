@@ -6,9 +6,11 @@ ignored, each to the reader of its extension; `graphe.toml` excludes folders.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import math
 import os
+import py_compile
 import re
 import shutil
 import subprocess
@@ -433,6 +435,20 @@ def test_a_local_extension_adds_a_node_and_enriches_an_existing_node(tmp_path: P
     assert "travailler" in r.stdout  # what the reader had linked stays
     r = _run(host, "explain", "politesse")
     assert r.returncode == 0 and "[regle]" in r.stdout, r.stdout
+
+
+def test_an_extension_runs_from_its_approved_source_not_from_a_pyc(tmp_path: Path):
+    """T-0221: what runs is what `graphe trust` hashed, whatever `__pycache__` holds: an unchecked .pyc (PEP 552) is
+    loaded without a look at its source."""
+    host = _host(tmp_path, {"outils.py": CALLEE, "ext/regles_du_temoin.py": "def contribute(project):\n    return {}\n",
+                            "graphe.toml": WITH_EXTENSION})
+    other = host / "ext" / "autre.py"
+    other.write_text("raise SystemExit('the .pyc ran')\n", encoding="utf-8")
+    pyc = importlib.util.cache_from_source(str(host / "ext" / "regles_du_temoin.py"))
+    py_compile.compile(str(other), pyc, invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+    other.unlink()
+    r = _run(host, "build")
+    assert r.returncode == 0 and "ran" not in r.stderr and "not run" not in r.stderr, r.stderr
 
 
 def test_an_extension_runs_only_once_trusted_as_it_is(tmp_path: Path):
