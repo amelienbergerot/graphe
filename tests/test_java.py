@@ -431,6 +431,56 @@ def test_a_send_on_a_call_s_result_is_linked_by_its_declared_return_type(tmp_pat
     assert READERS["java"](project) == java
 
 
+def test_a_java_send_on_a_value_never_reaches_a_kotlin_file_s_function(tmp_path: Path):
+    """T-0139: to Java, a function or an extension of a Kotlin file is a static method of the file's class. So protobuf's
+    `container.getValue().unpack(..)`, on a class generated at build time, is not the extension `ProtoAny.unpack`;
+    `AnysKt.unpack(..)`, the class `@file:JvmName` names and a static import still reach it, by name. A name that a
+    method, or an extension declared in a class, bears too is left to the name."""
+    java = READERS["java"](Project(tmp_path, {
+        "m/Anys.kt": """\
+            package m
+
+            class Holder {
+                fun member() {}
+                fun String.inside() {}
+            }
+            fun ProtoAny.unpack() {}
+            fun plain() {}
+            """,
+        "m/Named.kt": """\
+            @file:JvmName("Tool")
+            package m
+
+            fun ProtoAny.renamed() {}
+            """,
+        "m/Use.java": """\
+            package m;
+
+            import static m.AnysKt.plain;
+            import gen.TestAny;
+
+            class Use {
+                void go(TestAny container, String s) {
+                    container.getValue().unpack();
+                    container.getValue().plain();
+                    container.value.inner.renamed();
+                    container.getValue().member();
+                    container.getValue().inside();
+                    container.getValueOfTheFirstOne().getValueOfTheSecondOne().unpack();
+                    AnysKt.unpack(container.getValue());
+                    m.AnysKt.unpack(container.getValue());
+                    Tool.renamed(container.getValue());
+                    plain();
+                }
+            }
+            """}))
+    settled = _named(java, "m/Use.java")
+    for line, name in ((8, "unpack"), (9, "plain"), (10, "renamed"), (13, "unpack")):
+        assert settled[line, name] == "external"
+    for line, name in ((11, "member"), (12, "inside"), (14, "unpack"), (15, "unpack"), (16, "renamed"), (17, "plain")):
+        assert settled[line, name] == "ours?"
+
+
 def test_a_java_send_reaches_a_kotlin_class_by_its_receiver_s_type(tmp_path: Path):
     """T-0181: a receiver of a Kotlin class of the host goes to its method, or one up its chain; a Kotlin property
     (moshi's `reader.getPath()`, `JsonReader.path`) has no node, so no link, never the namesake by name; a library's

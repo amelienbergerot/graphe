@@ -967,7 +967,8 @@ KOTLIN = Language("kotlin", {".kt": (tree_sitter.Language(tree_sitter_kotlin.lan
 # if a host's Kotlin loses more. Kotlin's standard types are no reference (T-0108, by its imports since T-0140; a
 # Java file's references are still by name, its `import` unread, its package read for Kotlin's). A Java send on a value
 # of a type outside the host is `external` by the Java reader when it reads the type (T-0181: moshi's `reader.getPath()`
-# no longer to a Kotlin namesake; protobuf's `container.getValue().unpack()`, on a generated message, still is, T-0139).
+# no longer to a Kotlin namesake), and on any value never a Kotlin file's function or extension (T-0139: protobuf's
+# `container.getValue().unpack()`, on a generated message).
 # Both languages have a reader of their own over this entry (`graphe/java.py`, T-0180; `graphe/kotlin.py`, T-0141),
 # which settles a call before the name decides.
 JVM = Language("java", {**JAVA.grammars, **KOTLIN.grammars}, JAVA.common | KOTLIN.common,
