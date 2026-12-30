@@ -658,6 +658,25 @@ Settled by tickets (2026-12-28):
   `Include`, `ToListAsync`), a value of a type parameter
   (`Fixture.CreateContext()`), a method an interface inherits
   (`IEntityType.FindNavigation`).
+- **A C# lambda's parameter without a type has none.** [T-0219] (efcore, sample
+  host, 2026-12-30) After T-0214, 46081 of the 133044 `ambiguous` calls start
+  at one, `b => b.Property(..)`; by Roslyn, 36278 reach a method of the host
+  that has a node. Settled by T-0219 (2026-12-30): `b` has the type the method
+  the lambda is given to declares, `Action<C>`, `Func<C, R>`, `Expression` of
+  one. 29246 of the 36278 now reach the method Roslyn names, 20729 sure and
+  8517 by name; `ambiguous` go to 97825. Of all the links gained on efcore,
+  30576 are right and none found wrong: six by name differ from Roslyn, which
+  lacks the Cosmos types of their arguments, and it does not judge 5103, of
+  which 24 read by hand are right. Nothing is shared with T-0215: Rust reads a
+  bound on the tree, C# what each file says of its methods.
+  Left, about 7030: 4245 whose method gives a class of the host, 2095 of them
+  in a file of several namespaces, which does not say which one a class is in,
+  the others, by a sample, by overloads that do not agree (`TestAsync(Action<ModelBuilder>,
+  ..)` and `TestAsync(Func<IServiceProvider, IModel>, ..)`) or by a next step
+  not read (`context.Set<A>().SingleAsync()`, an interface's extension); 733 a
+  type parameter of the method (`Func<TContext, Task>`, its `where` not read);
+  604 a method Roslyn does not tell; 411 a library's (`Select`, `Where`); the
+  rest a lambda that is no call's argument, or a delegate of another kind.
 
 Settled by tickets (2026-12-27):
 

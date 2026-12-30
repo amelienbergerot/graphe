@@ -143,9 +143,10 @@ class Use(NamedTuple):
     labels: tuple[str, ...] | None = None  # a Swift send's arguments': "_" without one, "{" a trailing closure (T-0206);
     # `_cs_arguments` of a C# call, `_cs_kinds` of a C# method's `header` (T-0214)
     # what binds the C# local or parameter a send starts with, None when it is none (T-0208): its `_cs_type`, or the
-    # value a `var` is given (T-0214)
+    # value a `var` is given (T-0214), a lambda's parameter (T-0219)
     bound: str | Value | None = None
     on: Value | None = None  # what a C# send is on, when that is no path of names: `x.F()` for `x.F().M()` (T-0214)
+    gives: tuple[tuple[str, tuple[str, ...] | None], ...] = ()  # `_cs_gives` of a C# method's `header` (T-0219)
 
 
 class Value(NamedTuple):
@@ -153,6 +154,9 @@ class Value(NamedTuple):
     text: str  # `x`, `this.x.y`, `C`; "" for a bare call's, or when `bound` is its type: `new C()`, `(C)x`
     bound: str | Value | None  # of the first name of `text`, as a use's
     steps: tuple[Step, ...] = ()
+    # T-0219: not what the last step returns, but what it gives a lambda's parameter: the lambda's place among the
+    # arguments, or its name (`f: x => ..`), the parameter's place in the lambda, and their count
+    given: tuple[int | str, int, int] | None = None
 
 
 class Step(NamedTuple):
@@ -328,8 +332,9 @@ CS_PARAMETERS = {"Expression": "=>", "Func": "=>", "Action": "=>", "Predicate": 
 
 def _cs_arguments(call: tree_sitter.Node, given: bool) -> tuple[int, tuple[str, ...] | None]:
     """T-0214: what tells the overload a C# call is of: its arguments' count, then `<` when it has type arguments,
-    `M<int>(..)` (T-0211), and what each argument is, `=>` a lambda, `"` a string, `0` a number or a boolean, `Type` a
-    `typeof(..)`, "" any other; None when there is nothing to tell."""
+    `M<int>(..)` (T-0211), and what each argument is, `=>` a lambda, `()` one with no untyped parameter, which C# 10
+    gives to an `object` too (T-0219), `"` a string, `0` a number or a boolean, `Type` a `typeof(..)`, "" any other; None
+    when there is nothing to tell."""
     kinds, known = [], False
     for a in call.child_by_field_name("arguments").named_children:
         if (kind := a.type) != "argument":
@@ -338,6 +343,10 @@ def _cs_arguments(call: tree_sitter.Node, given: bool) -> tuple[int, tuple[str, 
             continue
         parts = a.children
         kinds.append(CS_ARGUMENTS.get(parts[-1].type, "") if parts else "")
+        if kinds[-1] == "=>" and all(c.type != "implicit_parameter" and (c.type != "parameter_list" or all(
+                p.child_by_field_name("type") is not None for p in c.named_children if p.type == "parameter"))
+                for c in parts[-1].named_children):
+            kinds[-1] = "()"
         known = known or kinds[-1] != ""
     if known and any(a.child_by_field_name("name") is not None for a in call.child_by_field_name("arguments").named_children):
         known = False
@@ -353,7 +362,7 @@ def _cs_own(method: tree_sitter.Node) -> set[str]:
 
 def _cs_kinds(method: tree_sitter.Node) -> tuple[str, ...]:
     """T-0214: what each parameter of a C# method takes, as `_cs_arguments` says it, `object` and `T`, a type parameter of
-    its own, too, "" for any other type; an extension's receiver by its `_cs_type`."""
+    its own, too, `:C` for any other named type (T-0219), else ""; an extension's receiver by its `_cs_type`."""
     found, kinds, own = method.child_by_field_name("parameters"), [], _cs_own(method)
     for p in found.named_children if found is not None else ():
         if p.type == "parameter":
@@ -365,8 +374,32 @@ def _cs_kinds(method: tree_sitter.Node) -> tuple[str, ...]:
                 of = of.child_by_field_name("type")
             name = "" if of is None else (of.named_children[0] if of.type == "generic_name" else of).text.decode(
                 "utf-8", "replace").rpartition(".")[2]
-            kinds.append("T" if name in own else CS_PARAMETERS.get(name, "0" if of is not None and of.type == "predefined_type" else ""))
+            kinds.append("T" if name in own else CS_PARAMETERS.get(name) or (
+                "0" if of is not None and of.type == "predefined_type" else f":{name}" if name.isidentifier() else ""))
     return tuple(kinds)
+
+
+def _cs_gives(method: tree_sitter.Node) -> tuple[tuple[str, tuple[str, ...] | None], ...]:
+    """T-0219: each parameter of a C# method, its name and the `_cs_type`s of what it gives a lambda, `C` for an
+    `Action<C>`, a `Func<C, R>`, an `Expression` of one; "" for a type parameter of its own, None when it is no such."""
+    found, given, own = method.child_by_field_name("parameters"), [], _cs_own(method)
+    for p in found.named_children if found is not None else ():
+        if p.type != "parameter":
+            continue
+        of, types = p.child_by_field_name("type"), None
+        while of is not None and of.type in ("nullable_type", "qualified_name", "generic_name"):
+            if of.type != "generic_name":
+                of = of.child_by_field_name("type" if of.type == "nullable_type" else "name")
+                continue
+            name, held = of.named_children[0].text, [c for c in of.named_children[-1].named_children if c.type != "comment"]
+            if name in (b"Action", b"Func", b"Predicate"):
+                types = tuple("" if re.match(r"\w*", t)[0] in own else t
+                              for t in map(_cs_named, held[:-1] if name == b"Func" else held))
+            of = held[0] if name == b"Expression" and held else None
+        named = p.child_by_field_name("name")
+        given.append(("" if named is None else named.text.decode("utf-8", "replace"),
+                      () if of is not None and of.text == b"Action" else types))
+    return tuple(given)
 
 
 def _cs_returned(method: tree_sitter.Node) -> str:
@@ -1208,9 +1241,9 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
     members = set()  # the (kind, name) a capture other than a `@local` defines: a method beside a nested namesake
     lines: dict[tuple[str, str], list[int]] = defaultdict(list)
     overloads: dict[tuple[str, str], list[Definition]] = defaultdict(list)  # (kind, name) -> each declaration
-    # T-0208: a C# name's declarations met so far, the last one's scope the innermost: (its end, `_cs_type`); a type
+    # T-0208: a C# name's declarations met so far, the last one's scope the innermost: (its end, `_cs_type`, its start); a type
     # parameter's by `<T`, of no type. `met`: those not asked for yet, as most never are and a scope is long to find
-    bound: dict[str, list[tuple[int, str]]] = defaultdict(list)
+    bound: dict[str, list[tuple[int, str | Value, int]]] = defaultdict(list)
     met: dict[str, list[tuple[int, tree_sitter.Node]]] = defaultdict(list)
     branches = language.name == "csharp" and IF.search(original)
 
@@ -1221,6 +1254,9 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
             if not typed and node.type == "variable_declarator" and len(node.named_children) > 1 \
                     and node.parent.child_by_field_name("type").type == "implicit_type":
                 typed = value([c for c in node.named_children if c.type != "comment"][-1]) or ""
+            elif not typed and node.type in ("implicit_parameter", "parameter") and node.child_by_field_name("type") is None:
+                typed = given_to(node) or ""
+            if isinstance(typed, Value):
                 deep = typed
                 for _ in range(CS_VARS):
                     deep = deep.bound if isinstance(deep, Value) else None
@@ -1228,10 +1264,11 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
             up = _cs_scope(node)
             if nearest(name, at) not in (None, typed) and bound[name][-1][0] == up.end_byte:
                 typed = ""  # in each branch of an `#if`, two types
-            bound[name].append((up.end_byte, typed))
+            bound[name].append((up.end_byte, typed, up.start_byte))
         while bound.get(name) and bound[name][-1][0] <= start:
             bound[name].pop()
-        return bound[name][-1][1] if bound.get(name) else None
+        # the value of a name declared before may be asked for once a lambda after it is met: `b.F(b => ..)`
+        return next((typed for _, typed, since in reversed(bound.get(name, ())) if since <= start), None)
 
     def written(node: tree_sitter.Node, start: int) -> str:
         """`_cs_type`, but "" for a type parameter."""
@@ -1275,6 +1312,19 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
             if on is None:
                 return Value("", None, tuple(reversed(steps)))
         return None
+
+    def given_to(node: tree_sitter.Node) -> Value | None:
+        """T-0219: what an untyped C# lambda's parameter is, by the call the lambda is an argument of."""
+        beside = [c for c in node.parent.named_children if c.type == "parameter"] if node.type == "parameter" else [node]
+        argument = (node.parent.parent if node.type == "parameter" else node.parent).parent
+        if argument is None or argument.type != "argument" or argument.parent.parent.type != "invocation_expression":
+            return None
+        call, named = value(argument.parent.parent), argument.child_by_field_name("name")
+        if call is None or call.steps[-1].arity is None:
+            return None
+        place = named.text.decode("utf-8", "replace") if named is not None else [
+            c for c in argument.parent.named_children if not c.type.startswith(("comment", "preproc"))].index(argument)
+        return call._replace(given=(place, beside.index(node), len(beside)))
 
     def bindings(node: tree_sitter.Node, used: str, start: int) -> tuple[str | Value | None, Value | None]:
         """`Use.bound` and `Use.on` of a C# send, of its text."""
@@ -1338,9 +1388,14 @@ def read(language: Language, file: str, source: bytes) -> tuple[list[Definition]
                 returned = _cs_returned(whole) if whole.type == "method_declaration" else ""
                 if returned and nearest("<" + re.match(r"\w*", returned)[0], start) is not None:
                     returned = ""
+                gives = _cs_gives(whole) if whole.type == "method_declaration" else ()
+                if any(types and any(types) for _, types in gives):
+                    gives = tuple((of, types and tuple(
+                        t and ("" if nearest("<" + re.match(r"\w*", t)[0], start) is not None else t) for t in types))
+                        for of, types in gives)
                 uses.append(Use(role, name, line, stack[-1][1] if stack else None, " ".join([whole.type, *parts]),
                                 returned, arity=arity,
-                                labels=_cs_kinds(whole) if whole.type == "method_declaration" else None))
+                                labels=_cs_kinds(whole) if whole.type == "method_declaration" else None, gives=gives))
                 continue
             rest = source[name_node.end_byte:end].decode("utf-8", "replace")
             alias = re.search(r"\bas\s+(\w+)", rest)
