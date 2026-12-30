@@ -230,16 +230,17 @@ def _extension(declaration: dict, trusted: dict[str, list[str]]):
     file = CONFIGURED / rel
     if not rel or not file.is_file():
         raise RuntimeError(f"local extension {rel!r} not found ([[extensions]] path, {CONFIGURATION})")
-    if _digest(file) not in trusted.get(rel, []):
+    source = file.read_bytes()
+    if hashlib.sha256(source).hexdigest() not in trusted.get(rel, []):
         print(f"graphe: local extension {rel} is new or changed since `graphe trust`: not run; `graphe trust` runs "
               "it, once you have read it", file=sys.stderr)
         return None
     spec = importlib.util.spec_from_file_location(f"graphe_extension_{file.stem}", file)
-    if spec is None:
+    if not hasattr(spec and spec.loader, "source_to_code"):
         raise RuntimeError(f"local extension {rel}: not a Python module")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module  # a dataclass of the extension looks for its module here
-    spec.loader.exec_module(module)
+    exec(spec.loader.source_to_code(source, str(file)), module.__dict__)  # T-0221: the bytes approved, no .pyc
     if not callable(getattr(module, "contribute", None)):
         raise RuntimeError(f"local extension {rel}: no function contribute(project)")
     return module.contribute
