@@ -4,9 +4,9 @@ One entry per release, newest first. graphe follows [SemVer](https://semver.org)
 
 A release that changes `contribute(project)`, `Project`, the shape of the nodes and links, or another field of `graphe/graphe.json` carries a **Contract** section: what breaks, and how to adapt an extension or a tool that reads the file. Such a release is at least a minor bump in `0.x` (never a patch), a major from `1.0`.
 
-## Unreleased
+## 0.15.0
 
-A local extension runs from the source `graphe trust` approved (T-0221).
+**Security.** A local extension runs from the very source `graphe trust` approved (T-0221). From 0.11.0 to 0.14.0, the source was checked, then Python loaded the module by its path, and could take a compiled copy from the `__pycache__` beside it: a branch that committed a forged `.pyc` there had its code run at the next build, by a git hook after a checkout too, the approved source unchanged. Only a host whose local extension you approved was exposed. Upgrade before checking out a branch you do not trust; nothing is to approve again. As before, the approval covers the extension's file, not the modules it imports.
 
 `graphe diff REV [REV2]` (T-0220) gives the dependencies between areas, `explain .`'s, that appear or disappear since the working tree left REV, or from REV to REV2: first between the areas both versions have, each with 3 of its links (`--all`: every one) and whether it now goes both ways, then a line per new area and per area gone; an area renamed as a whole is the same one. Both versions are read by the graphe installed, with the newer one's `graphe.toml` and local extensions, and cut into the same areas, so that a better reader, an `exclude` or a folder grown past the cut makes no dependency appear or disappear.
 
