@@ -6,6 +6,12 @@ A release that changes `contribute(project)`, `Project`, the shape of the nodes 
 
 ## Unreleased
 
+A C# `extern` method is a node and its calls reach it (T-0213): `DataUnsafeAccessors.Blob(x)` in efcore's generated models, which went to another method named `Blob`. A send on a class that has namesakes in the host goes to the one its file sees, by the namespace, then by the folder when they share one. On efcore, 1812 nodes and 9327 `calls` gained, 4749 lost, all wrong before; protobuf gains 38, Newtonsoft.Json 7, none lost.
+
+A C# send on the value of a call goes by the type its method declares (T-0214): `modelBuilder.Entity<A>().HasOne(..).WithMany(..)`, `var x = b.F(); x.M()`, `(await x.F()).M()`, `((C)x).M()`. Overloads of one count are told by a lambda, a string, a number or a `typeof(..)` among the arguments; a method only an extension method gives is linked to it, by name; a class that has a copy in no project's folder (efcore's `DbContext`, in test fixtures) is the project's. On efcore, `ambiguous` calls go from 182774 to 133044, and 49774 of the links gained are right by Roslyn, no sure one wrong; Newtonsoft.Json gains 196 links, protobuf 154. efcore's build takes 5% longer.
+
+`callers`, `explain` and the hook no longer give a function that calls an overload that overload's callers for its own (T-0214): 2351 methods of efcore were so, with 890000 callers not theirs in all.
+
 A build takes less time once its readers are done (T-0217), with the same graph: efcore's 29.4 -> 22.4 s, Django's 26.8 -> 22.4 s, protobuf's 20.7 -> 14.4 s, bevy's 12.9 -> 10.3 s, gitea's 7.2 -> 5.5 s.
 
 A build on Windows no longer stops when a file it replaces is open elsewhere for a moment, by an editor, an antivirus or graphe's own hook (T-0210): it tries again for 2.5 s, and when the file stays refused it fails as before but leaves no temporary file in `graphe/`.

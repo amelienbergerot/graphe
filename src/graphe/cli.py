@@ -828,7 +828,7 @@ def hook_index(graph: nx.DiGraph, unattributed: dict[str, dict[str, int]]) -> di
     # T-0217: read off the links in one pass, but for a node that reaches others (`_reached`), an overload or its group,
     # an override: `_callers_of`'s.
     calling, beyond = defaultdict(list), {n for n, kind in graph.nodes(data="kind") if kind == "overload"}
-    beyond |= {s for n in beyond for s in graph.predecessors(n)}
+    beyond |= {s for n in beyond for s in graph.predecessors(n) if "contains" in graph[s][n]["relations"]}
     for s, t, relations in graph.edges(data="relations"):
         if not CALLS.isdisjoint(relations):
             calling[t].append(s)
@@ -1396,10 +1396,11 @@ def callers(graph: nx.DiGraph, x: str, depth: int) -> int:
 
 def _reached(graph: nx.DiGraph, n: str) -> list[str]:
     """n, and the declarations it overrides (T-0081): a call to `Shape.area` may run `Circle.area`; an overload's group,
-    whose calls no arguments' count told apart, and a group's overloads (T-0157)."""
+    whose calls no arguments' count told apart, and a group's overloads (T-0157), not one that n calls (T-0214)."""
     overload = graph.nodes[n]["kind"] == "overload"
     return [n] + [d for _, d, relations in graph.out_edges(n, data="relations") if "overrides" in relations
-                  or graph.nodes[d]["kind"] == "overload"] +         [g for g in graph.predecessors(n) if overload and "contains" in graph[g][n]["relations"]
+                  or "contains" in relations and graph.nodes[d]["kind"] == "overload"] + \
+        [g for g in graph.predecessors(n) if overload and "contains" in graph[g][n]["relations"]
          and graph.nodes[g]["kind"] in CALLABLE]
 
 

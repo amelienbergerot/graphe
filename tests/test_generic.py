@@ -2141,7 +2141,7 @@ def test_a_csharp_inherited_method_is_told_from_a_namesake_an_overload_and_an_in
     assert links == {("Foo1:Foo.Run", "Foo:Foo.Run", "EXT"), ("Foo1:Foo.A", "Foo1:Foo.Run", "EXT"),
                      ("Same:Same.A", "Same:Same.Up", "EXT"), ("Two:Heir.Only", "Two:Base.Only", "EXT"),
                      ("Two:Heir.A", "Two:Base.Go", "EXT"), ("Two:Heir.B", "Two:Heir.Go", "EXT"),
-                     ("Two:Heir.D", "Two:Heir.Two", "INF"),  # by its name, its class's first, as before
+                     ("Two:Heir.D", "Two:Base.Two", "EXT"),  # `Two(1)`: not the `Two(string a)` of its class (T-0214)
                      ("Two:Holder.In.A", "Two:Holder.Base.Go", "EXT"), ("Two:Holder2.In.A", "Two:Holder2.Hid", "EXT"),
                      ("Two:Heir2.A", "Two:Base2.Go", "EXT")}
 
@@ -2354,6 +2354,25 @@ public class Gen<T> { public void M() { } public T Item { get; } }
 """
 
 
+def test_a_csharp_extern_method_is_a_node_and_its_calls_reach_the_class_their_file_sees(tmp_path: Path):
+    """T-0213: efcore's generated `DataUnsafeAccessors`, one per model, in one namespace: a send goes to its folder's, and
+    from another folder, where nothing tells them apart, stays with the name. An abstract method is no node, as before."""
+    access = "namespace T;\nstatic class Access { public static extern ref int Id(int x); static void Own() { Id(1); } }\n"
+    use = "namespace T;\nclass Use { void A() { Access.Id(1); } }\n"
+    contribution = READERS["csharp"](Project(tmp_path, {
+        "a/Access.cs": access, "a/Use.cs": use, "b/Access.cs": access, "b/Use.cs": use, "c/Use.cs": use,
+        "o/Access.cs": 'namespace O;\nstatic class Access { [DllImport("k")] internal static extern int Id(int x); }\n',
+        "o/Use.cs": "using O;\nnamespace Z;\nclass Use { void A() { Access.Id(1); } }\n",
+        "o/Base.cs": "namespace O;\nabstract class Base { public abstract int Id(int x); }\n"}))
+    assert {n["id"] for n in contribution["nodes"] if n["name"].endswith(".Id")} == {
+        "a_access_cs_access_id", "b_access_cs_access_id", "o_access_cs_access_id"}
+    assert {(e["source"], e["target"]) for e in contribution["links"] if e["relation"] == "calls"} == {
+        ("a_access_cs_access_own", "a_access_cs_access_id"), ("b_access_cs_access_own", "b_access_cs_access_id"),
+        ("a_use_cs_use_a", "a_access_cs_access_id"), ("b_use_cs_use_a", "b_access_cs_access_id"),
+        ("o_use_cs_use_a", "o_access_cs_access_id")}
+    assert [s["verdict"] for s in contribution["sites"] if s["file"] == "c/Use.cs"] == ["ambiguous"]
+
+
 def _csharp_calls(tmp_path: Path, files: dict[str, str]) -> dict[str, set[str]]:
     """What each C# method calls, by its bare name: the whole name of its targets, `?` after one by name."""
     contribution = READERS["csharp"](Project(tmp_path, files))
@@ -2481,8 +2500,8 @@ def test_a_csharp_receiver_is_its_nearest_declaration(tmp_path: Path):
 
 def test_a_csharp_receiver_s_method_is_its_type_s_or_its_nearest_base_s(tmp_path: Path):
     """T-0208: an override, a base's, by its count of arguments; sure when every base is the host's, by name past one
-    that is not. Left to the name: a base outside the host first, an interface's method with no body, a type with a
-    namesake, a private or a protected method, a delegate, a static method, an extension's."""
+    that is not, an extension's (T-0214). Left to the name: a base outside the host first, an interface's method with no
+    body, a type with a namesake, a private or a protected method, a delegate, a static method."""
     assert _csharp_calls(tmp_path, {"Two.cs": _CSHARP_TWO, "Types.cs": """\
         namespace N;
         public abstract class Top
@@ -2535,7 +2554,7 @@ def test_a_csharp_receiver_s_method_is_its_type_s_or_its_nearest_base_s(tmp_path
         """}) == {
         "Override": {"Low.Run"}, "Based": {"Top.Up"}, "Counted": {"Top.Up"}, "New": {"C.M"}, "Cast": {"Out.Run?"},
         "Default": {"IFace.Body?"}, "Through": {"Low.Run"}, "Explicit": {"Face.Run", "D.M"}, "Seen": {"D.M"},
-        "Protected": {"Top.Mine"}}
+        "Protected": {"Top.Mine"}, "Extension": {"Extensions.Far?"}, "Enum": {"Extensions.Act?"}}
 
 
 def test_a_csharp_receiver_s_type_is_the_one_its_file_sees(tmp_path: Path):
@@ -2578,12 +2597,13 @@ def test_a_csharp_receiver_s_type_is_the_one_its_file_sees(tmp_path: Path):
 
 def test_a_csharp_extension_of_the_same_count_leaves_a_send_unsure(tmp_path: Path):
     """T-0208: `x.M(..)` is the extension's when no `M` of the class suits the arguments, whose types are not read: by
-    name when one of the host takes that count, `this.M(..)` too; a bare or a `base.` call never reaches one."""
+    name when one of the host takes that count, `this.M(..)` too; a bare or a `base.` call never reaches one. The
+    extension's when the argument shows it (T-0214)."""
     assert _csharp_calls(tmp_path, {"Use.cs": """\
         class Message
         {
             public void Write(int a) { }
-            void This() { this.Write("a"); }
+            void This(string a) { this.Write(a); }
             void Bare() { Write(1); }
         }
         class Heir : Message { void Base() { base.Write(1); } }
@@ -2596,14 +2616,123 @@ def test_a_csharp_extension_of_the_same_count_leaves_a_send_unsure(tmp_path: Pat
         }
         class Use
         {
-            void Same(Message x) { x.Write("a"); }
-            void Path(Use x) { x.Held.Write("a"); }
+            void Same(Message x, string a) { x.Write(a); }
+            void Path(Use x, string a) { x.Held.Write(a); }
+            void Shown(Message x) { x.Write("a"); }
             Message Held { get; }
             void Another(Cleared x) { x.Clear(1); }
         }
         """}) == {
         **{k: {"Message.Write?"} for k in ("This", "Same", "Path")}, "Bare": {"Message.Write"},
+        "Shown": {"Extensions.Write?"},
         "Base": {"Message.Write"}, "Another": {"Cleared.Clear"}}
+
+
+_CSHARP_CHAIN = """\
+namespace N;
+public class Base { public Name Named(string a) => null; public virtual Base Self() => this; public void End() { } }
+public class Builder : Base
+{
+    public Name Name { get; }
+    public Name Property(string a) => null;
+    public Name<T> Property<T>(Func<T> a) => null;
+    public Name Agree(int a) => null;
+    public Name Agree(Name a) => null;
+    public Name Differ(int a) => null;
+    public Builder Differ(Name a) => null;
+    public Name Told(int a) => null;
+    public Builder Told(string a) => null;
+    public Name Entry(object a) => null;
+    public Name<T> Entry<T>(T a) => null;
+    public override Builder Self() => this;
+    public T Any<T>() => default;
+    public async Task<Name> Later() => null;
+    public Library Out() => null;
+    public Kind? Maybe() => null;
+    public static Builder Make() => null;
+    public Inner In() => null;
+    public class Inner { public void Deep() { } }
+}
+public class Name { public Builder Back(int a) => null; public Name Key() => this; public void End() { } }
+public class Name<T> { public Name<T> Key() => this; public void End() { } }
+public struct Kind { public void End() { } }
+public interface IFace { Name Fetch(); }
+public class Heir : Library { public Name Get() => null; }
+public static class Extensions
+{
+    public static Name Far(this Base b) => null;
+    public static Name Near(this Base b) => null;
+    public static Builder Near(this Builder b) => null;
+}
+public class Other { void End() { } void Key() { } void Deep() { } }
+"""
+CSHARP_CHAINS = {
+    "three": ("Builder.Self Name.Back Name.Key", "void Go(Builder b) { b.Name.Key().Back(1).Self(); }"),
+    "an override's own type": ("Builder.Self Builder.Property Name.End", 'void Go(Builder b) { b.Self().Property("a").End(); }'),
+    "a base's": ("Base.Named Name.End", 'void Go(Builder b) { b.Named("a").End(); }'),
+    "a generic one, by its lambda": ("Builder.Property Name.End", "void Go(Builder b) { b.Property(() => 1).End(); }"),
+    "overloads that agree": ("Builder.Agree Name.End", "void Go(Builder b, int a) { b.Agree(a).End(); }"),
+    "overloads that do not": ("Builder.Differ", "void Go(Builder b, Name a) { b.Differ(a).End(); }"),
+    "told by a number": ("Builder.Told Name.End", "void Go(Builder b) { b.Told(1).End(); }"),
+    "the generic one before object's": ("Builder.Entry Name.End?", "void Go(Builder b, Name a) { b.Entry(a).End(); }"),
+    "a type parameter": ("Builder.Any", "void Go(Builder b) { b.Any<Name>().End(); }"),
+    "a library's type": ("Builder.Out", "void Go(Builder b) { b.Out().End(); }"),
+    "past a library's type": ("Builder.Out", "void Go(Builder b) { b.Out().Key().End(); }"),
+    "awaited": ("Builder.Later Name.End", "async void Go(Builder b) { (await b.Later().ConfigureAwait(false)).End(); }"),
+    "a task": ("Builder.Later", "void Go(Builder b) { b.Later().End(); }"),
+    "a C? of a struct": ("Builder.Maybe", "void Go(Builder b) { b.Maybe().End(); }"),
+    "a ? and a !": ("Name.Key Name.End", "void Go(Name a) { a?.Key()!.End(); }"),
+    "a property's": ("Builder.Self Name.End", "void Go(Builder b) { b.Self().Name.End(); }"),
+    "a nested class": ("Builder.In Builder.Inner.Deep", "void Go(Builder b) { b.In().Deep(); }"),
+    "a static one's": ("Builder.Make? Builder.Self", "void Go() { Builder.Make().Self(); }"),
+    "new and a cast": ("Builder.Self Name.End", "void Go(object a) { new Builder().Self(); ((Name)a).End(); }"),
+    "a bare call's": ("Use.Mine Name.End", "Name Mine() => null; void Go() { Mine().End(); }"),
+    "a local function's": ("Use.Mine?", "Name Mine() => null; void Go() { Builder Mine() => null; Mine().End(); }"),
+    "this": ("Use.Mine Name.End", "Name Mine() => null; void Go() { this.Mine().End(); }"),
+    "var": ("Builder.Self Name.End", "void Go(Builder b) { var a = b.Self().Name.Key(); a.End(); }"),
+    "var of a var": ("Builder.Self Name.End", "void Go(Builder b) { var a = b.Self(); var c = a.Name; var d = c; a.Name.End(); }"),
+    "a type written before a value": ("Builder.Self", "void Go(Builder b) { object a = b.Self(); a.End(); }"),
+    "an untyped lambda's": ("", "void Go() { Do(b => b.Self().End()); }"),
+    "an interface's": ("Name.End?", "void Go(IFace a) { a.Fetch().End(); }"),
+    "past a library's base": ("Heir.Get? Name.End?", "void Go(Heir a) { a.Get().End(); }"),
+    "an extension's": ("Extensions.Far? Name.End?", "void Go(Builder b) { b.Far().End(); }"),
+    "the nearest extension's": ("Extensions.Near? Builder.Self?", "void Go(Builder b) { b.Near().Self(); }"),
+    "a delegate's": ("", "Func<Name> Mine; void Go() { this.Mine().End(); }"),
+}
+
+
+@pytest.mark.parametrize("name", CSHARP_CHAINS)
+def test_a_csharp_send_on_a_calls_value_goes_by_the_type_it_returns(tmp_path: Path, name: str):
+    """T-0214 (efcore's `modelBuilder.Entity<A>().HasOne(..).WithMany(..)`): the value of a call has the type its method
+    declares, one its overloads of the count, and of the arguments that show what they are, agree on; `var x` too."""
+    expected, code = CSHARP_CHAINS[name]
+    calls = _csharp_calls(tmp_path, {"Chain.cs": _CSHARP_CHAIN, "Use.cs": f"namespace N;\nclass Use {{ {code} }}\n"})["Go"]
+    if name in ("three", "var"):  # each call of the chain, not all listed
+        assert set(expected.split()) <= calls
+    else:
+        assert calls == set(expected.split())
+
+
+def test_a_csharp_long_chain_costs_no_depth(tmp_path: Path):
+    """T-0214: a generated file's chain of thousands of calls, or `var`s each of the one before, are read no deeper than
+    `STEPS` and `CS_VARS`: the calls past them stay with the name."""
+    chain = "b" + ".Self()" * 3000
+    variables = "var a0 = b;" + "".join(f" var a{i + 1} = a{i}.Self();" for i in range(300))
+    calls = _csharp_calls(tmp_path, {"Chain.cs": _CSHARP_CHAIN, "Use.cs": (
+        f"namespace N;\nclass Use {{ void Go(Builder b) {{ {chain}; }} void Var(Builder b) {{ {variables} a300.End(); }} }}\n")})
+    assert calls["Go"] >= {"Builder.Self"}
+
+
+def test_a_csharp_class_in_no_project_is_not_the_one_a_project_s_file_sees(tmp_path: Path):
+    """T-0214: efcore keeps copies of its `DbContext` in `eng/../fixtures`, in the folder of no project."""
+    kept = "namespace T;\npublic class Kept { public void Run() { } }\n"
+    contribution = READERS["csharp"](Project(tmp_path, {
+        "src/a.csproj": "<Project />", "test/b.csproj": "<Project />", "src/Kept.cs": kept, "eng/fixtures/Kept.cs": kept,
+        "test/Use.cs": "namespace T;\nclass Use { void Go(Kept x) { x.Run(); } }\n",
+        "eng/Use.cs": "namespace T;\nclass Use { void Go(Kept x) { x.Run(); } }\n"}))
+    where = {n["id"]: n["source_file"] for n in contribution["nodes"]}
+    assert {(where[e["source"]], where[e["target"]], e["confidence"]) for e in contribution["links"]
+            if e["relation"] == "calls"} == {("test/Use.cs", "src/Kept.cs", "EXTRACTED")}
 
 
 def _swift_calls(tmp_path: Path, files: dict[str, str]) -> dict[str, set[str]]:

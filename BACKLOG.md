@@ -250,7 +250,11 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   courted before it. It becomes a grilling ticket then.
   Fired by T-0188's win: T-0218 (#316) asks whether, and how far, a build
   redoes only what a change reaches; it holds the measures, the
-  constraints and the limits known on 2026-12-29.
+  constraints and the limits known on 2026-12-29. Its prototype rebuilds
+  Django in 8 s for 23.5, right but for one verdict on 48 commits and 16 edits
+  made to defeat it; 14 of the 48 gain little or nothing, and the state it
+  keeps adds 7 s to a whole build. On hold until a large Python host is in
+  daily use.
   T-0217 (2026-12-29) cut what follows the readers, the floor of a partial
   build: medians of three alternated builds, efcore 18.9 -> 11.8 s, Django
   10.8 -> 6.6; one pair, protobuf 13.8 -> 7.6, bevy 6.1 -> 3.6, gitea 4.6
@@ -617,6 +621,34 @@ Settled by tickets (2026-12-28):
   library's class and is the one of the host with an `M`
   (`base.InsertItem(..)` in `InsertItem`): T-0211 reads a library's answer for
   a bare call only; most name the method they are in, so 2 make a wrong link.
+  Settled by T-0213 (2026-12-29) for the first group: an `extern` method is a
+  node, and of the classes of one name the file's own is meant, by namespace,
+  then by folder (efcore's 14 `DataUnsafeAccessors` are all in
+  `TestNamespace`). The 4749 wrong links are gone, 9327 gained, right by
+  Roslyn but for 23 in `eng/harness-evaluation`'s copies: 22 it does not
+  tell, and one that is right, by reading. Of the 16010 calls of an
+  `extern`, 10311 reach theirs. Left: 4100 `X.M(a) = v;`, which the
+  grammar reads as a declaration (`X.M` a type, `(a)` a pattern), so no call
+  is seen; 1599 on a generic class, `X<int>.M(a)`.
+- **A C# send on a call's value goes by its name alone.** [T-0214] (efcore,
+  sample host, 2026-12-29) By a count on the tree and Roslyn's answers, 29763
+  chained sends (`x.F().M()`) that reach a method of the host are
+  `ambiguous`, 4635 of them an abstract or an interface's method, which has no
+  node. Nearly every `F` declares a class of the host (25800 sites); one that
+  returns its own type parameter is rare (100).
+  Settled by T-0214 (2026-12-29): the value has the type `F` declares, through
+  a `var`, an `await`, a cast. 8871 of the 29763 now reach it, 6722 sure and
+  2149 by name, under the 10000 asked: 12057 start at an untyped lambda's
+  parameter (`b => b.Property(..).HasColumnName(..)`), which the ticket left
+  out. With the other sends the same types settle, efcore's `ambiguous` go
+  from 182774 to 133044. By Roslyn, no sure link gained is wrong on efcore,
+  Newtonsoft.Json and protobuf, and 13 by name are, all on efcore.
+  Left, of those that have a node: the 12057, by the `Action<C>` of the method
+  the lambda is given to, as T-0215 does for Rust, the largest step yet; 4198
+  others, most an extension of an interface (`DbSet<T>` is an `IQueryable<T>`:
+  `Include`, `ToListAsync`), a value of a type parameter
+  (`Fixture.CreateContext()`), a method an interface inherits
+  (`IEntityType.FindNavigation`).
 
 Settled by tickets (2026-12-27):
 
