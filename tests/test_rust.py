@@ -926,6 +926,14 @@ CASES = {  # the types whose `f` the calls go to, a line each, `-` for one left 
 }
 
 
+def sent_to(rust: dict, after: int) -> list[str]:
+    """By line past `after`, the type whose `f` a send surely reaches, "-" if none."""
+    to = {int(e["source_location"][1:]): e["target"] for e in rust["links"]
+          if e["relation"] == "calls" and e["confidence"] == "EXTRACTED" and e["target"].endswith("_f")}
+    held = {line: target.removeprefix("src_lib_rs_").removesuffix("_f").upper() for line, target in to.items()}
+    return [held.get(line, "-") for line in sorted({s["line"] for s in rust["sites"] if s["name"] == "f" and s["line"] > after})]
+
+
 @pytest.mark.parametrize("name", CASES)
 def test_a_rust_send_goes_by_a_patterns_names_and_a_type_parameter_s_value(tmp_path: Path, name: str):
     """T-0212 (bevy): the names of a pattern are typed by what it is matched to, seen in their arm or block only, and
@@ -933,14 +941,77 @@ def test_a_rust_send_goes_by_a_patterns_names_and_a_type_parameter_s_value(tmp_p
     expected, code = CASES[name]
     rust = READERS["rust"](Project(tmp_path, {
         "Cargo.toml": CARGO.format(name="a", dependencies=""), "src/lib.rs": VALUES + code}))
-    to = {(e["source"], int(e["source_location"][1:])): e["target"] for e in rust["links"]
-          if e["relation"] == "calls" and e["confidence"] == "EXTRACTED" and e["target"].endswith("_f")}
-    after = VALUES.count("\n")
-    sent = sorted({s["line"] for s in rust["sites"] if s["name"] == "f" and s["line"] > after})
-    held = {line: target.removeprefix("src_lib_rs_").removesuffix("_f").upper() for (_, line), target in to.items()}
-    assert [held.get(line, "-") for line in sent] == expected.split()
+    assert sent_to(rust, VALUES.count("\n")) == expected.split()
 
 
+
+OUTPUTS = VALUES + """\
+pub trait Tr { type Out; fn make() -> B { B } }
+impl Tr for A { type Out = B; fn make() -> B { B } }
+impl Tr for B { type Out = A; }
+impl<T> Tr for W<T> { type Out = T; }
+impl Tr for &K { type Out = A; }
+impl Tr for Ge<u8> { type Out = A; }
+pub type Out<X> = <X as Tr>::Out;
+pub trait Lent { type Mut<'m, T>; type Plain = B; }
+impl Lent for A { type Mut<'m, T> = Ge<T>; }
+pub type Mut<'m, X, T> = <X as Lent>::Mut<'m, T>;
+pub trait Of<X> { type Out; fn of() -> Self; }
+impl Of<u8> for A { type Out = A; fn of() -> A { A } }
+impl Of<u16> for A { type Out = B; fn of() -> A { A } }
+impl<T> Of<T> for B { type Out = T; fn of() -> B { B } }
+pub trait Every { type Out; }
+impl<T> Every for T { type Out = A; }
+impl PartialEq<&B> for B { fn eq(&self, o: &&B) -> bool { true } }
+pub trait Grow { type Out; }
+impl<T> Grow for W<T> { type Out = <W<W<T>> as Grow>::Out; }
+"""
+OUT_CASES = {
+    "direct": ("B A", "fn go(x: <A as Tr>::Out, y: &<B as Tr>::Out) { x.f();\ny.f(); }"),
+    "alias": ("B A", "fn go(x: Out<A>, y: Out<Out<A>>) { x.f();\ny.f(); }"),
+    "self": ("B", "impl A { fn go(x: <Self as Tr>::Out) { x.f(); } }"),
+    "the type's parameter": ("A", "fn go(x: Out<W<A>>) { x.f(); }"),
+    "its own parameters": ("A B", "fn go(x: Mut<'_, A, A>, y: <A as Lent>::Mut<'_, B>) {\n"
+                                  "if let Ge::X(a) = x { a.f(); }\nif let Ge::X(b) = y { b.f(); } }"),
+    "a trait's default": ("B", "fn go(x: <A as Lent>::Plain) { x.f(); }"),
+    "the trait's arguments": ("A B -", "fn go(x: <A as Of<u8>>::Out, y: <A as Of<u16>>::Out, z: <B as Of<A>>::Out) {\n"
+                                       "x.f();\ny.f();\nz.f(); }"),
+    "a path called": ("B B A", "fn go() { <A as Tr>::make().f();\n<B as Tr>::make().f();\n<A as Of<u8>>::of().f(); }"),
+    "a parameter not bound": ("- -", "fn go<T: Tr>(x: <T as Tr>::Out, y: Out<T>) { x.f();\ny.f(); }"),
+    "other arguments": ("- -", "fn go(x: <A as Of<u32>>::Out) { x.f();\n<A as Of<u32>>::of().f(); }"),
+    "an impl for every type": ("-", "fn go(x: <A as Every>::Out) { x.f(); }"),
+    "a reference's impl": ("A -", "fn go(x: <&K as Tr>::Out, y: <K as Tr>::Out) { x.f();\ny.f(); }"),
+    "an impl for some arguments": ("-", "fn go(x: <Ge<u16> as Tr>::Out) { x.f(); }"),
+    "two impls": ("-", "impl Tr for Ge<u16> { type Out = B; }\nfn go(x: <Ge<u16> as Tr>::Out) { x.f(); }"),
+    "a cycle": ("-", "fn go(x: <W<A> as Grow>::Out) { x.f(); }"),
+}
+
+
+@pytest.mark.parametrize("name", OUT_CASES)
+def test_a_rust_associated_type_is_what_the_one_impl_gives(tmp_path: Path, name: str):
+    """T-0216 (protobuf's `<T as MutProtoObject>::Mut<'msg>`): `<A as Tr>::Out` and `<A as Tr>::f()` are read in the one
+    `impl` for these arguments; unknown when the type or the `impl` is not sure."""
+    expected, code = OUT_CASES[name]
+    rust = READERS["rust"](Project(tmp_path, {
+        "Cargo.toml": CARGO.format(name="a", dependencies=""), "src/lib.rs": OUTPUTS + code}))
+    assert sent_to(rust, OUTPUTS.count("\n")) == expected.split()
+
+
+def test_a_rust_path_through_a_trait_is_not_an_impl_for_other_arguments(tmp_path: Path):
+    """T-0216 (bevy's `Visibility`): `<B as PartialEq<B>>::eq` is a derive's, not that of `impl PartialEq<&B> for B`."""
+    rust = READERS["rust"](Project(tmp_path, {
+        "Cargo.toml": CARGO.format(name="a", dependencies=""),
+        "src/lib.rs": OUTPUTS + "fn go(b: B) { <B as PartialEq<B>>::eq(&b, &b); }\nfn by(b: B) { <B as PartialEq<&B>>::eq(&b, &&b); }"}))
+    assert {e["source"] for e in rust["links"] if e["relation"] == "calls" and e["target"] == "src_lib_rs_b_eq"
+            and e["confidence"] == "EXTRACTED"} == {"src_lib_rs_by"}
+
+
+def test_a_rust_crate_without_a_cargo_toml_has_its_root_where_its_modules_are_beside_it(tmp_path: Path):
+    """T-0216 (protobuf's `rust/shared.rs`, built by Bazel): `crate::A` is what the file that declares `mod x;` brings."""
+    rust = READERS["rust"](Project(tmp_path, {
+        "rust/shared.rs": "pub use crate::a::A;\nmod a;\nmod b;\n", "rust/a.rs": "pub struct A; impl A { pub fn f(&self) {} }\n",
+        "rust/b.rs": "use crate::A;\nfn go(x: A) { x.f(); }\n"}))
+    assert ("rust_b_rs_go", "rust_a_rs_a_f", "EXTRACTED") in {(e["source"], e["target"], e["confidence"]) for e in rust["links"]}
 
 
 def test_a_rust_static_of_an_outside_type_that_holds_a_hosts_is_left_to_the_name(tmp_path: Path):

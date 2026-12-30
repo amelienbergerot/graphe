@@ -697,6 +697,16 @@ Settled by tickets (2026-12-27):
   each, about 1550. protobuf's Rust gains 9 pairs and loses 12 right ones,
   settled by luck until then: `Mut<'_, T>` is `<T as MutProtoObject>::Mut<'_>`,
   unread, and the `type Mut = ..;` of an `impl` was taken for the module's.
+  T-0216 (2026-12-29) reads `<A as Tr>::Out`, its aliases and
+  `<A as Tr>::f()` by the one `impl Tr for A` of the host: 7 of the 12 are
+  back, sure, with 24 more on protobuf, whose `crate::` was unread for want of
+  a `Cargo.toml`. The 5 others (`rust/proxied.rs:495, 522, 542, 565`) are in a
+  function of any `T: MutProtoObject`: the method is that of whichever type
+  `T` is, and the link to `MyProxiedMut`'s, the test's own, was a guess. On
+  bevy 95 calls more reach a host's method, few for the 152 and 370 above:
+  most are on a function's own type parameter, or on a type or an `impl` a
+  macro writes. Left too: `impl Tr for A<u8>`, not told from `A<u16>`'s, and
+  the `T` of `impl<T> Tr<T> for A`.
 
 - **A C# `C.M()` on a class of the host goes by `M` alone.** [T-0201] (T-0197's
   measure, 2026-12-27) Taking `C` as the class, as Java's and Rust's sends do
