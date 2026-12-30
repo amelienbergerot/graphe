@@ -78,7 +78,8 @@ def test_diff_reads_both_versions_with_the_newer_configuration(tmp_path: Path):
     assert r.returncode == 0, r.stderr
     assert "b.py" not in r.stdout and "disappear, between areas of both versions: none" in r.stdout, r.stdout
     assert "a.py -> c.py" not in r.stdout and "left out of both" in r.stderr, r.stdout + r.stderr
-    _write(host, "ext.py", extension.replace("'d.py'", "'c.py'"))  # runs on both: its link is no change
+    # Runs on both: its link is no change. `./`, another size: written in the same second, Python would run the old .pyc.
+    _write(host, "ext.py", extension.replace("'d.py'", "'./c.py'"))
     assert _run(host, "trust").returncode == 0
     r = _run(host, "diff", "HEAD")
     assert "left out" not in r.stderr and "not run" not in r.stderr and "a.py -> c.py" not in r.stdout, r.stdout + r.stderr
