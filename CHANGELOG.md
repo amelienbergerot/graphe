@@ -4,6 +4,10 @@ One entry per release, newest first. graphe follows [SemVer](https://semver.org)
 
 A release that changes `contribute(project)`, `Project`, the shape of the nodes and links, or another field of `graphe/graphe.json` carries a **Contract** section: what breaks, and how to adapt an extension or a tool that reads the file. Such a release is at least a minor bump in `0.x` (never a patch), a major from `1.0`.
 
+## Unreleased
+
+`explain .`, REPORT.md's areas and the page no longer count a string Python and GDScript share as a link between areas (T-0222): its `value` node was in the area of the first Python file that writes it, so a new file moved the link. It is outside the code, as a document in a tests folder now is, which counted with the tests. The graph is the same.
+
 ## 0.15.0
 
 **Security.** A local extension runs from the very source `graphe trust` approved (T-0221). From 0.11.0 to 0.14.0, the source was checked, then Python loaded the module by its path, and could take a compiled copy from the `__pycache__` beside it: a branch that committed a forged `.pyc` there had its code run at the next build, by a git hook after a checkout too, the approved source unchanged. Only a host whose local extension you approved was exposed. Upgrade before checking out a branch you do not trust; nothing is to approve again. As before, the approval covers the extension's file, not the modules it imports.

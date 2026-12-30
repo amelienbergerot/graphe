@@ -143,6 +143,12 @@ def _communities_config() -> tuple[dict[str, str], list[str]]:
     return {**SEPARATE, **table.get("separate", {})}, table.get("strip_prefixes", [])
 
 
+@functools.cache
+def _separate() -> frozenset[str]:
+    """The kinds outside the code, asked of each node: graphe.toml read once."""
+    return frozenset(_communities_config()[0])
+
+
 # ---------- build
 
 def _state(listed: set[str]) -> tuple[float, str]:
@@ -651,7 +657,10 @@ def _apart(d: dict, patterns: tuple[re.Pattern, re.Pattern]) -> bool:
 
 
 def _area_of(d: dict, area: dict[str, str], patterns: tuple[re.Pattern, re.Pattern]) -> str:
-    """A node's area: TESTS, else its file's in `area`, else NOT_CODE (a document, a file no area holds)."""
+    """A node's area: TESTS, else its file's in `area`, else NOT_CODE (a file no area holds; T-0222: the kinds outside the
+    code, whatever their file, a `value`'s being the first that writes it)."""
+    if d["kind"] in _separate():
+        return NOT_CODE
     return TESTS if _apart(d, patterns) else area.get(d["source_file"], NOT_CODE)
 
 
@@ -659,7 +668,7 @@ def _code_sizes(graph: nx.DiGraph, under: str = "") -> tuple[Counter, int]:
     """The code nodes of each file under `under` (a folder ending in /, "" the host), and the tests' apart (`_apart`):
     the kinds outside the code (files, documents, tickets, values, `[communities] separate`) count in neither."""
     patterns = _test_patterns()
-    off = set(NO_CODE) | set(_communities_config()[0])
+    off = _separate().union(NO_CODE)
     sizes, tests = Counter(), 0
     for _, d in graph.nodes(data=True):
         if d["kind"] not in off and d["source_file"].startswith(under):
