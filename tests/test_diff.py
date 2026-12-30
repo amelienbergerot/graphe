@@ -87,11 +87,11 @@ def test_diff_reads_both_versions_with_the_newer_configuration(tmp_path: Path):
 
 def test_a_value_that_a_new_file_writes_too_moves_no_dependency(tmp_path: Path):
     """A `value` node lies in the first Python file that writes the string: no area's code."""
-    host = _host(tmp_path, {"z.py": "def z(s):\n    return s == 'coupee'\n",
+    host = _host(tmp_path, {"z.py": 'def z(s):\n    return s == "coupee"\n',
                             "godot/ligne.gd": 'func f(s):\n\treturn s == "coupee"\n'}, tracked=".")
     _commit(host)
-    _write(host, "b.py", "def b(s):\n    return s == 'coupee'\n")
-    assert '"coupee"' in _run(host, "explain", '"coupee"').stdout  # the value is a node
+    _write(host, "b.py", 'def b(s):\n    return s == "coupee"\n')
+    assert "[value]" in _run(host, "explain", '"coupee"').stdout
     r = _run(host, "diff", "HEAD")
     assert "appear, between areas of both versions: none\ndisappear, between areas of both versions: none" in r.stdout
     assert r.stdout.endswith("\n- b.py\n"), r.stdout

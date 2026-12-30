@@ -1433,6 +1433,19 @@ def test_explain_gives_the_areas_of_the_host_or_of_a_folder(tmp_path: Path):
     assert r.returncode == 2 and "no node for 'absent/'" in r.stdout, r.stdout
 
 
+def test_a_string_two_languages_share_is_in_no_area(tmp_path: Path):
+    """T-0222: a `value` node is in the first Python file that writes the string, an arbitrary one: outside the code, it
+    links no area to another."""
+    host = _host(tmp_path, {"z.py": 'def z(s):\n    return s == "coupee"\n',
+                            "godot/ligne.gd": 'func f(s):\n\treturn s == "coupee"\n'}, tracked=".")
+    assert "[value]" in _run(host, "explain", '"coupee"').stdout
+    r = _run(host, "explain", ".")
+    assert "\n- godot/ligne.gd: 1 node\n- z.py: 1 node\n" in r.stdout, r.stdout
+    assert _run(host, "view").returncode == 0
+    boxes, links = _boxes(_page_data(host))
+    assert boxes["outside the code"] == (None, 1) and ("godot/ligne.gd", "z.py") not in links, (boxes, links)
+
+
 def test_the_report_opens_with_the_areas_and_the_session_names_the_largest(tmp_path: Path):
     """T-0171: REPORT.md's first section is `explain .`'s overview; the session's first line names the host's largest
     areas, computed at build: the hook loads no networkx (T-0084)."""

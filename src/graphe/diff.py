@@ -76,10 +76,9 @@ def _side(out: Path, extensions: bool) -> None:
         graph = cli.assemble(extensions=extensions)[0]
     patterns = cli._test_patterns()
     sizes = cli._code_sizes(graph)[0]
-    # A `value` (a string Python and GDScript share) is placed in the first file that writes it: a new file would move it.
-    off = cli._communities_config()[0]
-    code = {n: d["source_file"] for n, d in graph.nodes(data=True)
-            if d["kind"] not in off and d["source_file"] in sizes and not cli._apart(d, patterns)}
+    files = {f: f for f in sizes}
+    code = {n: a for n, d in graph.nodes(data=True)
+            if (a := cli._area_of(d, files, patterns)) not in (cli.TESTS, cli.NOT_CODE)}
     links = []
     for s, t, d in graph.edges(data=True):
         if s in code and t in code and code[s] != code[t] and cli._real(d["relations"]):

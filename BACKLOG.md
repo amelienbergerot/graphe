@@ -10,13 +10,6 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
 
 ## Open
 
-- **A string two languages share counts in an area's links.** (Grid Zero, 2026-12-30)
-  `explain .`, `affected` and the page put a `value` node in the area of the
-  first Python file that writes the string, though it is not code: a link to
-  `"collapsed"` read as `godot/audio/ -> simulation/game/scenario.py`, then
-  `fil_de_partie.py` once that file existed, `sons.gd:32` unchanged. Found by
-  reading the graphs of both versions. `graphe diff` leaves values out
-  (`_side`); `_area_of` could do the same for the three others.
 - **Whether the graph makes an agent's work better is not measured.** [T-0156, T-0175]
   (graphe, a review the user passed on, 2026-12-08) README compares one `explain` with
   one grep; `scripts/agent_usage.py` (T-0123) counts how agents consult
@@ -563,6 +556,15 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   `absent`.
 
 ## Settled
+
+- **A string two languages share counts in an area's links.** [T-0222] (Grid Zero, 2026-12-30)
+  `explain .`, REPORT.md's areas and the page put a `value` node in the area
+  of the first Python file that writes the string: a link to `"collapsed"`
+  read as `godot/audio/ -> simulation/game/scenario.py`, then
+  `fil_de_partie.py` once that file existed, `sons.gd:32` unchanged. Found by
+  reading the graphs of both versions, for `graphe diff` (T-0220).
+  Settled by T-0222 (2026-12-30): the kinds outside the code are in no area,
+  whatever their file (`_area_of`), a document in a tests folder too.
 
 Settled by tickets (2026-12-28):
 
