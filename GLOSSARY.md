@@ -91,6 +91,10 @@ The link from a document or an issue to a node it names, or to a ticket it desig
 A folder of the host, or a file once its folder is opened, at the cut the overview chooses: from the root, a folder holding more than an eighth of the code and more than one child is opened (T-0164, T-0171). The unit of `graphe explain .`, not the community, which lays out the page.
 _Avoid_: module (Python's file, Go's repository), package, component, community
 
+**Area dependency**:
+Area A depends on area B when at least one link, containment aside, goes from a node of A to a node of B; the tests and what is not code are in no area. Between two versions of the host, both cut into the same areas, it appears when it goes from no link to at least one, and disappears the other way; a change in the number of its links is neither.
+_Avoid_: coupling, history (two versions are compared, not a series), import (one kind of link among others)
+
 **Keyed link**:
 A link from the place that names a **key** (a string shared by both ends: a route, a command, an action) to the code that answers that key, where no name in the code joins them.
 _Avoid_: framework link, magic link, convention link

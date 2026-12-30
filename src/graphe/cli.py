@@ -18,6 +18,10 @@
                                      nodes touched, their callers, their tests;
                                      the definitions removed; with --all each
                                      node and its callers
+    graphe diff REV [REV2] [--all]   the dependencies between areas that
+                                     appear or disappear since the working tree
+                                     left REV, or from REV to REV2, with 3 of
+                                     their links (--all: each); new areas apart
     graphe search PATTERN            by name, then by displayed texts, string
                                      literals (whole) and comments
     graphe install [--remove]        the git hooks that rebuild it, and two lines in
@@ -103,7 +107,7 @@ from graphe import root as graphe_root  # `root` is the host's path in this modu
 from graphe.hook import HEAD_WORDS, INDEX, hook, keys
 from graphe.louvain import louvain
 from graphe.readers import READERS, SUFFIXES, Project, run_reader
-from graphe.root import CONFIGURATION, OUTPUT, ROOT, write
+from graphe.root import CONFIGURATION, CONFIGURED, OUTPUT, ROOT, write
 
 JSON = OUTPUT / "graphe.json"
 HOOKS = ("post-commit", "post-merge", "post-checkout", "post-rewrite")
@@ -185,8 +189,8 @@ def _declared_extensions() -> list[dict]:
 def _trust_file() -> Path:
     """Where `graphe trust` keeps the approved extensions: in the git common directory, out of the work tree and so
     out of any branch, shared by the worktrees (T-0154)."""
-    r = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=ROOT, capture_output=True, text=True, check=True)
-    return (ROOT / r.stdout.strip()).resolve() / "graphe-trusted.json"
+    r = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=CONFIGURED, capture_output=True, text=True, check=True)
+    return (CONFIGURED / r.stdout.strip()).resolve() / "graphe-trusted.json"
 
 
 def _trusted() -> dict[str, list[str]]:
@@ -223,7 +227,7 @@ def _extension(declaration: dict, trusted: dict[str, list[str]]):
     """The `contribute` function of a local extension, None when `graphe trust` did not approve its content (T-0154);
     an extension not found stops the build."""
     rel = declaration.get("path", "")
-    file = ROOT / rel
+    file = CONFIGURED / rel
     if not rel or not file.is_file():
         raise RuntimeError(f"local extension {rel!r} not found ([[extensions]] path, {CONFIGURATION})")
     if _digest(file) not in trusted.get(rel, []):
@@ -292,7 +296,7 @@ def _take_over(contributions: list[tuple[str, dict]]) -> None:
                     e["source"] = r["to"]
 
 
-def assemble(checking: bool = False, listed: set[str] | None = None) \
+def assemble(checking: bool = False, listed: set[str] | None = None, extensions: bool = True) \
         -> tuple[nx.DiGraph, dict, list[dict], dict[str, list[dict]], list[tuple[str, int]], dict[str, str]]:
     """The readers (and the `with_readers` extensions), then the core, then the other local extensions
     in the order of graphe.toml: the directed graph,
@@ -316,7 +320,7 @@ def assemble(checking: bool = False, listed: set[str] | None = None) \
                    for name in READERS]
     # T-0008: a `with_readers` extension comes in with them, before the core, and may take over their links.
     with_, after, untrusted = [], [], {}
-    declarations = _declared_extensions()
+    declarations = _declared_extensions() if extensions else []
     trusted = _trusted() if declarations else {}
     for declaration in declarations:
         if not (contribute := _extension(declaration, trusted)):  # T-0154: skipped, and named with the skipped files
@@ -1917,6 +1921,9 @@ def _command(arguments: list[str]) -> int:
     if command == "affected" and len(positionals) <= 1:
         return affected(load(), positionals[0] if positionals else "HEAD", _option(rest, "--depth", 1),
                         all_="--all" in rest)
+    if command == "diff" and len(positionals) in (1, 2):
+        from graphe.diff import diff  # noqa: PLC0415 - it imports this module
+        return diff(positionals[0], positionals[1] if len(positionals) == 2 else None, all_="--all" in rest)
     if command == "search" and len(positionals) == 1:
         return search(load(), positionals[0])
     if command == "view" and len(positionals) <= 1:

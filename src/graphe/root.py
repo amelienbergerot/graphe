@@ -46,10 +46,13 @@ def root() -> Path:
 ROOT = root()
 OUTPUT = ROOT / "graphe"  # the output: never read as a host file (its cache/ serves the Python reader)
 CONFIGURATION = "graphe.toml"
+# Where graphe.toml, the local extensions and the programs it names are: the host, but for a version `graphe diff` reads
+# with another's (diff.py).
+CONFIGURED = Path(os.environ.get("GRAPHE_CONFIGURED") or ROOT)
 
 
 def configuration(root: Path = ROOT) -> dict:
-    path = root / CONFIGURATION
+    path = (CONFIGURED if root == ROOT else root) / CONFIGURATION
     return tomllib.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
@@ -106,7 +109,7 @@ def executable(section: str, name: str, root: Path = ROOT) -> Path | None:
     """A reader's program `name`: `[section] executable` of graphe.toml, else the PATH, else None."""
     given = configuration(root).get(section, {}).get("executable")
     if given:
-        if (path := root / given).is_file():  # an absolute path stays absolute
+        if (path := (CONFIGURED if root == ROOT else root) / given).is_file():  # an absolute path stays absolute
             return path
         print(f"graphe: {path} not found ([{section}] executable, {CONFIGURATION})", file=sys.stderr)
     if found := shutil.which(name):

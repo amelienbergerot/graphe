@@ -82,6 +82,8 @@ graphe explain main      # any function of the project: the first query builds t
 graphe explain .         # the project's areas, their size and the links between them; FOLDER/ within one
 graphe affected master   # what the working tree changes since it left master, by area: the nodes touched, their
                          # callers, the tests that reach them; the line to run them; --all each node's callers
+graphe diff master       # the dependencies between areas that appear or disappear since the working tree left master;
+                         # graphe diff v1.0 v2.0 between two revisions; --all every link behind them
 graphe view --affected   # the page: the areas as boxes, a click opens one down to its nodes; the change's lit
 ```
 
