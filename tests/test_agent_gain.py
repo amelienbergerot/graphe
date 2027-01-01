@@ -313,6 +313,20 @@ def test_the_instructed_arm_s_lines_stay_out_of_the_patch(tmp_path: Path, earlie
     assert (claude_md.read_bytes() if claude_md.exists() else None) == earlier
 
 
+def test_the_unhinted_arm_is_the_instructed_one_without_the_hook_s_hints(tmp_path: Path):
+    """T-0223: the plugin's copy declares no PreToolUse hook, its other files the same; the plugin itself untouched."""
+    def files(root: Path) -> dict[str, bytes]:
+        return {p.relative_to(root).as_posix(): p.read_bytes() for part in (".claude-plugin", "skills", "hooks")
+                for p in (root / part).rglob("*") if p.is_file()}
+    before = files(REPO)
+    copy = agent_gain.unhint(REPO, agent_gain.unhint(REPO, tmp_path / "plugin"))  # twice: a campaign that resumes
+    assert files(REPO) == before and "unhinted" in agent_gain.INSTRUCTED
+    made, hooks = files(copy), "hooks/hooks.json"
+    declared, kept = agent_gain.json.loads(before.pop(hooks)), agent_gain.json.loads(made.pop(hooks))
+    assert made == before
+    assert kept["hooks"] == {"SessionStart": declared["hooks"]["SessionStart"]}
+
+
 def test_a_ticket_trac_returns_no_row_for_is_a_clear_error(monkeypatch):
     """Trac's tab export with its header alone (a ticket it does not serve) names the ticket, not a StopIteration."""
     monkeypatch.setattr(agent_gain.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(b"summary\tdescription\n"))

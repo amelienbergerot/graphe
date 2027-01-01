@@ -204,7 +204,9 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   plugin's own `CLAUDE.md` is not loaded. So `graphe install` writes the
   lines in `CLAUDE.local.md` (the user's choice: personal, out of git).
   Left: an agent other than Claude Code; a host where nobody ran `graphe
-  install`; the hook's hints, which alone cost 11% more (T-0188).
+  install`; the hook's hints, which alone cost 11% more (T-0188): T-0223
+  (#333) measures the instruction with and without them, and they go
+  unless they help.
 - **The hook points to the nodes of a name, not to where a word is used.**
   (graphe, 2026-12-08, T-0155) Looking for how a contribution's
   `generated` key reaches REPORT.md, a grep for `generated` was held:
