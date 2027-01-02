@@ -205,8 +205,9 @@ before T-0003 come from Grid Zero, and their commits are Grid Zero's.
   lines in `CLAUDE.local.md` (the user's choice: personal, out of git).
   Left: an agent other than Claude Code; a host where nobody ran `graphe
   install`; the hook's hints, which alone cost 11% more (T-0188): T-0223
-  (#333) measures the instruction with and without them, and they go
-  unless they help.
+  (#333, 2027-01-02) measured the instruction with and without them on
+  the same 20 tasks: $0.462 a run with, $0.448 without (p = 0.93), the
+  same tasks resolved. By its rule they go, in a ticket of its own.
 - **The hook points to the nodes of a name, not to where a word is used.**
   (graphe, 2026-12-08, T-0155) Looking for how a contribution's
   `generated` key reaches REPORT.md, a grep for `generated` was held:
