@@ -16,7 +16,7 @@ tests/agent_gain/full.jsonl); `run` reads the same file, so a gitea campaign pas
 `run` runs Claude Code headless per task, arm and run, in a one-commit checkout of the parent, and scores the patch
 by the task's tests (runs.jsonl, transcripts/ under --work). The arms: "without" graphe, "with" it (T-0156), "hook"
 (T-0178: graphe from that branch, its hook answering), "instructed" (T-0187: the hook's, told by the tree's
-CLAUDE.md to use graphe); a graphe arm takes --graphe and --plugin, so a campaign of "hook" runs after the others
+CLAUDE.md to use graphe), "unhinted" (T-0223: the instructed one, its plugin without the hook's hints); a graphe arm takes --graphe and --plugin, so a campaign of "hook" runs after the others
 with its own. `score` prints the report: cost per arm (all input tokens at the input
 rate, so the cache and run order do not bias it), resolve rate, how often an arm called graphe, and for each pair of
 arms the paired Wilcoxon test and Miller's sizing of the full set.
@@ -76,10 +76,11 @@ CODE_SPECS = {"django": [".", ":(exclude)tests"],
 GO = Path("go/bin")  # shortcut: `go.exe`, Windows' name, as VENV_PYTHON's layout
 INSTRUCTION = ("\nBefore searching or reading code, use `graphe explain NAME` and `graphe callers NAME`; before an "
                "edit, `graphe affected`.\n")  # T-0187: the "instructed" arm's CLAUDE.md, as a user would write it
+INSTRUCTED = ("instructed", "unhinted")  # the arms whose CLAUDE.md has it
 MAX_CODE_FILES = 5  # T-0162: out, the PRs touching more code files
 HEAD = re.compile(r"^\w+ \(([\w.]+)\)")  # `test_x (app.tests.Case.test_x)`, Python 3.11's form
 STATUS = re.compile(r" \.\.\. (ok|FAIL|ERROR|skipped|expected failure|unexpected success)\b")
-ARMS = ("without", "with", "hook", "instructed")  # the order a pair is told in: the later minus the earlier
+ARMS = ("without", "with", "hook", "instructed", "unhinted")  # the order a pair is told in: the later minus the earlier
 REBUILT = "(the graph is older than the code or the tool: rebuilding)"  # graphe's line when a query rebuilds
 OUTCOME = {"ok": "pass", "expected failure": "pass", "skipped": "skip", "FAIL": "fail", "ERROR": "fail",
            "unexpected success": "fail"}
@@ -456,6 +457,8 @@ def build_graph(tree: Path, graphe: Path) -> float:
     graph's file listing holding absolute paths (T-0177). Its seconds kept apart (not the agent's)."""
     start = time.monotonic()
     p = subprocess.run([str(graphe), "build", "--quiet"], cwd=tree, stdin=subprocess.DEVNULL, capture_output=True,
+                       # T-0223: a PYTHONPATH to graphe's own sources would build with them, not with the arm's graphe
+                       env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"},
                        text=True, encoding="utf-8", errors="replace")  # Django's unparsable test files, told aside
     if p.returncode:
         raise RuntimeError(f"graphe build in {tree}: {p.stderr[-2000:]}")
@@ -495,6 +498,19 @@ def uninstruct(tree: Path, kept: bytes | None) -> None:
         (tree / "CLAUDE.md").write_bytes(kept)
 
 
+def unhint(plugin: Path, copy: Path) -> Path:
+    """T-0223: the "unhinted" arm's plugin, a copy whose hooks leave PreToolUse out: no hint before a grep or an edit,
+    the skill and the session's first line kept."""
+    remove(copy)
+    for part in (".claude-plugin", "skills", "hooks"):
+        shutil.copytree(plugin / part, copy / part)
+    hooks_file = copy / "hooks" / "hooks.json"
+    declared = json.loads(hooks_file.read_text(encoding="utf-8"))
+    del declared["hooks"]["PreToolUse"]
+    hooks_file.write_text(json.dumps(declared), encoding="utf-8")
+    return copy
+
+
 def run_one(work: Path, task: dict, arm: str, rep: int, plugin: Path, claude: str, graphe: Path,
             plugin_commit: str | None = None) -> dict:
     """One run: the agent on the task in a one-commit checkout of its parent, then its patch scored: its record, with
@@ -504,7 +520,7 @@ def run_one(work: Path, task: dict, arm: str, rep: int, plugin: Path, claude: st
     tree, config = work / "runs" / name, work / "config" / name
     checkout(work / task["host"], task["parent"], tree)
     # Before the build: a CLAUDE.md newer than the graph would have the agent's first query rebuild it (T-0153)
-    kept = instruct(tree) if arm == "instructed" else None
+    kept = instruct(tree) if arm in INSTRUCTED else None
     build_s = None
     if arm != "without":
         with open(tree / ".git" / "info" / "exclude", "a") as exclude:
@@ -539,7 +555,7 @@ def run_one(work: Path, task: dict, arm: str, rep: int, plugin: Path, claude: st
         return record | {"retry": True}
     if record["unreached"]:
         return record
-    if arm == "instructed":
+    if arm in INSTRUCTED:
         uninstruct(tree, kept)
     git(tree, "add", "-A")
     patch = git(tree, "diff", "--cached", "--binary", "HEAD")
@@ -582,6 +598,7 @@ def run(work: Path, runs: int, jobs: int, plugin: Path, graphe: Path, claude: st
         shutil.copy(graphe, work / "bin" / arm)  # the arm's graphe, alone in its folder
     git_head = subprocess.run(["git", "-C", str(plugin), "rev-parse", "HEAD"], capture_output=True, text=True)
     plugin_commit = git_head.stdout.strip() if git_head.returncode == 0 else None  # T-0178: the plugin's branch
+    plugins = {arm: unhint(plugin, work / "plugin-unhinted") if arm == "unhinted" else plugin for arm in arms}
     if not (work / "skills").exists():  # T-0177: the account's skills frozen at the campaign's start, for every run
         shutil.copytree(Path.home() / ".claude" / "skills" / "synced", work / "skills" / "synced")
     done = {(r["task"], r["arm"], r["rep"]) for r in earlier}
@@ -603,7 +620,8 @@ def run(work: Path, runs: int, jobs: int, plugin: Path, graphe: Path, claude: st
             print(f"the five-hour window at {five[0]:.0%}: waiting {wait / 60:.0f} min for its reset", flush=True)
             time.sleep(wait)
         while True:
-            record = run_one(work, task, arm, rep, plugin, claude, work / "bin" / arm / graphe.name, plugin_commit)
+            record = run_one(work, task, arm, rep, plugins[arm], claude, work / "bin" / arm / graphe.name,
+                             plugin_commit)
             if not record.get("retry"):
                 break
             wait = max(60, (record["rate_limited"] or 0) - time.time() + 60)
